@@ -1,9 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
-import type { User } from 'firebase/auth';
 import {
   Box,
   ClipboardPaste,
-  Cloud,
   Compass,
   Copy,
   CopyPlus,
@@ -34,12 +32,9 @@ import {
   type BlockFacing,
 } from '../lib/blocks';
 import {
-  deleteCloudProject,
   deleteLocalProject,
   generateProjectId,
-  listCloudProjects,
   listLocalProjects,
-  saveCloudProject,
   saveLocalProject,
   type BuilderProject,
 } from '../lib/projects';
@@ -54,9 +49,7 @@ import {
 } from '../lib/scriptGenerator';
 
 interface BuilderWorkspaceProps {
-  user: User | null;
-  onSignOut: () => Promise<void>;
-  onSwitchToGoogleLogin: () => Promise<void>;
+  onBackHome: () => void;
 }
 
 const DEFAULT_BLOCK_ID = 'minecraft:grass_block';
@@ -66,12 +59,7 @@ const GRID_MIN_XZ = -16;
 const GRID_MAX_XZ = 15;
 const GRID_MAX_Y = 31;
 
-export function BuilderWorkspace({
-  user,
-  onSignOut,
-  onSwitchToGoogleLogin,
-}: BuilderWorkspaceProps) {
-  const storageMode: 'cloud' | 'local' = user ? 'cloud' : 'local';
+export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
 
   const [projectId, setProjectId] = useState<string>(() => generateProjectId());
   const [isPersisted, setIsPersisted] = useState(false);
@@ -94,12 +82,10 @@ export function BuilderWorkspace({
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
-  const [projects, setProjects] = useState<BuilderProject[]>([]);
+  const [projects, setProjects] = useState<BuilderProject[]>(() => listLocalProjects());
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [startMenuOpen, setStartMenuOpen] = useState(true);
-  const [projectsLoading, setProjectsLoading] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'dirty'>('idle');
-  const [avatarBroken, setAvatarBroken] = useState(false);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [leftWidthPct, setLeftWidthPct] = useState(66);
@@ -135,29 +121,6 @@ export function BuilderWorkspace({
       return next;
     });
   }, [facing, showToast]);
-
-  useEffect(() => {
-    let active = true;
-    const load = async () => {
-      setProjectsLoading(true);
-      try {
-        if (user) {
-          const list = await listCloudProjects();
-          if (active) setProjects(list);
-        } else {
-          if (active) setProjects(listLocalProjects());
-        }
-      } catch (err) {
-        console.error(err);
-      } finally {
-        if (active) setProjectsLoading(false);
-      }
-    };
-    void load();
-    return () => {
-      active = false;
-    };
-  }, [user]);
 
   const generatedCode = useMemo(
     () =>
@@ -488,7 +451,7 @@ export function BuilderWorkspace({
     showToast('Grid cleared (Undo available).');
   }, [blocks, commitBlocks, showToast]);
 
-  const handleSave = useCallback(async () => {
+  const handleSave = useCallback(() => {
     setSaveState('saving');
     const draft: BuilderProject = {
       id: projectId,
@@ -497,39 +460,31 @@ export function BuilderWorkspace({
       scriptMode,
       commandName: sanitizeCommandName(commandName),
       updatedAt: Date.now(),
-      storage: storageMode,
+      storage: 'local',
     };
     try {
-      let saved: BuilderProject;
-      if (user) {
-        saved = await saveCloudProject(draft, !isPersisted);
-        setIsPersisted(true);
-      } else {
-        saved = saveLocalProject(draft);
-        setIsPersisted(true);
-      }
+      const saved = saveLocalProject(draft);
+      setIsPersisted(true);
       setProjects((prev) => [saved, ...prev.filter((p) => p.id !== saved.id)]);
       setSaveState('saved');
-      showToast(user ? 'Saved to Firebase Cloud.' : 'Saved to localStorage.');
+      showToast('Saved to localStorage.');
     } catch (error) {
       setSaveState('dirty');
       showToast(error instanceof Error ? error.message.slice(0, 80) : 'Failed to save project.');
     }
-  }, [blocks, commandName, isPersisted, projectId, scriptMode, showToast, storageMode, title, user]);
+  }, [blocks, commandName, projectId, scriptMode, showToast, title]);
 
   const saveTimerRef = useRef<number | null>(null);
   useEffect(() => {
     if (saveState !== 'dirty') return;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     saveTimerRef.current = window.setTimeout(() => {
-      if (isPersisted || storageMode === 'local') {
-        void handleSave();
-      }
+      handleSave();
     }, 2500);
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
     };
-  }, [saveState, isPersisted, storageMode, handleSave]);
+  }, [saveState, handleSave]);
 
   const handleExportJs = useCallback(() => {
     downloadScriptFile(title || 'bedrock_build', generatedCode);
@@ -566,12 +521,8 @@ export function BuilderWorkspace({
     showToast(`Loaded "${proj.title}".`);
   };
 
-  const handleDeleteProject = async (id: string) => {
-    if (user) {
-      await deleteCloudProject(id);
-    } else {
-      deleteLocalProject(id);
-    }
+  const handleDeleteProject = (id: string) => {
+    deleteLocalProject(id);
     setProjects((prev) => prev.filter((p) => p.id !== id));
     if (id === projectId) {
       setIsPersisted(false);
@@ -901,30 +852,13 @@ export function BuilderWorkspace({
             <Save className="h-4 w-4" />
           </button>
 
-          <button
-            type="button"
-            onClick={() => {
-              if (!user) void onSwitchToGoogleLogin();
-            }}
-            title={
-              user
-                ? 'Synced with Firebase Cloud'
-                : 'LocalStorage mode — click to sign in with Google for Cloud saves'
-            }
-            className="hidden cursor-pointer items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-300 hover:bg-slate-800 md:flex"
+          <div
+            title="Saved in browser localStorage"
+            className="hidden items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-300 md:flex"
           >
-            {user ? (
-              <>
-                <Cloud className="h-3.5 w-3.5 text-sky-400" />
-                <span>Cloud</span>
-              </>
-            ) : (
-              <>
-                <HardDrive className="h-3.5 w-3.5 text-amber-400" />
-                <span>Local</span>
-              </>
-            )}
-          </button>
+            <HardDrive className="h-3.5 w-3.5 text-amber-400" />
+            <span>Local</span>
+          </div>
 
           <button
             type="button"
@@ -935,40 +869,14 @@ export function BuilderWorkspace({
             <span className="whitespace-nowrap">Export .js</span>
           </button>
 
-          {user ? (
-            <div className="flex items-center gap-1.5 pl-0.5">
-              {user.photoURL && !avatarBroken ? (
-                <img
-                  src={user.photoURL}
-                  alt={user.displayName ?? 'Google Account'}
-                  referrerPolicy="no-referrer"
-                  onError={() => setAvatarBroken(true)}
-                  className="h-7 w-7 rounded-full border border-slate-600 object-cover"
-                />
-              ) : (
-                <div className="flex h-7 w-7 items-center justify-center rounded-full border border-slate-600 bg-sky-600 text-xs font-bold text-white">
-                  {(user.displayName ?? user.email ?? 'U').slice(0, 1).toUpperCase()}
-                </div>
-              )}
-              <button
-                type="button"
-                onClick={() => void onSignOut()}
-                title="Sign out"
-                className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-              >
-                <LogOut className="h-4 w-4" />
-              </button>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={() => void onSignOut()}
-              title="Back to Home"
-              className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-            >
-              <LogOut className="h-4 w-4" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={onBackHome}
+            title="Back to Home"
+            className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
         </div>
       </header>
 
@@ -1181,22 +1089,18 @@ export function BuilderWorkspace({
         onClose={() => setProjectsOpen(false)}
         projects={projects}
         activeProjectId={projectId}
-        storageMode={storageMode}
-        loading={projectsLoading}
         onCreateNew={() => handleCreateNew()}
         onLoadProject={handleLoadProject}
-        onDeleteProject={(id) => void handleDeleteProject(id)}
+        onDeleteProject={handleDeleteProject}
       />
 
       <CreateNewModal
         open={startMenuOpen}
         projects={projects}
-        storageMode={storageMode}
-        loading={projectsLoading}
         onCreateNew={(name) => handleCreateNew(name)}
         onLoadProject={handleLoadProject}
-        onDeleteProject={(id) => void handleDeleteProject(id)}
-        onSignOut={() => void onSignOut()}
+        onDeleteProject={handleDeleteProject}
+        onBackHome={onBackHome}
       />
     </div>
   );

@@ -1,4 +1,4 @@
-import { Cloud, FolderOpen, HardDrive, Plus, Trash2, X } from 'lucide-react';
+import { FolderOpen, HardDrive, Plus, Trash2, X } from 'lucide-react';
 import type { BuilderProject } from '../lib/projects';
 
 interface ProjectsModalProps {
@@ -6,8 +6,6 @@ interface ProjectsModalProps {
   onClose: () => void;
   projects: BuilderProject[];
   activeProjectId: string;
-  storageMode: 'cloud' | 'local';
-  loading: boolean;
   onCreateNew: () => void;
   onLoadProject: (project: BuilderProject) => void;
   onDeleteProject: (id: string) => void;
@@ -18,8 +16,6 @@ export function ProjectsModal({
   onClose,
   projects,
   activeProjectId,
-  storageMode,
-  loading,
   onCreateNew,
   onLoadProject,
   onDeleteProject,
@@ -40,17 +36,8 @@ export function ProjectsModal({
             <FolderOpen className="h-5 w-5 text-sky-400" />
             <h2 className="font-display text-lg font-bold text-white">Saved Projects</h2>
             <span className="flex items-center gap-1 text-xs text-slate-400">
-              {storageMode === 'cloud' ? (
-                <>
-                  <Cloud className="h-3.5 w-3.5 text-sky-400" />
-                  Firebase Cloud
-                </>
-              ) : (
-                <>
-                  <HardDrive className="h-3.5 w-3.5 text-amber-400" />
-                  Local Storage
-                </>
-              )}
+              <HardDrive className="h-3.5 w-3.5 text-amber-400" />
+              Local Storage
             </span>
           </div>
           <button
@@ -81,11 +68,7 @@ export function ProjectsModal({
               </button>
             </div>
 
-            {loading ? (
-              <div className="py-8 text-center text-xs text-slate-400">
-                Loading saved projects...
-              </div>
-            ) : projects.length === 0 ? (
+            {projects.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/40 py-7 text-center text-xs text-slate-400">
                 No saved projects yet. Click <strong>Save</strong> in the top bar to save your build.
               </div>

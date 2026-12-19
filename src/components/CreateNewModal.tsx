@@ -1,27 +1,23 @@
 import { useState, type FormEvent } from 'react';
-import { Cloud, FolderOpen, HardDrive, Loader2, LogOut, Plus, Trash2 } from 'lucide-react';
+import { FolderOpen, HardDrive, LogOut, Plus, Trash2 } from 'lucide-react';
 import type { BuilderProject } from '../lib/projects';
 
 interface CreateNewModalProps {
   open: boolean;
   projects: BuilderProject[];
-  storageMode: 'cloud' | 'local';
-  loading: boolean;
   onCreateNew: (title: string) => void;
   onLoadProject: (project: BuilderProject) => void;
   onDeleteProject: (id: string) => void;
-  onSignOut: () => void;
+  onBackHome: () => void;
 }
 
 export function CreateNewModal({
   open,
   projects,
-  storageMode,
-  loading,
   onCreateNew,
   onLoadProject,
   onDeleteProject,
-  onSignOut,
+  onBackHome,
 }: CreateNewModalProps) {
   const [name, setName] = useState('Untitled Build');
 
@@ -45,31 +41,20 @@ export function CreateNewModal({
                 Create New
               </h2>
               <div className="mt-0.5 flex items-center gap-1 text-[11px] text-slate-400">
-                {storageMode === 'cloud' ? (
-                  <>
-                    <Cloud className="h-3 w-3 text-sky-400" />
-                    <span>Google Account</span>
-                  </>
-                ) : (
-                  <>
-                    <HardDrive className="h-3 w-3 text-amber-400" />
-                    <span>Local Storage</span>
-                  </>
-                )}
+                <HardDrive className="h-3 w-3 text-amber-400" />
+                <span>Local Storage</span>
               </div>
             </div>
           </div>
 
           <button
             type="button"
-            onClick={onSignOut}
-            title={storageMode === 'cloud' ? 'Sign out' : 'Back to Home'}
+            onClick={onBackHome}
+            title="Back to Home"
             className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
           >
             <LogOut className="h-4 w-4" />
-            <span className="hidden sm:inline">
-              {storageMode === 'cloud' ? 'Sign Out' : 'Back'}
-            </span>
+            <span className="hidden sm:inline">Back</span>
           </button>
         </div>
 
@@ -109,12 +94,7 @@ export function CreateNewModal({
               <span>Saved Structures ({projects.length})</span>
             </div>
 
-            {loading ? (
-              <div className="flex items-center justify-center gap-2 rounded-xl border border-slate-700/70 bg-slate-900/40 py-5 text-xs text-slate-400">
-                <Loader2 className="h-3.5 w-3.5 animate-spin text-sky-400" />
-                <span>Loading saved structures...</span>
-              </div>
-            ) : projects.length === 0 ? (
+            {projects.length === 0 ? (
               <div className="rounded-xl border border-dashed border-slate-700 bg-slate-900/40 px-4 py-5 text-center text-xs leading-relaxed text-slate-400">
                 No structure created yet. Click <strong>Create New</strong> above to start building from scratch.
               </div>
