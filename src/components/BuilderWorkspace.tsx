@@ -22,9 +22,12 @@ import {
 import { BuilderViewport, type BuilderMode, type PlacementContext } from './BuilderViewport';
 import { BlockPalette } from './BlockPalette';
 import { CodePanel } from './CodePanel';
+import { CreateNewModal } from './CreateNewModal';
 import { ProjectsModal } from './ProjectsModal';
 import {
+  facingToBedOffset,
   formatBlockSpec,
+  isBedBlockId,
   normalToWallMount,
   parseBlockSpec,
   rotateBlockSpecCW,
@@ -38,7 +41,6 @@ import {
   listLocalProjects,
   saveCloudProject,
   saveLocalProject,
-  STARTER_TEMPLATES,
   type BuilderProject,
 } from '../lib/projects';
 import {
@@ -73,12 +75,10 @@ export function BuilderWorkspace({
 
   const [projectId, setProjectId] = useState<string>(() => generateProjectId());
   const [isPersisted, setIsPersisted] = useState(false);
-  const [title, setTitle] = useState('Cozy Oak Cottage');
-  const [commandName, setCommandName] = useState('oak_cottage');
+  const [title, setTitle] = useState('Untitled Build');
+  const [commandName, setCommandName] = useState('my_build');
   const [scriptMode, setScriptMode] = useState<ScriptMode>('compact');
-  const [blocks, setBlocks] = useState<Record<string, string>>(() =>
-    STARTER_TEMPLATES[0].blocks(),
-  );
+  const [blocks, setBlocks] = useState<Record<string, string>>({});
 
   const [history, setHistory] = useState<Record<string, string>[]>([]);
   const [future, setFuture] = useState<Record<string, string>[]>([]);
@@ -96,6 +96,7 @@ export function BuilderWorkspace({
 
   const [projects, setProjects] = useState<BuilderProject[]>([]);
   const [projectsOpen, setProjectsOpen] = useState(false);
+  const [startMenuOpen, setStartMenuOpen] = useState(true);
   const [projectsLoading, setProjectsLoading] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'dirty'>('idle');
   const [avatarBroken, setAvatarBroken] = useState(false);
@@ -189,13 +190,28 @@ export function BuilderWorkspace({
       const wall = normalToWallMount(ctx.normal[0], ctx.normal[1], ctx.normal[2]);
       const usedFacing = autoFace ? ctx.facing : facing;
       const usedVertical = autoFace ? ctx.vertical : 'none';
+
+      if (isBedBlockId(selectedBlockId)) {
+        const [dx, dz] = facingToBedOffset(usedFacing);
+        const hx = x + dx;
+        const hz = z + dz;
+        if (hx < GRID_MIN_XZ || hx > GRID_MAX_XZ || hz < GRID_MIN_XZ || hz > GRID_MAX_XZ) {
+          showToast('Not enough space for 2-block bed here.');
+          return;
+        }
+        if (blocks[makeBlockKey(hx, y, hz)]) {
+          showToast('Space blocked for 2-block bed head.');
+          return;
+        }
+      }
+
       const spec = formatBlockSpec(selectedBlockId, usedFacing, wall, ctx.half, usedVertical);
       commitBlocks((prev) => {
         if (prev[key] === spec) return prev;
         return { ...prev, [key]: spec };
       });
     },
-    [autoFace, commitBlocks, facing, selectedBlockId],
+    [autoFace, blocks, commitBlocks, facing, selectedBlockId, showToast],
   );
 
   const handleRotateBlock = useCallback(
@@ -206,6 +222,22 @@ export function BuilderWorkspace({
       if (rotated === current) {
         showToast('This block cannot be rotated.');
         return;
+      }
+      if (isBedBlockId(rotated)) {
+        const [bx, by, bz] = parseBlockKey(key);
+        const nextSpec = parseBlockSpec(rotated);
+        const [dx, dz] = facingToBedOffset(nextSpec.facing);
+        const hx = bx + dx;
+        const hz = bz + dz;
+        if (hx < GRID_MIN_XZ || hx > GRID_MAX_XZ || hz < GRID_MIN_XZ || hz > GRID_MAX_XZ) {
+          showToast('Not enough space to rotate 2-block bed.');
+          return;
+        }
+        const blockerKey = makeBlockKey(hx, by, hz);
+        if (blocks[blockerKey] && blockerKey !== key) {
+          showToast('Space blocked to rotate 2-block bed.');
+          return;
+        }
       }
       commitBlocks((prev) => {
         if (!prev[key]) return prev;
@@ -504,17 +536,19 @@ export function BuilderWorkspace({
     showToast(`Downloaded ${sanitizeCommandName(title)}.js`);
   }, [generatedCode, showToast, title]);
 
-  const handleCreateNew = () => {
+  const handleCreateNew = (customTitle?: string) => {
+    const cleanTitle = customTitle?.trim() || 'Untitled Build';
     setProjectId(generateProjectId());
     setIsPersisted(false);
-    setTitle('Untitled Build');
-    setCommandName('new_build');
+    setTitle(cleanTitle);
+    setCommandName(sanitizeCommandName(cleanTitle) || 'my_build');
     setBlocks({});
     setHistory([]);
     setFuture([]);
     setSelectedKeys([]);
     setSaveState('idle');
-    showToast('New canvas ready.');
+    setStartMenuOpen(false);
+    showToast(`New structure "${cleanTitle}" ready.`);
   };
 
   const handleLoadProject = (proj: BuilderProject) => {
@@ -528,6 +562,7 @@ export function BuilderWorkspace({
     setFuture([]);
     setSelectedKeys([]);
     setSaveState('saved');
+    setStartMenuOpen(false);
     showToast(`Loaded "${proj.title}".`);
   };
 
@@ -544,23 +579,9 @@ export function BuilderWorkspace({
     showToast('Project deleted.');
   };
 
-  const handleLoadTemplate = (templateId: string) => {
-    const tpl = STARTER_TEMPLATES.find((t) => t.id === templateId);
-    if (!tpl) return;
-    setProjectId(generateProjectId());
-    setIsPersisted(false);
-    setTitle(tpl.title);
-    setCommandName(sanitizeCommandName(tpl.id));
-    setBlocks(tpl.blocks());
-    setHistory([]);
-    setFuture([]);
-    setSelectedKeys([]);
-    setSaveState('dirty');
-    showToast(`Loaded "${tpl.title}" template.`);
-  };
-
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (startMenuOpen) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
@@ -612,6 +633,7 @@ export function BuilderWorkspace({
     hoverCoord,
     mode,
     handleRotateSelected,
+    startMenuOpen,
   ]);
 
   const startResize = (
@@ -824,7 +846,7 @@ export function BuilderWorkspace({
           <button
             type="button"
             onClick={() => setProjectsOpen(true)}
-            title="Open saved projects & templates"
+            title="Open saved projects"
             className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
           >
             <FolderOpen className="h-3.5 w-3.5 text-sky-300" />
@@ -863,7 +885,7 @@ export function BuilderWorkspace({
           <button
             type="button"
             onClick={() => setProjectsOpen(true)}
-            title="Projects & Templates"
+            title="Saved Projects"
             className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 xl:hidden"
           >
             <FolderOpen className="h-3.5 w-3.5 text-sky-300" />
@@ -1161,10 +1183,20 @@ export function BuilderWorkspace({
         activeProjectId={projectId}
         storageMode={storageMode}
         loading={projectsLoading}
-        onCreateNew={handleCreateNew}
+        onCreateNew={() => handleCreateNew()}
         onLoadProject={handleLoadProject}
         onDeleteProject={(id) => void handleDeleteProject(id)}
-        onLoadTemplate={handleLoadTemplate}
+      />
+
+      <CreateNewModal
+        open={startMenuOpen}
+        projects={projects}
+        storageMode={storageMode}
+        loading={projectsLoading}
+        onCreateNew={(name) => handleCreateNew(name)}
+        onLoadProject={handleLoadProject}
+        onDeleteProject={(id) => void handleDeleteProject(id)}
+        onSignOut={() => void onSignOut()}
       />
     </div>
   );

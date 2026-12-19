@@ -7,7 +7,10 @@ import {
   BLOCK_MAP,
   buildBlockObject,
   cameraDirToFacing,
+  facingToBedOffset,
   facingToRotationY,
+  getChestPartnerMap,
+  parseBlockSpec,
   type BlockFacing,
   type BlockHalf,
   type BlockVertical,
@@ -271,8 +274,9 @@ export function BuilderViewport({
         if (obj.userData.isProxy) {
           raycastTargets.push(obj);
         } else {
-          const proxy = obj.children.find((c) => c.userData.isProxy);
-          if (proxy) raycastTargets.push(proxy);
+          for (const child of obj.children) {
+            if (child.userData.isProxy) raycastTargets.push(child);
+          }
         }
       }
       raycastTargets.push(groundPlate);
@@ -332,7 +336,23 @@ export function BuilderViewport({
     const stairPrevStep = new THREE.Mesh(stairPrevStepGeo, stairPrevMat);
     stairPreviewGroup.add(stairPrevSlab, stairPrevStep);
 
-    indicatorGroup.add(indicatorWire, indicatorFill, facingArrow, stairPreviewGroup);
+    // Translucent 2-block bed head cell preview inside indicatorGroup
+    const bedHeadPreviewGroup = new THREE.Group();
+    bedHeadPreviewGroup.visible = false;
+    const bedHeadWire = new THREE.LineSegments(indicatorEdgesGeo, indicatorLineMat);
+    const bedHeadFill = new THREE.Mesh(indicatorFillGeo, indicatorFillMat);
+    const bedHeadPillowGeo = new THREE.BoxGeometry(0.84, 0.14, 0.30);
+    const bedHeadPillowMat = new THREE.MeshBasicMaterial({
+      color: '#f8fafc',
+      transparent: true,
+      opacity: 0.45,
+      depthWrite: false,
+    });
+    const bedHeadPillow = new THREE.Mesh(bedHeadPillowGeo, bedHeadPillowMat);
+    bedHeadPillow.position.set(0, -0.1, -0.26);
+    bedHeadPreviewGroup.add(bedHeadWire, bedHeadFill, bedHeadPillow);
+
+    indicatorGroup.add(indicatorWire, indicatorFill, facingArrow, stairPreviewGroup, bedHeadPreviewGroup);
     scene.add(indicatorGroup);
 
     const dropGuideGeo = new THREE.BufferGeometry().setFromPoints([
@@ -436,6 +456,7 @@ export function BuilderViewport({
 
     function syncBlocks() {
       const targetBlocks = propsRef.current.blocks;
+      const chestConnectMap = getChestPartnerMap(targetBlocks);
       let changed = false;
 
       for (const [key, obj] of objectByKey.entries()) {
@@ -447,20 +468,21 @@ export function BuilderViewport({
       }
 
       for (const [key, rawId] of Object.entries(targetBlocks)) {
+        const connect = chestConnectMap.get(key) ?? 'none';
         const existing = objectByKey.get(key);
         if (existing) {
-          if (existing.userData.blockId === rawId) continue;
+          if (existing.userData.blockId === rawId && existing.userData.chestConnect === connect) continue;
           blocksGroup.remove(existing);
           objectByKey.delete(key);
         }
         const [x, y, z] = parseBlockKey(key);
-        const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl);
+        const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect);
         blocksGroup.add(obj);
         objectByKey.set(key, obj);
         changed = true;
       }
 
-      if (changed) rebuildRaycastList();
+      if (changed || raycastTargets.length === 0) rebuildRaycastList();
       requestRender();
     }
 
@@ -470,11 +492,20 @@ export function BuilderViewport({
       }
       const keys = propsRef.current.selectedKeys;
       for (const key of keys) {
-        if (!(key in propsRef.current.blocks)) continue;
+        const rawId = propsRef.current.blocks[key];
+        if (!rawId) continue;
         const [x, y, z] = parseBlockKey(key);
         const wire = new THREE.LineSegments(selectEdgesGeo, selectLineMat);
         wire.position.set(x, y + 0.5, z);
         selectionGroup.add(wire);
+
+        const spec = parseBlockSpec(rawId);
+        if (BLOCK_MAP.get(spec.baseId)?.shape === 'bed') {
+          const [dx, dz] = facingToBedOffset(spec.facing);
+          const headWire = new THREE.LineSegments(selectEdgesGeo, selectLineMat);
+          headWire.position.set(x + dx, y + 0.5, z + dz);
+          selectionGroup.add(headWire);
+        }
       }
       requestRender();
     }
@@ -532,8 +563,16 @@ export function BuilderViewport({
       const curVertical: BlockVertical =
         m === 'place' && def?.verticalRotatable ? (verticalOverride ?? lastVertical) : 'none';
 
+      const isBed = def?.shape === 'bed';
       facingArrow.visible = m === 'place';
       stairPreviewGroup.visible = m === 'place' && isStair;
+      bedHeadPreviewGroup.visible = m === 'place' && isBed;
+
+      if (bedHeadPreviewGroup.visible) {
+        const [dx, dz] = facingToBedOffset(curFacing);
+        bedHeadPreviewGroup.position.set(dx, 0, dz);
+        bedHeadPreviewGroup.rotation.y = facingToRotationY(curFacing);
+      }
 
       if (curVertical === 'up') {
         facingArrow.rotation.set(Math.PI / 2, 0, 0);
@@ -652,8 +691,9 @@ export function BuilderViewport({
           blockKey: string;
         };
         if (curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
+          const [bx, by, bz] = parseBlockKey(blockKey);
           return {
-            coord: [x, y, z],
+            coord: [bx, by, bz],
             hitBlockKey: blockKey,
             ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none' },
           };
@@ -801,8 +841,9 @@ export function BuilderViewport({
         const hits = raycaster.intersectObjects(raycastTargets, false);
         const hit = hits.find((h) => h.object !== groundPlate);
         if (hit) {
-          const { x, y, z } = hit.object.userData as { x: number; y: number; z: number };
-          delFn(x, y, z);
+          const { blockKey } = hit.object.userData as { blockKey: string };
+          const [bx, by, bz] = parseBlockKey(blockKey);
+          delFn(bx, by, bz);
         }
         return;
       }
@@ -858,6 +899,7 @@ export function BuilderViewport({
     });
     resizeObserver.observe(container);
 
+    rebuildRaycastList();
     syncBlocks();
     syncSelection();
     syncPasteGhost();
@@ -902,6 +944,8 @@ export function BuilderViewport({
       stairPrevSlabGeo.dispose();
       stairPrevStepGeo.dispose();
       stairPrevMat.dispose();
+      bedHeadPillowGeo.dispose();
+      bedHeadPillowMat.dispose();
       dropGuideGeo.dispose();
       dropGuideMat.dispose();
       envTex.dispose();
@@ -989,10 +1033,6 @@ export function BuilderViewport({
           <Compass className="h-3.5 w-3.5 sm:hidden" />
           <span className="hidden sm:inline">Front</span>
         </button>
-      </div>
-
-      <div className="pointer-events-none absolute right-3 bottom-3 z-10 hidden rounded-lg bg-[#0f172a]/72 px-2.5 py-1 text-[11px] text-slate-200 md:block">
-        Drag: Orbit 360° · Scroll: Zoom · R: Rotate · 4: Rotate Tool · Click: {mode === 'delete' ? 'Delete' : mode === 'select' ? 'Select' : mode === 'rotate' ? 'Rotate Block' : mode === 'paste' ? 'Paste' : 'Place'}
       </div>
     </div>
   );

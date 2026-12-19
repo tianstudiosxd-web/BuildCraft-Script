@@ -1,5 +1,5 @@
 import { Cloud, FolderOpen, HardDrive, Plus, Trash2, X } from 'lucide-react';
-import { STARTER_TEMPLATES, type BuilderProject } from '../lib/projects';
+import type { BuilderProject } from '../lib/projects';
 
 interface ProjectsModalProps {
   open: boolean;
@@ -11,7 +11,6 @@ interface ProjectsModalProps {
   onCreateNew: () => void;
   onLoadProject: (project: BuilderProject) => void;
   onDeleteProject: (id: string) => void;
-  onLoadTemplate: (templateId: string) => void;
 }
 
 export function ProjectsModal({
@@ -24,7 +23,6 @@ export function ProjectsModal({
   onCreateNew,
   onLoadProject,
   onDeleteProject,
-  onLoadTemplate,
 }: ProjectsModalProps) {
   if (!open) return null;
 
@@ -40,7 +38,7 @@ export function ProjectsModal({
         <div className="flex items-center justify-between border-b border-slate-700 bg-[#1b273d] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <FolderOpen className="h-5 w-5 text-sky-400" />
-            <h2 className="font-display text-lg font-bold text-white">Projects & Templates</h2>
+            <h2 className="font-display text-lg font-bold text-white">Saved Projects</h2>
             <span className="flex items-center gap-1 text-xs text-slate-400">
               {storageMode === 'cloud' ? (
                 <>
@@ -141,32 +139,6 @@ export function ProjectsModal({
                 })}
               </div>
             )}
-          </div>
-
-          <div>
-            <h3 className="mb-3 text-xs font-semibold tracking-wide text-slate-400">
-              Starter Templates
-            </h3>
-            <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-3">
-              {STARTER_TEMPLATES.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => {
-                    onLoadTemplate(tpl.id);
-                    onClose();
-                  }}
-                  className="flex cursor-pointer flex-col items-start rounded-xl border border-slate-700 bg-slate-800/60 p-3.5 text-left transition-colors hover:border-amber-400 hover:bg-slate-800"
-                >
-                  <span className="font-display text-sm font-semibold text-amber-300">
-                    {tpl.title}
-                  </span>
-                  <span className="mt-1 text-[11px] leading-relaxed text-slate-300">
-                    {tpl.description}
-                  </span>
-                </button>
-              ))}
-            </div>
           </div>
         </div>
       </div>

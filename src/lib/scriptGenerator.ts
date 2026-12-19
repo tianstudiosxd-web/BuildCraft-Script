@@ -1,5 +1,3 @@
-import { parseBlockSpec } from './blocks';
-
 export type ScriptMode = 'compact' | 'detailed';
 
 export interface BlockEntry {
@@ -62,8 +60,13 @@ function compressBlocks(entries: BlockEntry[]): BuildOp[] {
     if (!remaining.has(startKey)) continue;
 
     const { blockId } = start;
-    // Do not merge blocks with orientation/wall states or 2-block-tall doors
-    if (blockId.includes('[') || blockId.endsWith('_door')) {
+    // Do not merge blocks with orientation/wall states, 2-block-tall doors, 2-block beds, or chests
+    if (
+      blockId.includes('[') ||
+      blockId.endsWith('_door') ||
+      blockId.endsWith('bed') ||
+      blockId === 'minecraft:chest'
+    ) {
       remaining.delete(startKey);
       ops.push({ type: 'set', blockId, x: start.x, y: start.y, z: start.z });
       continue;
@@ -152,33 +155,27 @@ export function generateBedrockScript(options: {
   const entries = entriesFromMap(blocks);
 
   if (entries.length === 0) {
-    return `import { system, BlockVolume } from "@minecraft/server";
+    return `import { system } from "@minecraft/server";
 
-/**
- * Project     : ${title}
- * Total Blocks: 0
- * Trigger     : /scriptevent builder:${safeCmd}
- *
- * Click the 3D grid to start placing blocks.
- */
 export function ${fnName}(dimension, origin) {
-  // No blocks placed in the builder yet.
   void dimension;
   void origin;
-  void BlockVolume;
 }
 
 system.afterEvents.scriptEventReceive.subscribe((event) => {
   if (event.id !== "builder:${safeCmd}") return;
-  const entity = event.sourceEntity;
-  if (!entity) return;
+  const source = event.sourceEntity;
+  if (!source) return;
 
   const origin = {
-    x: Math.floor(entity.location.x),
-    y: Math.floor(entity.location.y),
-    z: Math.floor(entity.location.z),
+    x: Math.floor(source.location.x) + 1,
+    y: Math.floor(source.location.y),
+    z: Math.floor(source.location.z) + 1,
   };
-  ${fnName}(entity.dimension, origin);
+
+  system.run(() => {
+    ${fnName}(source.dimension, origin);
+  });
 });
 `;
   }
@@ -186,9 +183,6 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
-  let maxX = -Infinity;
-  let maxY = -Infinity;
-  let maxZ = -Infinity;
 
   const uniqueBlocks = new Set<string>();
   let needsHelper = false;
@@ -196,16 +190,16 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     minX = Math.min(minX, e.x);
     minY = Math.min(minY, e.y);
     minZ = Math.min(minZ, e.z);
-    maxX = Math.max(maxX, e.x);
-    maxY = Math.max(maxY, e.y);
-    maxZ = Math.max(maxZ, e.z);
     uniqueBlocks.add(e.blockId);
-    if (e.blockId.includes('[') || e.blockId.endsWith('_door')) needsHelper = true;
+    if (
+      e.blockId.includes('[') ||
+      e.blockId.endsWith('_door') ||
+      e.blockId.endsWith('bed') ||
+      e.blockId === 'minecraft:chest'
+    ) {
+      needsHelper = true;
+    }
   }
-
-  const sizeX = maxX - minX + 1;
-  const sizeY = maxY - minY + 1;
-  const sizeZ = maxZ - minZ + 1;
 
   const normalized = entries.map((e) => ({
     x: e.x - minX,
@@ -231,7 +225,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   const paletteMap = new Map(paletteList.map((id, idx) => [id, idx]));
 
   const paletteLines = paletteList
-    .map((id, idx) => `  "${id}", // [${idx}]`)
+    .map((id) => `  "${id}",`)
     .join('\n');
 
   const bodyLines = ops
@@ -257,7 +251,6 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
   const dirMap = { north: 3, south: 2, west: 1, east: 0 };
   const doorDirMap = { east: 0, south: 1, west: 2, north: 3 };
-  // Bedrock torch_facing_direction points from wall toward open space opposite attachment
   const torchDirMap = { floor: "top", east: "west", west: "east", south: "north", north: "south" };
   const buttonFaceMap = { floor: 1, ceiling: 0, south: 2, north: 3, east: 4, west: 5 };
   const sixFaceMap = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 };
@@ -271,6 +264,22 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       block.setPermutation(BlockPermutation.resolve(baseId, { direction: doorDirMap[facing] ?? 3, upper_block_bit: false }));
       if (upper) {
         upper.setPermutation(BlockPermutation.resolve(baseId, { direction: doorDirMap[facing] ?? 3, upper_block_bit: true }));
+      }
+      return;
+    }
+
+    if (baseId === "minecraft:bed" || baseId.endsWith("_bed")) {
+      const bedDirMap = {
+        south: { dx: 0, dz: 1, dir: 0 },
+        west: { dx: -1, dz: 0, dir: 1 },
+        north: { dx: 0, dz: -1, dir: 2 },
+        east: { dx: 1, dz: 0, dir: 3 },
+      };
+      const cfg = bedDirMap[facing] ?? bedDirMap.north;
+      const head = dimension.getBlock({ x: location.x + cfg.dx, y: location.y, z: location.z + cfg.dz });
+      block.setPermutation(BlockPermutation.resolve(baseId, { direction: cfg.dir, head_piece_bit: false }));
+      if (head) {
+        head.setPermutation(BlockPermutation.resolve(baseId, { direction: cfg.dir, head_piece_bit: true }));
       }
       return;
     }
@@ -348,24 +357,12 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     ${placeCall}
   }`;
 
-  const uniqueBaseIds = new Set(paletteList.map((p) => parseBlockSpec(p).baseId)).size;
-
   return `${imports}
-
-/**
- * Project     : ${title}
- * Export Mode : ${mode === 'compact' ? 'Compact (fillBlocks + setBlockType)' : 'Detailed (setBlockType)'}
- * Total Blocks: ${entries.length} (${uniqueBaseIds} unique block types)
- * Dimensions  : ${sizeX} x ${sizeY} x ${sizeZ} (X x Y x Z)
- * Operations  : ${ops.length}
- * MC Command  : /scriptevent builder:${safeCmd}
- */
 
 const PALETTE = [
 ${paletteLines}
 ];
 
-// Format: [paletteIndex, x, y, z]${hasFillOp ? ' or [paletteIndex, x1, y1, z1, x2, y2, z2]' : ''}
 const BUILD_DATA = [
 ${bodyLines}
 ];
@@ -387,9 +384,6 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
   system.run(() => {
     ${fnName}(source.dimension, origin);
-    if (typeof source.sendMessage === "function") {
-      source.sendMessage(\`§a[BedrockCraft]§r Built "${title}" (${entries.length} blocks).\`);
-    }
   });
 });
 `;

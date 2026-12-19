@@ -71,7 +71,7 @@ export function LoginHome({ onGoogleLogin, onOpenGuest, authError }: LoginHomePr
               Build in 3D, Export to Bedrock!
             </h1>
             <p className="mt-2.5 max-w-md text-sm leading-relaxed font-medium text-sky-100 sm:text-base">
-              Place authentic Minecraft blocks, stairs, beds, torches, and lanterns with 360° preview and export ready-to-run <span className="font-mono text-amber-300">@minecraft/server</span> scripts.
+              This website supports the creation of Minecraft Structures and converts them into Script Api Minecraft Structure code
             </p>
           </div>
         </section>
@@ -99,7 +99,7 @@ export function LoginHome({ onGoogleLogin, onOpenGuest, authError }: LoginHomePr
                 BedrockCraft
               </h2>
               <p className="text-xs font-medium text-slate-600">
-                Android · Tablet · Windows
+                Generates custom structure and converts them into Script Api
               </p>
             </div>
           </div>
@@ -148,14 +148,14 @@ export function LoginHome({ onGoogleLogin, onOpenGuest, authError }: LoginHomePr
             <div className="flex items-start gap-2.5">
               <Cloud className="mt-0.5 h-4 w-4 shrink-0 text-sky-700" />
               <p>
-                <strong className="font-bold text-[#141926]">Google Sign-In (Firebase):</strong> projects sync securely to the cloud across Android, tablet, and PC.
+                <strong className="font-bold text-[#141926]">Google Account:</strong> projects sync securely to the cloud across Android, tablet, and PC.
               </p>
             </div>
             <div className="h-px bg-[#141926]/15" />
             <div className="flex items-start gap-2.5">
               <HardDrive className="mt-0.5 h-4 w-4 shrink-0 text-amber-700" />
               <p>
-                <strong className="font-bold text-[#141926]">Open Web App (No Login):</strong> stores unsaved builds in browser <span className="font-mono font-semibold">localStorage</span>.
+                <strong className="font-bold text-[#141926]">Open Web App:</strong> stores unsaved builds in browser <span className="font-mono font-semibold">localStorage</span>.
               </p>
             </div>
             <div className="flex items-start gap-2 rounded-xl border border-amber-700/35 bg-amber-100/90 px-3 py-2 text-[11px] font-medium text-amber-950">

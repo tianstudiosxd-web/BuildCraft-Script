@@ -215,7 +215,10 @@ type TextureKey =
   | 'observer_side'
   | 'dispenser_front'
   | 'dropper_front'
-  | 'target';
+  | 'target'
+  | 'moss_block'
+  | 'calcite'
+  | 'tuff';
 
 export const BLOCK_CATEGORIES: BlockCategory[] = [
   'All',
@@ -247,6 +250,7 @@ export const BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:oak_leaves', name: 'Oak Leaves', category: 'Nature', topPattern: 'oak_leaves', sidePattern: 'oak_leaves', accentColor: '#487e28', roughness: 0.92 },
   { id: 'minecraft:spruce_leaves', name: 'Spruce Leaves', category: 'Nature', topPattern: 'spruce_leaves', sidePattern: 'spruce_leaves', accentColor: '#375c3e', roughness: 0.92 },
   { id: 'minecraft:cherry_leaves', name: 'Cherry Leaves', category: 'Nature', topPattern: 'cherry_leaves', sidePattern: 'cherry_leaves', accentColor: '#e59fb5', roughness: 0.86 },
+  { id: 'minecraft:moss_block', name: 'Moss Block', category: 'Nature', topPattern: 'moss_block', sidePattern: 'moss_block', accentColor: '#596d2f', roughness: 0.94 },
   { id: 'minecraft:water', name: 'Water', category: 'Nature', topPattern: 'water', sidePattern: 'water', transparent: true, opacity: 0.72, accentColor: '#2c6fe0', roughness: 0.12 },
 
   // Wood
@@ -278,6 +282,8 @@ export const BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:andesite', name: 'Andesite', category: 'Stone', topPattern: 'andesite', sidePattern: 'andesite', accentColor: '#888888', roughness: 0.9 },
   { id: 'minecraft:granite', name: 'Granite', category: 'Stone', topPattern: 'granite', sidePattern: 'granite', accentColor: '#996c59', roughness: 0.88 },
   { id: 'minecraft:diorite', name: 'Diorite', category: 'Stone', topPattern: 'diorite', sidePattern: 'diorite', accentColor: '#bababa', roughness: 0.88 },
+  { id: 'minecraft:calcite', name: 'Calcite', category: 'Stone', topPattern: 'calcite', sidePattern: 'calcite', accentColor: '#dfe0dc', roughness: 0.82 },
+  { id: 'minecraft:tuff', name: 'Tuff', category: 'Stone', topPattern: 'tuff', sidePattern: 'tuff', accentColor: '#6c6d66', roughness: 0.93 },
   { id: 'minecraft:deepslate', name: 'Deepslate', category: 'Stone', topPattern: 'deepslate', sidePattern: 'deepslate', accentColor: '#505054', roughness: 0.9 },
   { id: 'minecraft:cobbled_deepslate', name: 'Cobbled Deepslate', category: 'Stone', topPattern: 'cobbled_deepslate', sidePattern: 'cobbled_deepslate', accentColor: '#4a4a4f', roughness: 0.94 },
   { id: 'minecraft:deepslate_bricks', name: 'Deepslate Bricks', category: 'Stone', topPattern: 'deepslate_bricks', sidePattern: 'deepslate_bricks', accentColor: '#48484c', roughness: 0.86 },
@@ -589,6 +595,90 @@ export function facingToRotationY(facing: BlockFacing): number {
     default:
       return 0;
   }
+}
+
+export type ChestConnect = 'none' | 'posX' | 'negX';
+
+/**
+ * Offset from a bed's foot cell to its head (pillow) cell in world XZ coordinates.
+ * Matches Minecraft's placement where the pillow end extends forward in the facing direction.
+ */
+export function facingToBedOffset(facing: BlockFacing): [number, number] {
+  switch (facing) {
+    case 'east':
+      return [1, 0];
+    case 'south':
+      return [0, 1];
+    case 'west':
+      return [-1, 0];
+    default:
+      return [0, -1];
+  }
+}
+
+/**
+ * World XZ offset corresponding to local +X on a block rotated by facingToRotationY(facing).
+ */
+export function chestLocalPosXOffset(facing: BlockFacing): [number, number] {
+  switch (facing) {
+    case 'east':
+      return [0, 1];
+    case 'south':
+      return [-1, 0];
+    case 'west':
+      return [0, -1];
+    default:
+      return [1, 0];
+  }
+}
+
+export function isBedBlockId(rawId: string): boolean {
+  const { baseId } = parseBlockSpec(rawId);
+  return BLOCK_MAP.get(baseId)?.shape === 'bed';
+}
+
+export function isChestBlockId(rawId: string): boolean {
+  const { baseId } = parseBlockSpec(rawId);
+  return BLOCK_MAP.get(baseId)?.shape === 'chest';
+}
+
+/**
+ * Deterministically pairs adjacent chests that share the exact same facing along their
+ * local left/right axis into Minecraft double (large) chests.
+ */
+export function getChestPartnerMap(blocks: Record<string, string>): Map<string, ChestConnect> {
+  const result = new Map<string, ChestConnect>();
+  const chests: Array<{ key: string; x: number; y: number; z: number; facing: BlockFacing }> = [];
+
+  for (const [key, rawId] of Object.entries(blocks)) {
+    const spec = parseBlockSpec(rawId);
+    if (BLOCK_MAP.get(spec.baseId)?.shape !== 'chest') continue;
+    const [x, y, z] = key.split(',').map(Number);
+    chests.push({ key, x: x || 0, y: y || 0, z: z || 0, facing: spec.facing });
+  }
+
+  chests.sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x);
+  const byKey = new Map(chests.map((c) => [c.key, c]));
+
+  for (const c of chests) {
+    if (result.has(c.key)) continue;
+    const [px, pz] = chestLocalPosXOffset(c.facing);
+    const posKey = `${c.x + px},${c.y},${c.z + pz}`;
+    const posPartner = byKey.get(posKey);
+    if (posPartner && posPartner.facing === c.facing && !result.has(posKey)) {
+      result.set(c.key, 'posX');
+      result.set(posKey, 'negX');
+      continue;
+    }
+    const negKey = `${c.x - px},${c.y},${c.z - pz}`;
+    const negPartner = byKey.get(negKey);
+    if (negPartner && negPartner.facing === c.facing && !result.has(negKey)) {
+      result.set(c.key, 'negX');
+      result.set(negKey, 'posX');
+    }
+  }
+
+  return result;
 }
 
 /**
@@ -903,6 +993,43 @@ function drawPattern(ctx: CanvasRenderingContext2D, key: TextureKey) {
     case 'polished_granite': drawPolished(ctx, '#9c6e5a', '#bc8f7b', '#754c3b', 141); break;
     case 'diorite': drawNoise(ctx, '#c7c7c7', 38, 29, ['#d9d9d9', '#c2c2c2', '#8f8f8f', '#efefef']); break;
     case 'polished_diorite': drawPolished(ctx, '#cfcfcf', '#efefef', '#969696', 142); break;
+    case 'moss_block':
+      drawNoise(ctx, '#596d2f', 32, 161, ['#4a5e25', '#596d2f', '#6b8534', '#77923a', '#3f5020']);
+      for (let i = 0; i < 18; i++) {
+        const mx = Math.floor(hash2d(i, 1, 162) * 16);
+        const my = Math.floor(hash2d(i, 2, 162) * 16);
+        ctx.fillStyle = i % 2 === 0 ? '#7f9b3f' : '#3d4f1e';
+        ctx.fillRect(mx, my, i % 3 === 0 ? 2 : 1, 1);
+      }
+      break;
+    case 'calcite':
+      drawNoise(ctx, '#dfe0dc', 20, 163, ['#dfe0dc', '#eaebe8', '#d2d4d0', '#f3f4f2']);
+      for (let y = 0; y < 16; y++) {
+        for (let x = 0; x < 16; x++) {
+          const band = (x + y * 2) % 9;
+          if (band === 2 || band === 3) {
+            ctx.fillStyle = hash2d(x, y, 164) > 0.45 ? '#c2c4c0' : '#b2b4b0';
+            ctx.fillRect(x, y, 1, 1);
+          } else if (band === 7 && hash2d(x, y, 165) > 0.65) {
+            ctx.fillStyle = '#c9cbc7';
+            ctx.fillRect(x, y, 1, 1);
+          }
+        }
+      }
+      break;
+    case 'tuff':
+      drawNoise(ctx, '#6c6d66', 28, 166, ['#6c6d66', '#787970', '#5a5b54', '#85867b', '#4d4e48']);
+      for (let y = 1; y < 15; y += 3) {
+        for (let x = 1; x < 15; x += 4) {
+          if (hash2d(x, y, 167) > 0.4) {
+            ctx.fillStyle = '#53544d';
+            ctx.fillRect(x, y, 2, 1);
+            ctx.fillStyle = '#8b8c80';
+            ctx.fillRect(x, y - 1, 1, 1);
+          }
+        }
+      }
+      break;
     case 'deepslate': drawNoise(ctx, '#505054', 28, 30, ['#434347', '#505054', '#5c5c61', '#38383b']); break;
     case 'cobbled_deepslate': drawCobble(ctx, '#4d4d52', 143, false); break;
     case 'deepslate_bricks': drawBricks(ctx, '#4d4d52', '#2e2e33', 31, 4, false, false); break;
@@ -1286,10 +1413,11 @@ export function getBlockMaterial(
 const SHARED_UNIT_GEO = new THREE.BoxGeometry(1, 1, 1);
 const SHARED_STAIR_BOTTOM_GEO = new THREE.BoxGeometry(1, 0.5, 1);
 const SHARED_STAIR_TOP_GEO = new THREE.BoxGeometry(1, 0.5, 0.5);
-const SHARED_BED_BASE_GEO = new THREE.BoxGeometry(0.92, 0.34, 0.96);
-const SHARED_BED_BLANKET_GEO = new THREE.BoxGeometry(0.94, 0.14, 0.62);
-const SHARED_BED_PILLOW_GEO = new THREE.BoxGeometry(0.84, 0.16, 0.28);
-const SHARED_BED_LEG_GEO = new THREE.BoxGeometry(0.14, 0.16, 0.14);
+const SHARED_BED_BASE_GEO = new THREE.BoxGeometry(0.96, 0.18, 1.94);
+const SHARED_BED_BLANKET_GEO = new THREE.BoxGeometry(0.98, 0.21, 1.50);
+const SHARED_BED_HEAD_SHEET_GEO = new THREE.BoxGeometry(0.98, 0.21, 0.46);
+const SHARED_BED_PILLOW_GEO = new THREE.BoxGeometry(0.84, 0.06, 0.30);
+const SHARED_BED_LEG_GEO = new THREE.BoxGeometry(0.18, 0.18, 0.18);
 const SHARED_TORCH_STICK_GEO = new THREE.BoxGeometry(0.14, 0.62, 0.14);
 const SHARED_TORCH_FLAME_GEO = new THREE.BoxGeometry(0.18, 0.2, 0.18);
 const SHARED_LANTERN_BODY_GEO = new THREE.BoxGeometry(0.38, 0.42, 0.38);
@@ -1298,6 +1426,10 @@ const SHARED_LANTERN_CAP_GEO = new THREE.BoxGeometry(0.42, 0.08, 0.42);
 const SHARED_LANTERN_RING_GEO = new THREE.BoxGeometry(0.18, 0.14, 0.06);
 const SHARED_CHEST_BASE_GEO = new THREE.BoxGeometry(0.86, 0.56, 0.86);
 const SHARED_CHEST_LID_GEO = new THREE.BoxGeometry(0.86, 0.28, 0.86);
+const SHARED_CHEST_RIM_GEO = new THREE.BoxGeometry(0.88, 0.05, 0.88);
+const SHARED_CHEST_HALF_BASE_GEO = new THREE.BoxGeometry(0.93, 0.56, 0.86);
+const SHARED_CHEST_HALF_LID_GEO = new THREE.BoxGeometry(0.93, 0.28, 0.86);
+const SHARED_CHEST_HALF_RIM_GEO = new THREE.BoxGeometry(0.94, 0.05, 0.88);
 const SHARED_CHEST_LATCH_GEO = new THREE.BoxGeometry(0.14, 0.22, 0.08);
 const SHARED_DOOR_SLAB_GEO = new THREE.BoxGeometry(1, 2, 0.18);
 const SHARED_DOOR_LOWER_PANEL_GEO = new THREE.BoxGeometry(0.7, 0.72, 0.21);
@@ -1361,6 +1493,7 @@ export function buildBlockObject(
   z: number,
   maxAnisotropy: number,
   castShadow: boolean,
+  chestConnect: ChestConnect = 'none',
 ): THREE.Object3D {
   const { baseId, facing, wall, half, vertical } = parseBlockSpec(rawId);
   const def = BLOCK_MAP.get(baseId) ?? BLOCK_CATALOG[0];
@@ -1376,20 +1509,28 @@ export function buildBlockObject(
     } else if (def.rotatable) {
       mesh.rotation.y = facingToRotationY(facing);
     }
-    mesh.userData = { blockKey: key, blockId: rawId, x, y, z, isProxy: true };
+    mesh.userData = { blockKey: key, blockId: rawId, x, y, z, chestConnect: 'none', isProxy: true };
     return mesh;
   }
 
   const group = new THREE.Group();
   group.position.set(x, y + 0.5, z);
-  group.userData = { blockKey: key, blockId: rawId, x, y, z };
+  group.userData = { blockKey: key, blockId: rawId, x, y, z, chestConnect };
 
-  // Invisible raycast proxy covering cell (2 blocks tall for doors!)
+  // Invisible raycast proxy covering cell (2 blocks tall for doors, 2 blocks long for beds!)
   if (shape === 'door') {
     const proxy = new THREE.Mesh(SHARED_DOOR_PROXY_GEO, SHARED_PROXY_MAT);
     proxy.position.set(0, 0.5, 0);
     proxy.userData = { blockKey: key, blockId: rawId, x, y, z, isProxy: true };
     group.add(proxy);
+  } else if (shape === 'bed') {
+    const [dx, dz] = facingToBedOffset(facing);
+    const footProxy = new THREE.Mesh(SHARED_UNIT_GEO, SHARED_PROXY_MAT);
+    footProxy.userData = { blockKey: key, blockId: rawId, x, y, z, isProxy: true };
+    const headProxy = new THREE.Mesh(SHARED_UNIT_GEO, SHARED_PROXY_MAT);
+    headProxy.position.set(dx, 0, dz);
+    headProxy.userData = { blockKey: key, blockId: rawId, x: x + dx, y, z: z + dz, isProxy: true };
+    group.add(footProxy, headProxy);
   } else {
     const proxy = new THREE.Mesh(SHARED_UNIT_GEO, SHARED_PROXY_MAT);
     proxy.userData = { blockKey: key, blockId: rawId, x, y, z, isProxy: true };
@@ -1567,23 +1708,40 @@ export function buildBlockObject(
     const woodMat = getBlockMaterial('minecraft:oak_planks', maxAnisotropy);
     const blanketMat = getTintMat(def.variantColor ?? '#b52822');
 
+    // Authentic 2-block-long Minecraft bed spanning foot (z = 0) to head (z = -1)
     const base = new THREE.Mesh(SHARED_BED_BASE_GEO, woodMat);
-    base.position.set(0, -0.17, 0);
+    base.position.set(0, -0.23, -0.5);
     base.castShadow = castShadow;
     base.receiveShadow = castShadow;
-    const blanket = new THREE.Mesh(SHARED_BED_BLANKET_GEO, blanketMat);
-    blanket.position.set(0, 0.06, 0.16);
-    blanket.castShadow = castShadow;
-    const pillow = new THREE.Mesh(SHARED_BED_PILLOW_GEO, SHARED_PILLOW_MAT);
-    pillow.position.set(0, 0.07, -0.32);
 
-    const legs: [number, number][] = [[-0.36, -0.38], [0.36, -0.38], [-0.36, 0.38], [0.36, 0.38]];
+    const blanket = new THREE.Mesh(SHARED_BED_BLANKET_GEO, blanketMat);
+    blanket.position.set(0, -0.04, -0.28);
+    blanket.castShadow = castShadow;
+    blanket.receiveShadow = castShadow;
+
+    const headSheet = new THREE.Mesh(SHARED_BED_HEAD_SHEET_GEO, SHARED_PILLOW_MAT);
+    headSheet.position.set(0, -0.04, -1.26);
+    headSheet.castShadow = castShadow;
+    headSheet.receiveShadow = castShadow;
+
+    const pillow = new THREE.Mesh(SHARED_BED_PILLOW_GEO, SHARED_PILLOW_MAT);
+    pillow.position.set(0, 0.08, -1.26);
+    pillow.castShadow = castShadow;
+
+    const legs: [number, number][] = [
+      [-0.39, 0.38],
+      [0.39, 0.38],
+      [-0.39, -1.38],
+      [0.39, -1.38],
+    ];
     for (const [lx, lz] of legs) {
       const leg = new THREE.Mesh(SHARED_BED_LEG_GEO, woodMat);
-      leg.position.set(lx, -0.42, lz);
+      leg.position.set(lx, -0.41, lz);
+      leg.castShadow = castShadow;
+      leg.receiveShadow = castShadow;
       visual.add(leg);
     }
-    visual.add(base, blanket, pillow);
+    visual.add(base, blanket, headSheet, pillow);
   } else if (shape === 'lantern') {
     const core = new THREE.Mesh(
       SHARED_LANTERN_CORE_GEO,
@@ -1606,16 +1764,40 @@ export function buildBlockObject(
     visual.add(core, frame, topCap, ring);
   } else if (shape === 'chest') {
     visual.rotation.y = facingToRotationY(facing);
-    const base = new THREE.Mesh(SHARED_CHEST_BASE_GEO, SHARED_CHEST_WOOD_MAT);
-    base.position.set(0, -0.22, 0);
-    const lid = new THREE.Mesh(SHARED_CHEST_LID_GEO, SHARED_CHEST_WOOD_MAT);
-    lid.position.set(0, 0.2, 0);
-    const rim = new THREE.Mesh(SHARED_CHEST_BASE_GEO, SHARED_CHEST_TRIM_MAT);
-    rim.scale.set(1.02, 0.08, 1.02);
-    rim.position.set(0, 0.06, 0);
-    const latch = new THREE.Mesh(SHARED_CHEST_LATCH_GEO, SHARED_LATCH_MAT);
-    latch.position.set(0, 0.05, 0.44);
-    visual.add(base, lid, rim, latch);
+    if (chestConnect === 'none') {
+      const base = new THREE.Mesh(SHARED_CHEST_BASE_GEO, SHARED_CHEST_WOOD_MAT);
+      base.position.set(0, -0.22, 0);
+      base.castShadow = castShadow;
+      base.receiveShadow = castShadow;
+      const lid = new THREE.Mesh(SHARED_CHEST_LID_GEO, SHARED_CHEST_WOOD_MAT);
+      lid.position.set(0, 0.2, 0);
+      lid.castShadow = castShadow;
+      lid.receiveShadow = castShadow;
+      const rim = new THREE.Mesh(SHARED_CHEST_RIM_GEO, SHARED_CHEST_TRIM_MAT);
+      rim.position.set(0, 0.06, 0);
+      const latch = new THREE.Mesh(SHARED_CHEST_LATCH_GEO, SHARED_LATCH_MAT);
+      latch.position.set(0, 0.05, 0.44);
+      visual.add(base, lid, rim, latch);
+    } else {
+      const dir = chestConnect === 'posX' ? 1 : -1;
+      const base = new THREE.Mesh(SHARED_CHEST_HALF_BASE_GEO, SHARED_CHEST_WOOD_MAT);
+      base.position.set(dir * 0.035, -0.22, 0);
+      base.castShadow = castShadow;
+      base.receiveShadow = castShadow;
+      const lid = new THREE.Mesh(SHARED_CHEST_HALF_LID_GEO, SHARED_CHEST_WOOD_MAT);
+      lid.position.set(dir * 0.035, 0.2, 0);
+      lid.castShadow = castShadow;
+      lid.receiveShadow = castShadow;
+      const rim = new THREE.Mesh(SHARED_CHEST_HALF_RIM_GEO, SHARED_CHEST_TRIM_MAT);
+      rim.position.set(dir * 0.03, 0.06, 0);
+      visual.add(base, lid, rim);
+      // Render one centered latch right across the seam on the posX half
+      if (chestConnect === 'posX') {
+        const latch = new THREE.Mesh(SHARED_CHEST_LATCH_GEO, SHARED_LATCH_MAT);
+        latch.position.set(0.5, 0.05, 0.44);
+        visual.add(latch);
+      }
+    }
   }
 
   return group;
