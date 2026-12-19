@@ -1,0 +1,999 @@
+import { useEffect, useRef, useState } from 'react';
+import * as THREE from 'three';
+import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
+import { Compass, RotateCcw } from 'lucide-react';
+import {
+  BLOCK_MAP,
+  buildBlockObject,
+  cameraDirToFacing,
+  facingToRotationY,
+  type BlockFacing,
+  type BlockHalf,
+  type BlockVertical,
+} from '../lib/blocks';
+import { makeBlockKey, parseBlockKey, type BlockEntry } from '../lib/scriptGenerator';
+
+export type BuilderMode = 'place' | 'delete' | 'select' | 'paste' | 'rotate';
+
+export interface PlacementContext {
+  normal: [number, number, number];
+  facing: BlockFacing;
+  half: BlockHalf;
+  vertical: BlockVertical;
+}
+
+interface BuilderViewportProps {
+  blocks: Record<string, string>;
+  selectedBlockId: string;
+  facing: BlockFacing;
+  autoFace: boolean;
+  mode: BuilderMode;
+  selectedKeys: string[];
+  clipboard: BlockEntry[];
+  onPlaceBlock: (x: number, y: number, z: number, ctx: PlacementContext) => void;
+  onDeleteBlock: (x: number, y: number, z: number) => void;
+  onToggleSelect: (key: string) => void;
+  onRotateBlock: (key: string) => void;
+  onPasteAt: (x: number, y: number, z: number) => void;
+  onHoverCoordChange?: (coord: [number, number, number] | null) => void;
+}
+
+const GRID_HALF = 16;
+const MAX_HEIGHT = 31;
+
+const _vec3 = new THREE.Vector3();
+const _camDir = new THREE.Vector3();
+const _hitNormal = new THREE.Vector3();
+const _pointerNdc = new THREE.Vector2();
+
+function detectSoftwareWebGL(): boolean {
+  try {
+    const probe = document.createElement('canvas');
+    const gl = probe.getContext('webgl2') || probe.getContext('webgl');
+    if (!gl) return true;
+    const ext = gl.getExtension('WEBGL_debug_renderer_info');
+    const param = ext ? ext.UNMASKED_RENDERER_WEBGL : gl.RENDERER;
+    const gpu = String(gl.getParameter(param));
+    gl.getExtension('WEBGL_lose_context')?.loseContext();
+    return /SwiftShader|llvmpipe|softpipe|Software|Basic Render/i.test(gpu);
+  } catch {
+    return true;
+  }
+}
+
+export function BuilderViewport({
+  blocks,
+  selectedBlockId,
+  facing,
+  autoFace,
+  mode,
+  selectedKeys,
+  clipboard,
+  onPlaceBlock,
+  onDeleteBlock,
+  onToggleSelect,
+  onRotateBlock,
+  onPasteAt,
+  onHoverCoordChange,
+}: BuilderViewportProps) {
+  const mountRef = useRef<HTMLDivElement>(null);
+  const [contextLost, setContextLost] = useState(false);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
+  const [hoverCoord, setHoverCoord] = useState<[number, number, number] | null>(null);
+  const [liveOrientLabel, setLiveOrientLabel] = useState<string>('NORTH');
+
+  const propsRef = useRef({
+    blocks,
+    selectedBlockId,
+    facing,
+    autoFace,
+    mode,
+    selectedKeys,
+    clipboard,
+    onPlaceBlock,
+    onDeleteBlock,
+    onToggleSelect,
+    onRotateBlock,
+    onPasteAt,
+    onHoverCoordChange,
+  });
+  propsRef.current = {
+    blocks,
+    selectedBlockId,
+    facing,
+    autoFace,
+    mode,
+    selectedKeys,
+    clipboard,
+    onPlaceBlock,
+    onDeleteBlock,
+    onToggleSelect,
+    onRotateBlock,
+    onPasteAt,
+    onHoverCoordChange,
+  };
+
+  const apiRef = useRef<{
+    syncBlocks: () => void;
+    syncSelection: () => void;
+    syncPasteGhost: () => void;
+    updateIndicatorStyle: () => void;
+    setCameraPreset: (preset: 'iso' | 'top' | 'front') => void;
+  } | null>(null);
+
+  useEffect(() => {
+    const container = mountRef.current;
+    if (!container) return;
+
+    const isSoftwareGl = detectSoftwareWebGL();
+    let renderer: THREE.WebGLRenderer;
+    try {
+      renderer = new THREE.WebGLRenderer({
+        antialias: !isSoftwareGl,
+        powerPreference: 'high-performance',
+      });
+    } catch {
+      setWebglUnavailable(true);
+      return;
+    }
+
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.05;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    renderer.shadowMap.enabled = !isSoftwareGl;
+    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.domElement.style.display = 'block';
+    renderer.domElement.style.width = '100%';
+    renderer.domElement.style.height = '100%';
+    renderer.domElement.style.touchAction = 'none';
+    container.innerHTML = '';
+    container.appendChild(renderer.domElement);
+
+    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+
+    const scene = new THREE.Scene();
+    const skyColor = new THREE.Color('#c8e8fb');
+    scene.background = skyColor;
+    scene.fog = new THREE.Fog(skyColor, 48, 120);
+
+    const width = Math.max(container.clientWidth, 1);
+    const height = Math.max(container.clientHeight, 1);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 250);
+    camera.position.set(11, 10, 12);
+
+    const pmremGenerator = new THREE.PMREMGenerator(renderer);
+    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environment = envTex;
+    pmremGenerator.dispose();
+
+    const hemiLight = new THREE.HemisphereLight('#eef8ff', '#8ea085', 1.15);
+    scene.add(hemiLight);
+
+    const keyLight = new THREE.DirectionalLight('#fff2d6', 1.85);
+    keyLight.position.set(18, 28, 16);
+    keyLight.castShadow = !isSoftwareGl;
+    keyLight.shadow.mapSize.set(1024, 1024);
+    keyLight.shadow.camera.near = 2;
+    keyLight.shadow.camera.far = 90;
+    const d = 22;
+    keyLight.shadow.camera.left = -d;
+    keyLight.shadow.camera.right = d;
+    keyLight.shadow.camera.top = d;
+    keyLight.shadow.camera.bottom = -d;
+    keyLight.shadow.bias = -0.0006;
+    keyLight.shadow.normalBias = 0.025;
+    scene.add(keyLight);
+
+    const rimLight = new THREE.DirectionalLight('#a8d8ff', 0.65);
+    rimLight.position.set(-16, 14, -18);
+    scene.add(rimLight);
+
+    const controls = new OrbitControls(camera, renderer.domElement);
+    controls.enableDamping = !isSoftwareGl;
+    controls.dampingFactor = 0.08;
+    controls.minDistance = 4;
+    controls.maxDistance = 52;
+    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.target.set(0, 1.5, 0);
+    controls.update();
+
+    const groundSize = GRID_HALF * 2;
+    const groundBaseGeo = new THREE.BoxGeometry(groundSize + 0.4, 0.8, groundSize + 0.4);
+    const groundBaseMat = new THREE.MeshStandardMaterial({
+      color: '#5a7a4f',
+      roughness: 0.95,
+      metalness: 0,
+    });
+    const groundBase = new THREE.Mesh(groundBaseGeo, groundBaseMat);
+    groundBase.position.set(-0.5, -0.41, -0.5);
+    groundBase.receiveShadow = true;
+    scene.add(groundBase);
+
+    const groundTopGeo = new THREE.PlaneGeometry(groundSize, groundSize);
+    groundTopGeo.rotateX(-Math.PI / 2);
+    const groundTopMat = new THREE.MeshStandardMaterial({
+      color: '#b6d6a3',
+      roughness: 0.94,
+      metalness: 0,
+      polygonOffset: true,
+      polygonOffsetFactor: 1,
+      polygonOffsetUnits: 1,
+    });
+    const groundPlate = new THREE.Mesh(groundTopGeo, groundTopMat);
+    groundPlate.position.set(-0.5, 0, -0.5);
+    groundPlate.receiveShadow = true;
+    scene.add(groundPlate);
+
+    const gridHelper = new THREE.GridHelper(groundSize, groundSize, '#2e4d36', '#678f5c');
+    gridHelper.position.set(-0.5, 0.008, -0.5);
+    const gridMaterials = Array.isArray(gridHelper.material)
+      ? gridHelper.material
+      : [gridHelper.material];
+    gridMaterials.forEach((m) => {
+      m.transparent = true;
+      m.opacity = 0.55;
+      m.depthWrite = false;
+    });
+    scene.add(gridHelper);
+
+    const originXGeo = new THREE.BoxGeometry(1.1, 0.03, 0.08);
+    const originX = new THREE.Mesh(originXGeo, new THREE.MeshBasicMaterial({ color: '#ef4444' }));
+    originX.position.set(0.05, 0.015, -0.5);
+    scene.add(originX);
+
+    const originZGeo = new THREE.BoxGeometry(0.08, 0.03, 1.1);
+    const originZ = new THREE.Mesh(originZGeo, new THREE.MeshBasicMaterial({ color: '#2563eb' }));
+    originZ.position.set(-0.5, 0.015, 0.05);
+    scene.add(originZ);
+
+    const horizonGeo = new THREE.RingGeometry(24, 110, 48);
+    horizonGeo.rotateX(-Math.PI / 2);
+    const horizonMat = new THREE.MeshBasicMaterial({
+      color: '#d4ecfc',
+      transparent: true,
+      opacity: 0.55,
+      depthWrite: false,
+    });
+    const horizonPlane = new THREE.Mesh(horizonGeo, horizonMat);
+    horizonPlane.position.y = -0.82;
+    scene.add(horizonPlane);
+
+    const blocksGroup = new THREE.Group();
+    scene.add(blocksGroup);
+    const objectByKey = new Map<string, THREE.Object3D>();
+    const raycastTargets: THREE.Object3D[] = [];
+
+    function rebuildRaycastList() {
+      raycastTargets.length = 0;
+      for (const obj of objectByKey.values()) {
+        if (obj.userData.isProxy) {
+          raycastTargets.push(obj);
+        } else {
+          const proxy = obj.children.find((c) => c.userData.isProxy);
+          if (proxy) raycastTargets.push(proxy);
+        }
+      }
+      raycastTargets.push(groundPlate);
+    }
+
+    const selectionGroup = new THREE.Group();
+    scene.add(selectionGroup);
+    const selectEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.04, 1.04, 1.04));
+    const selectLineMat = new THREE.LineBasicMaterial({ color: '#f59e0b' });
+
+    const pasteGhostGroup = new THREE.Group();
+    pasteGhostGroup.visible = false;
+    scene.add(pasteGhostGroup);
+    const ghostBoxGeo = new THREE.BoxGeometry(0.98, 0.98, 0.98);
+    const ghostBoxMat = new THREE.MeshBasicMaterial({
+      color: '#10b981',
+      transparent: true,
+      opacity: 0.42,
+      depthWrite: false,
+    });
+    const ghostEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01, 1.01, 1.01));
+    const ghostEdgesMat = new THREE.LineBasicMaterial({ color: '#059669' });
+
+    // 1-block wireframe indicator cube + small directional front marker for rotatable blocks
+    const indicatorGroup = new THREE.Group();
+    indicatorGroup.visible = false;
+    const indicatorEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.03, 1.03, 1.03));
+    const indicatorLineMat = new THREE.LineBasicMaterial({ color: '#0284c7' });
+    const indicatorWire = new THREE.LineSegments(indicatorEdgesGeo, indicatorLineMat);
+    const indicatorFillGeo = new THREE.BoxGeometry(1.005, 1.005, 1.005);
+    const indicatorFillMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.2,
+      depthWrite: false,
+    });
+    const indicatorFill = new THREE.Mesh(indicatorFillGeo, indicatorFillMat);
+
+    const arrowGeo = new THREE.ConeGeometry(0.14, 0.28, 4);
+    arrowGeo.rotateX(-Math.PI / 2);
+    const arrowMat = new THREE.MeshBasicMaterial({ color: '#0284c7' });
+    const facingArrow = new THREE.Mesh(arrowGeo, arrowMat);
+    facingArrow.position.set(0, -0.35, -0.38);
+
+    // Translucent miniature stair orientation preview inside indicator cube
+    const stairPreviewGroup = new THREE.Group();
+    stairPreviewGroup.visible = false;
+    const stairPrevMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.36,
+      depthWrite: false,
+    });
+    const stairPrevSlabGeo = new THREE.BoxGeometry(0.96, 0.48, 0.96);
+    const stairPrevStepGeo = new THREE.BoxGeometry(0.96, 0.48, 0.48);
+    const stairPrevSlab = new THREE.Mesh(stairPrevSlabGeo, stairPrevMat);
+    const stairPrevStep = new THREE.Mesh(stairPrevStepGeo, stairPrevMat);
+    stairPreviewGroup.add(stairPrevSlab, stairPrevStep);
+
+    indicatorGroup.add(indicatorWire, indicatorFill, facingArrow, stairPreviewGroup);
+    scene.add(indicatorGroup);
+
+    const dropGuideGeo = new THREE.BufferGeometry().setFromPoints([
+      new THREE.Vector3(0, 0, 0),
+      new THREE.Vector3(0, -1, 0),
+    ]);
+    const dropGuideMat = new THREE.LineBasicMaterial({
+      color: '#0284c7',
+      transparent: true,
+      opacity: 0.55,
+    });
+    const dropGuide = new THREE.Line(dropGuideGeo, dropGuideMat);
+    dropGuide.visible = false;
+    scene.add(dropGuide);
+
+    let frameId = 0;
+    let renderBusy = false;
+    let renderDirty = false;
+    let camTransition: { targetPos: THREE.Vector3; targetLook: THREE.Vector3 } | null = null;
+    let lastTime = performance.now();
+
+    function afterDraw(cb: () => void) {
+      const gl = renderer.getContext() as WebGL2RenderingContext;
+      if (!gl || typeof gl.fenceSync !== 'function') {
+        frameId = window.setTimeout(cb, 80);
+        return;
+      }
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      gl.flush();
+      const poll = () => {
+        const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
+        if (state === gl.UNSIGNALED) {
+          frameId = window.setTimeout(poll, 5);
+        } else {
+          if (sync) gl.deleteSync(sync);
+          frameId = window.setTimeout(cb, 80);
+        }
+      };
+      frameId = window.setTimeout(poll, 5);
+    }
+
+    function requestRender() {
+      if (renderBusy) {
+        renderDirty = true;
+        return;
+      }
+      renderBusy = true;
+      frameId = requestAnimationFrame(() => {
+        renderDirty = false;
+        const now = performance.now();
+        const dt = Math.min((now - lastTime) / 1000, 0.1);
+        lastTime = now;
+
+        if (camTransition) {
+          if (isSoftwareGl) {
+            camera.position.copy(camTransition.targetPos);
+            controls.target.copy(camTransition.targetLook);
+            camTransition = null;
+          } else {
+            const lambda = 9;
+            camera.position.x = THREE.MathUtils.damp(camera.position.x, camTransition.targetPos.x, lambda, dt);
+            camera.position.y = THREE.MathUtils.damp(camera.position.y, camTransition.targetPos.y, lambda, dt);
+            camera.position.z = THREE.MathUtils.damp(camera.position.z, camTransition.targetPos.z, lambda, dt);
+            controls.target.x = THREE.MathUtils.damp(controls.target.x, camTransition.targetLook.x, lambda, dt);
+            controls.target.y = THREE.MathUtils.damp(controls.target.y, camTransition.targetLook.y, lambda, dt);
+            controls.target.z = THREE.MathUtils.damp(controls.target.z, camTransition.targetLook.z, lambda, dt);
+            const dist = camera.position.distanceTo(camTransition.targetPos) + controls.target.distanceTo(camTransition.targetLook);
+            if (dist < 0.05) {
+              camera.position.copy(camTransition.targetPos);
+              controls.target.copy(camTransition.targetLook);
+              camTransition = null;
+            } else {
+              renderDirty = true;
+            }
+          }
+        }
+
+        const didChange = controls.update();
+        if (didChange && !isSoftwareGl) {
+          renderDirty = true;
+        }
+        renderer.render(scene, camera);
+        const done = () => {
+          renderBusy = false;
+          if (renderDirty) requestRender();
+        };
+        if (isSoftwareGl) afterDraw(done);
+        else done();
+      });
+    }
+
+    controls.addEventListener('start', () => {
+      camTransition = null;
+    });
+    controls.addEventListener('change', () => {
+      if (propsRef.current.autoFace && propsRef.current.mode === 'place') {
+        updateIndicatorStyle();
+      }
+      requestRender();
+    });
+
+    function syncBlocks() {
+      const targetBlocks = propsRef.current.blocks;
+      let changed = false;
+
+      for (const [key, obj] of objectByKey.entries()) {
+        if (!(key in targetBlocks)) {
+          blocksGroup.remove(obj);
+          objectByKey.delete(key);
+          changed = true;
+        }
+      }
+
+      for (const [key, rawId] of Object.entries(targetBlocks)) {
+        const existing = objectByKey.get(key);
+        if (existing) {
+          if (existing.userData.blockId === rawId) continue;
+          blocksGroup.remove(existing);
+          objectByKey.delete(key);
+        }
+        const [x, y, z] = parseBlockKey(key);
+        const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl);
+        blocksGroup.add(obj);
+        objectByKey.set(key, obj);
+        changed = true;
+      }
+
+      if (changed) rebuildRaycastList();
+      requestRender();
+    }
+
+    function syncSelection() {
+      while (selectionGroup.children.length > 0) {
+        selectionGroup.remove(selectionGroup.children[0]);
+      }
+      const keys = propsRef.current.selectedKeys;
+      for (const key of keys) {
+        if (!(key in propsRef.current.blocks)) continue;
+        const [x, y, z] = parseBlockKey(key);
+        const wire = new THREE.LineSegments(selectEdgesGeo, selectLineMat);
+        wire.position.set(x, y + 0.5, z);
+        selectionGroup.add(wire);
+      }
+      requestRender();
+    }
+
+    function syncPasteGhost() {
+      while (pasteGhostGroup.children.length > 0) {
+        pasteGhostGroup.remove(pasteGhostGroup.children[0]);
+      }
+      const clip = propsRef.current.clipboard;
+      if (clip.length === 0) {
+        requestRender();
+        return;
+      }
+      const maxPreview = Math.min(clip.length, 180);
+      for (let i = 0; i < maxPreview; i++) {
+        const entry = clip[i];
+        const ghost = new THREE.Mesh(ghostBoxGeo, ghostBoxMat);
+        ghost.position.set(entry.x, entry.y + 0.5, entry.z);
+        const wire = new THREE.LineSegments(ghostEdgesGeo, ghostEdgesMat);
+        wire.position.set(entry.x, entry.y + 0.5, entry.z);
+        pasteGhostGroup.add(ghost);
+        pasteGhostGroup.add(wire);
+      }
+      requestRender();
+    }
+
+    let lastHalf: BlockHalf = 'bottom';
+    let lastVertical: BlockVertical = 'none';
+    let lastLabelKey = '';
+
+    function getCameraFacing(): BlockFacing {
+      camera.getWorldDirection(_camDir);
+      return cameraDirToFacing(_camDir.x, _camDir.z);
+    }
+
+    function getEffectiveFacing(): BlockFacing {
+      return propsRef.current.autoFace ? getCameraFacing() : propsRef.current.facing;
+    }
+
+    function getEffectiveVertical(normalY: number): BlockVertical {
+      const def = BLOCK_MAP.get(propsRef.current.selectedBlockId);
+      if (!propsRef.current.autoFace || !def?.verticalRotatable) return 'none';
+      camera.getWorldDirection(_camDir);
+      if (normalY < -0.5) return 'down';
+      if (_camDir.y < -0.78) return 'up';
+      return 'none';
+    }
+
+    function updateIndicatorStyle(halfOverride?: BlockHalf, verticalOverride?: BlockVertical) {
+      const m = propsRef.current.mode;
+      const def = BLOCK_MAP.get(propsRef.current.selectedBlockId);
+      const isStair = def?.shape === 'stairs';
+      const curFacing = getEffectiveFacing();
+      const curHalf: BlockHalf = m === 'place' && isStair ? (halfOverride ?? lastHalf) : 'bottom';
+      const curVertical: BlockVertical =
+        m === 'place' && def?.verticalRotatable ? (verticalOverride ?? lastVertical) : 'none';
+
+      facingArrow.visible = m === 'place';
+      stairPreviewGroup.visible = m === 'place' && isStair;
+
+      if (curVertical === 'up') {
+        facingArrow.rotation.set(Math.PI / 2, 0, 0);
+        facingArrow.position.set(0, 0.36, 0);
+      } else if (curVertical === 'down') {
+        facingArrow.rotation.set(-Math.PI / 2, 0, 0);
+        facingArrow.position.set(0, -0.36, 0);
+      } else {
+        const rot = facingToRotationY(curFacing);
+        facingArrow.rotation.set(0, rot, 0);
+        const dist = 0.36;
+        facingArrow.position.set(
+          -Math.sin(rot) * dist,
+          curHalf === 'top' ? 0.36 : -0.36,
+          -Math.cos(rot) * dist,
+        );
+      }
+
+      if (stairPreviewGroup.visible) {
+        const isTop = curHalf === 'top';
+        stairPreviewGroup.rotation.y = facingToRotationY(curFacing);
+        stairPrevSlab.position.set(0, isTop ? 0.25 : -0.25, 0);
+        stairPrevStep.position.set(0, isTop ? -0.25 : 0.25, -0.25);
+        stairPrevMat.color.set(isTop ? '#fbbf24' : '#38bdf8');
+      }
+
+      const nextLabel =
+        curVertical !== 'none'
+          ? curVertical.toUpperCase()
+          : isStair && curHalf === 'top'
+          ? `${curFacing.toUpperCase()} · TOP`
+          : curFacing.toUpperCase();
+      if (nextLabel !== lastLabelKey) {
+        lastLabelKey = nextLabel;
+        setLiveOrientLabel(nextLabel);
+      }
+
+      if (m === 'delete') {
+        indicatorLineMat.color.set('#e11d48');
+        indicatorFillMat.color.set('#fb7185');
+        indicatorFillMat.opacity = 0.28;
+        dropGuideMat.color.set('#e11d48');
+      } else if (m === 'select') {
+        indicatorLineMat.color.set('#d97706');
+        indicatorFillMat.color.set('#fbbf24');
+        indicatorFillMat.opacity = 0.25;
+        dropGuideMat.color.set('#d97706');
+      } else if (m === 'paste') {
+        indicatorLineMat.color.set('#059669');
+        indicatorFillMat.color.set('#34d399');
+        indicatorFillMat.opacity = 0.22;
+        dropGuideMat.color.set('#059669');
+      } else if (m === 'rotate') {
+        indicatorLineMat.color.set('#9333ea');
+        indicatorFillMat.color.set('#c084fc');
+        indicatorFillMat.opacity = 0.28;
+        dropGuideMat.color.set('#9333ea');
+      } else {
+        const highlightTop = isStair && curHalf === 'top';
+        indicatorLineMat.color.set(highlightTop ? '#d97706' : '#0284c7');
+        indicatorFillMat.color.set(highlightTop ? '#fbbf24' : '#38bdf8');
+        indicatorFillMat.opacity = isStair ? 0.08 : 0.2;
+        arrowMat.color.set(highlightTop ? '#d97706' : '#0284c7');
+        dropGuideMat.color.set(highlightTop ? '#d97706' : '#0284c7');
+      }
+      pasteGhostGroup.visible = m === 'paste' && indicatorGroup.visible && propsRef.current.clipboard.length > 0;
+      requestRender();
+    }
+
+    function setCameraPreset(preset: 'iso' | 'top' | 'front') {
+      const look = new THREE.Vector3(0, 1.5, 0);
+      const pos =
+        preset === 'top'
+          ? new THREE.Vector3(0, 26, 0.1)
+          : preset === 'front'
+          ? new THREE.Vector3(0, 5, 18)
+          : new THREE.Vector3(11, 10, 12);
+      camTransition = { targetPos: pos, targetLook: look };
+      requestRender();
+    }
+
+    apiRef.current = {
+      syncBlocks,
+      syncSelection,
+      syncPasteGhost,
+      updateIndicatorStyle,
+      setCameraPreset,
+    };
+
+    const raycaster = new THREE.Raycaster();
+    let lastCoordKey = '';
+
+    function computeTargetCoord(clientX: number, clientY: number): {
+      coord: [number, number, number];
+      hitBlockKey: string | null;
+      ctx: PlacementContext;
+    } | null {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+      _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+
+      raycaster.setFromCamera(_pointerNdc, camera);
+      const hits = raycaster.intersectObjects(raycastTargets, false);
+      if (hits.length === 0) return null;
+
+      const hit = hits[0];
+      const curMode = propsRef.current.mode;
+      const effFacing = getEffectiveFacing();
+
+      if (hit.object !== groundPlate) {
+        const { x, y, z, blockKey } = hit.object.userData as {
+          x: number;
+          y: number;
+          z: number;
+          blockKey: string;
+        };
+        if (curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
+          return {
+            coord: [x, y, z],
+            hitBlockKey: blockKey,
+            ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none' },
+          };
+        }
+        if (hit.face) {
+          _hitNormal.copy(hit.face.normal).round();
+          const nx = x + _hitNormal.x;
+          const ny = y + _hitNormal.y;
+          const nz = z + _hitNormal.z;
+          if (nx < -GRID_HALF || nx >= GRID_HALF || nz < -GRID_HALF || nz >= GRID_HALF || ny < 0 || ny > MAX_HEIGHT) {
+            return null;
+          }
+          // Minecraft upside-down stair logic: clicking underside OR upper half of a side face
+          let half: BlockHalf = 'bottom';
+          if (_hitNormal.y < -0.5) {
+            half = 'top';
+          } else if (Math.abs(_hitNormal.y) < 0.5) {
+            const localY = hit.point.y - y;
+            if (localY >= 0.5) half = 'top';
+          }
+          const vertical = getEffectiveVertical(_hitNormal.y);
+          return {
+            coord: [nx, ny, nz],
+            hitBlockKey: blockKey,
+            ctx: {
+              normal: [_hitNormal.x, _hitNormal.y, _hitNormal.z],
+              facing: effFacing,
+              half,
+              vertical,
+            },
+          };
+        }
+      }
+
+      if (curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
+        return null;
+      }
+      _vec3.copy(hit.point);
+      const gx = Math.round(_vec3.x);
+      const gz = Math.round(_vec3.z);
+      if (gx < -GRID_HALF || gx >= GRID_HALF || gz < -GRID_HALF || gz >= GRID_HALF) {
+        return null;
+      }
+      return {
+        coord: [gx, 0, gz],
+        hitBlockKey: null,
+        ctx: {
+          normal: [0, 1, 0],
+          facing: effFacing,
+          half: 'bottom',
+          vertical: getEffectiveVertical(1),
+        },
+      };
+    }
+
+    function applyHover(target: { coord: [number, number, number]; ctx: PlacementContext } | null) {
+      if (!target) {
+        indicatorGroup.visible = false;
+        dropGuide.visible = false;
+        pasteGhostGroup.visible = false;
+        if (lastCoordKey !== '') {
+          lastCoordKey = '';
+          setHoverCoord(null);
+          propsRef.current.onHoverCoordChange?.(null);
+        }
+        requestRender();
+        return;
+      }
+      const [x, y, z] = target.coord;
+      const key = makeBlockKey(x, y, z);
+      indicatorGroup.position.set(x, y + 0.5, z);
+      indicatorGroup.visible = true;
+
+      lastHalf = target.ctx.half;
+      lastVertical = target.ctx.vertical;
+      updateIndicatorStyle(target.ctx.half, target.ctx.vertical);
+
+      if (propsRef.current.mode === 'paste' && propsRef.current.clipboard.length > 0) {
+        pasteGhostGroup.position.set(x, y, z);
+        pasteGhostGroup.visible = true;
+      } else {
+        pasteGhostGroup.visible = false;
+      }
+
+      if (y > 0) {
+        const positions = dropGuide.geometry.attributes.position as THREE.BufferAttribute;
+        positions.setXYZ(0, x, y, z);
+        positions.setXYZ(1, x, 0.02, z);
+        positions.needsUpdate = true;
+        dropGuide.visible = true;
+      } else {
+        dropGuide.visible = false;
+      }
+
+      if (key !== lastCoordKey) {
+        lastCoordKey = key;
+        setHoverCoord([x, y, z]);
+        propsRef.current.onHoverCoordChange?.([x, y, z]);
+      }
+      requestRender();
+    }
+
+    let downX = 0;
+    let downY = 0;
+    let downButton = 0;
+    let pointerActive = false;
+    let lastHoverTime = 0;
+
+    const onPointerDown = (e: PointerEvent) => {
+      pointerActive = true;
+      downX = e.clientX;
+      downY = e.clientY;
+      downButton = e.button;
+    };
+
+    const onPointerMove = (e: PointerEvent) => {
+      const now = performance.now();
+      if (now - lastHoverTime < 28) return;
+      lastHoverTime = now;
+      if (e.buttons !== 0) return;
+      const target = computeTargetCoord(e.clientX, e.clientY);
+      applyHover(target);
+    };
+
+    const onPointerUp = (e: PointerEvent) => {
+      if (!pointerActive) return;
+      pointerActive = false;
+      const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
+      if (dist > 7) return;
+
+      const {
+        mode: curMode,
+        onPlaceBlock: placeFn,
+        onDeleteBlock: delFn,
+        onToggleSelect: selFn,
+        onRotateBlock: rotFn,
+        onPasteAt: pasteFn,
+      } = propsRef.current;
+
+      if (downButton === 2) {
+        const rect = renderer.domElement.getBoundingClientRect();
+        _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
+        _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
+        raycaster.setFromCamera(_pointerNdc, camera);
+        const hits = raycaster.intersectObjects(raycastTargets, false);
+        const hit = hits.find((h) => h.object !== groundPlate);
+        if (hit) {
+          const { x, y, z } = hit.object.userData as { x: number; y: number; z: number };
+          delFn(x, y, z);
+        }
+        return;
+      }
+
+      if (downButton !== 0) return;
+      const target = computeTargetCoord(e.clientX, e.clientY);
+      if (!target) return;
+      applyHover(target);
+
+      const [x, y, z] = target.coord;
+      if (curMode === 'place') {
+        placeFn(x, y, z, target.ctx);
+      } else if (curMode === 'delete' && target.hitBlockKey) {
+        delFn(x, y, z);
+      } else if (curMode === 'select' && target.hitBlockKey) {
+        selFn(target.hitBlockKey);
+      } else if (curMode === 'rotate' && target.hitBlockKey) {
+        rotFn(target.hitBlockKey);
+      } else if (curMode === 'paste') {
+        pasteFn(x, y, z);
+      }
+    };
+
+    const onPointerLeave = () => applyHover(null);
+    const onContextMenu = (e: MouseEvent) => e.preventDefault();
+    const onContextLost = (e: Event) => {
+      e.preventDefault();
+      setContextLost(true);
+    };
+    const onContextRestored = () => {
+      setContextLost(false);
+      requestRender();
+    };
+
+    const dom = renderer.domElement;
+    dom.addEventListener('pointerdown', onPointerDown);
+    dom.addEventListener('pointermove', onPointerMove);
+    dom.addEventListener('pointerup', onPointerUp);
+    dom.addEventListener('pointerleave', onPointerLeave);
+    dom.addEventListener('contextmenu', onContextMenu);
+    dom.addEventListener('webglcontextlost', onContextLost);
+    dom.addEventListener('webglcontextrestored', onContextRestored);
+
+    const resizeObserver = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const w = Math.max(Math.floor(entry.contentRect.width), 1);
+        const h = Math.max(Math.floor(entry.contentRect.height), 1);
+        camera.aspect = w / h;
+        camera.updateProjectionMatrix();
+        renderer.setSize(w, h, false);
+        requestRender();
+      }
+    });
+    resizeObserver.observe(container);
+
+    syncBlocks();
+    syncSelection();
+    syncPasteGhost();
+    updateIndicatorStyle();
+    if (!isSoftwareGl) {
+      renderer.compile(scene, camera);
+    }
+    requestRender();
+
+    return () => {
+      cancelAnimationFrame(frameId);
+      clearTimeout(frameId);
+      resizeObserver.disconnect();
+      dom.removeEventListener('pointerdown', onPointerDown);
+      dom.removeEventListener('pointermove', onPointerMove);
+      dom.removeEventListener('pointerup', onPointerUp);
+      dom.removeEventListener('pointerleave', onPointerLeave);
+      dom.removeEventListener('contextmenu', onContextMenu);
+      dom.removeEventListener('webglcontextlost', onContextLost);
+      dom.removeEventListener('webglcontextrestored', onContextRestored);
+      controls.dispose();
+      groundBaseGeo.dispose();
+      groundBaseMat.dispose();
+      groundTopGeo.dispose();
+      groundTopMat.dispose();
+      originXGeo.dispose();
+      originZGeo.dispose();
+      horizonGeo.dispose();
+      horizonMat.dispose();
+      selectEdgesGeo.dispose();
+      selectLineMat.dispose();
+      ghostBoxGeo.dispose();
+      ghostBoxMat.dispose();
+      ghostEdgesGeo.dispose();
+      ghostEdgesMat.dispose();
+      indicatorEdgesGeo.dispose();
+      indicatorLineMat.dispose();
+      indicatorFillGeo.dispose();
+      indicatorFillMat.dispose();
+      arrowGeo.dispose();
+      arrowMat.dispose();
+      stairPrevSlabGeo.dispose();
+      stairPrevStepGeo.dispose();
+      stairPrevMat.dispose();
+      dropGuideGeo.dispose();
+      dropGuideMat.dispose();
+      envTex.dispose();
+      renderer.dispose();
+      apiRef.current = null;
+    };
+  }, []);
+
+  useEffect(() => {
+    apiRef.current?.syncBlocks();
+  }, [blocks]);
+
+  useEffect(() => {
+    apiRef.current?.syncSelection();
+  }, [selectedKeys, blocks]);
+
+  useEffect(() => {
+    apiRef.current?.syncPasteGhost();
+    apiRef.current?.updateIndicatorStyle();
+  }, [clipboard, mode, facing, autoFace, selectedBlockId]);
+
+  if (webglUnavailable) {
+    return (
+      <div className="flex h-full w-full items-center justify-center bg-sky-100 p-6 text-center text-slate-800">
+        <div className="max-w-sm rounded-2xl border-2 border-slate-900 bg-white p-6">
+          <p className="font-display text-lg font-bold">WebGL Unavailable</p>
+          <p className="mt-2 text-xs text-slate-600">
+            Enable hardware acceleration in your browser to use the 3D Builder Sandbox.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="relative h-full w-full overflow-hidden bg-[#c8e8fb] select-none">
+      <div ref={mountRef} className="h-full w-full cursor-crosshair" />
+
+      {contextLost && (
+        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/75 text-white">
+          <p className="text-sm font-medium">Restoring 3D WebGL context...</p>
+        </div>
+      )}
+
+      {/* Subtle bottom-left coordinate & live orientation readout */}
+      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-lg bg-[#0f172a]/82 px-2.5 py-1.5 font-mono text-[11px] font-medium text-sky-100 tabular-nums">
+        <span>
+          {hoverCoord
+            ? `X:${hoverCoord[0]}  Y:${hoverCoord[1]}  Z:${hoverCoord[2]}`
+            : 'Hover 3D grid'}
+        </span>
+        <span className="text-slate-500">|</span>
+        <span className={autoFace ? 'text-emerald-300' : 'text-amber-300'}>
+          {autoFace ? `AUTO ${liveOrientLabel}` : liveOrientLabel}
+        </span>
+        <span className="text-slate-500">|</span>
+        <span className="text-slate-300">{Object.keys(blocks).length} blocks</span>
+      </div>
+
+      {/* Camera presets top-right */}
+      <div className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-xl border border-slate-900/20 bg-[#0f172a]/82 p-1 text-[11px] font-semibold text-white">
+        <button
+          type="button"
+          onClick={() => apiRef.current?.setCameraPreset('iso')}
+          title="Isometric View (Reset)"
+          className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/15"
+        >
+          <RotateCcw className="h-3.5 w-3.5" />
+          <span className="hidden sm:inline">Iso</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => apiRef.current?.setCameraPreset('top')}
+          title="Top View"
+          className="cursor-pointer rounded-lg px-2 py-1 hover:bg-white/15"
+        >
+          Top
+        </button>
+        <button
+          type="button"
+          onClick={() => apiRef.current?.setCameraPreset('front')}
+          title="Front View"
+          className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/15"
+        >
+          <Compass className="h-3.5 w-3.5 sm:hidden" />
+          <span className="hidden sm:inline">Front</span>
+        </button>
+      </div>
+
+      <div className="pointer-events-none absolute right-3 bottom-3 z-10 hidden rounded-lg bg-[#0f172a]/72 px-2.5 py-1 text-[11px] text-slate-200 md:block">
+        Drag: Orbit 360° · Scroll: Zoom · R: Rotate · 4: Rotate Tool · Click: {mode === 'delete' ? 'Delete' : mode === 'select' ? 'Select' : mode === 'rotate' ? 'Rotate Block' : mode === 'paste' ? 'Paste' : 'Place'}
+      </div>
+    </div>
+  );
+}

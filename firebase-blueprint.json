@@ -1,0 +1,75 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Builder Project",
+      "description": "A saved 3D Minecraft Bedrock voxel build project owned by a signed-in user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "description": "Firebase Auth UID of the project owner.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display title of the build project.",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "palette": {
+          "type": "array",
+          "description": "Ordered list of Minecraft Bedrock block identifier strings used in this build (max 128)."
+        },
+        "blocks": {
+          "type": "object",
+          "description": "Map of coordinate keys ('x,y,z') to integer indices into palette (max 4096 blocks)."
+        },
+        "blockCount": {
+          "type": "integer",
+          "description": "Total number of blocks stored in blocks map (must equal blocks.size())."
+        },
+        "scriptMode": {
+          "type": "string",
+          "enum": ["compact", "detailed"],
+          "description": "Bedrock Script API export format."
+        },
+        "commandName": {
+          "type": "string",
+          "description": "Trigger name used in generated chat/scriptevent Bedrock command.",
+          "minLength": 1,
+          "maxLength": 32,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-updated timestamp."
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "palette",
+        "blocks",
+        "blockCount",
+        "scriptMode",
+        "commandName",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Private cloud build projects belonging exclusively to userId."
+    }
+  }
+}
