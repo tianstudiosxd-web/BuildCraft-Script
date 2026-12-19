@@ -8,7 +8,8 @@ const app = initializeApp(firebaseConfig);
 export const db = initializeFirestore(
   app,
   {
-    experimentalAutoDetectLongPolling: true,
+    experimentalForceLongPolling: true,
+    experimentalLongPollingOptions: { timeoutSeconds: 15 },
     ignoreUndefinedProperties: true,
   },
   firebaseConfig.firestoreDatabaseId,
@@ -69,17 +70,22 @@ export function handleFirestoreError(
   throw new Error(JSON.stringify(errInfo));
 }
 
-async function testConnection() {
-  if (typeof navigator !== 'undefined' && !navigator.onLine) return;
+let connectionChecked = false;
+
+export async function testFirestoreConnection(): Promise<boolean> {
+  if (connectionChecked) return true;
+  if (typeof navigator !== 'undefined' && !navigator.onLine) return false;
+  connectionChecked = true;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
+    return true;
   } catch (error) {
     if (error instanceof Error && error.message.includes('the client is offline')) {
       console.warn(
         'Cloud Firestore could not be reached right now (offline or restricted network). Local storage mode remains available.',
       );
+      return false;
     }
+    return true;
   }
 }
-
-void testConnection();

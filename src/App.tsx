@@ -4,7 +4,7 @@ import { Loader2 } from 'lucide-react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginHome } from './components/LoginHome';
 import { BuilderWorkspace } from './components/BuilderWorkspace';
-import { auth, googleProvider } from './lib/firebase';
+import { auth, googleProvider, testFirestoreConnection } from './lib/firebase';
 
 type ViewMode = 'loading' | 'login' | 'workspace';
 
@@ -17,6 +17,7 @@ export default function App() {
     const unsubscribe = onAuthStateChanged(auth, (firebaseUser) => {
       setUser(firebaseUser);
       if (firebaseUser) {
+        void testFirestoreConnection();
         setView('workspace');
       } else {
         setView((prev) => (prev === 'workspace' ? 'workspace' : 'login'));
