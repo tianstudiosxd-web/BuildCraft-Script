@@ -1,5 +1,7 @@
 import { useState } from 'react';
 import { AlertTriangle, Cloud, HardDrive, Loader2, Play } from 'lucide-react';
+import heroImg from '../assets/images/login_hero_voxel_1797682172193.jpg';
+import mascotImg from '../assets/images/login_mascot_cube_1797682172840.jpg';
 
 interface LoginHomeProps {
   onGoogleLogin: () => Promise<void>;
@@ -30,8 +32,8 @@ function GoogleIcon() {
   );
 }
 
-const HERO_IMG = '/src/assets/images/login_hero_voxel_1797682172193.jpg';
-const MASCOT_IMG = '/src/assets/images/login_mascot_cube_1797682172840.jpg';
+const HERO_IMG = heroImg;
+const MASCOT_IMG = mascotImg;
 
 export function LoginHome({ onGoogleLogin, onOpenGuest, authError }: LoginHomeProps) {
   const [loading, setLoading] = useState(false);
