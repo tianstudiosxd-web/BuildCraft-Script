@@ -85,6 +85,7 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
   const [projects, setProjects] = useState<BuilderProject[]>(() => listLocalProjects());
   const [projectsOpen, setProjectsOpen] = useState(false);
   const [startMenuOpen, setStartMenuOpen] = useState(true);
+  const [startMenuClosable, setStartMenuClosable] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'dirty'>('idle');
 
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -503,6 +504,7 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
     setSelectedKeys([]);
     setSaveState('idle');
     setStartMenuOpen(false);
+    setStartMenuClosable(false);
     showToast(`New structure "${cleanTitle}" ready.`);
   };
 
@@ -518,6 +520,7 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
     setSelectedKeys([]);
     setSaveState('saved');
     setStartMenuOpen(false);
+    setStartMenuClosable(false);
     showToast(`Loaded "${proj.title}".`);
   };
 
@@ -792,91 +795,75 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
           </div>
         </div>
 
-        {/* Center: Project title + Save */}
-        <div className="hidden items-center gap-2 xl:flex">
-          <button
-            type="button"
-            onClick={() => setProjectsOpen(true)}
-            title="Open saved projects"
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-          >
-            <FolderOpen className="h-3.5 w-3.5 text-sky-300" />
-            <span>Projects</span>
-          </button>
-          <input
-            type="text"
-            value={title}
-            maxLength={60}
-            onChange={(e) => {
-              setTitle(e.target.value);
-              setSaveState('dirty');
-            }}
-            aria-label="Project name"
-            className="w-40 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1 text-xs font-semibold text-white focus:border-sky-400 focus:outline-none"
-          />
-          <button
-            type="button"
-            onClick={() => void handleSave()}
-            disabled={saveState === 'saving'}
-            className="flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-60"
-          >
-            <Save className="h-3.5 w-3.5 text-emerald-400" />
-            <span>
-              {saveState === 'saving'
-                ? 'Saving...'
-                : saveState === 'saved'
-                ? 'Saved'
-                : 'Save'}
-            </span>
-          </button>
-        </div>
-
-        {/* Right Corner: Export .js + Account */}
-        <div className="flex items-center gap-1.5">
-          <button
-            type="button"
-            onClick={() => setProjectsOpen(true)}
-            title="Saved Projects"
-            className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 xl:hidden"
-          >
-            <FolderOpen className="h-3.5 w-3.5 text-sky-300" />
-            <span className="hidden sm:inline">Projects</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => void handleSave()}
-            title="Save Project"
-            className="flex cursor-pointer items-center rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-emerald-400 hover:bg-slate-700 xl:hidden"
-          >
-            <Save className="h-4 w-4" />
-          </button>
-
-          <div
-            title="Saved in browser localStorage"
-            className="hidden items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-300 md:flex"
-          >
-            <HardDrive className="h-3.5 w-3.5 text-amber-400" />
-            <span>Local</span>
+        {/* Center + Right: Project name bar + Save + Export .js (visible on all screen sizes) */}
+        <div className="flex w-full min-w-0 items-center justify-between gap-1.5 xl:w-auto xl:flex-1 xl:justify-end xl:gap-2">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 xl:mx-auto xl:flex-none xl:gap-2">
+            <button
+              type="button"
+              onClick={() => setProjectsOpen(true)}
+              title="Open saved projects"
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-2 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 sm:px-2.5"
+            >
+              <FolderOpen className="h-3.5 w-3.5 text-sky-300" />
+              <span className="hidden sm:inline">Projects</span>
+            </button>
+            <input
+              type="text"
+              value={title}
+              maxLength={60}
+              onChange={(e) => {
+                setTitle(e.target.value);
+                setSaveState('dirty');
+              }}
+              placeholder="Structure name..."
+              aria-label="Project name"
+              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none sm:max-w-[220px] xl:w-40 xl:flex-none"
+            />
+            <button
+              type="button"
+              onClick={() => void handleSave()}
+              disabled={saveState === 'saving'}
+              title="Save Project"
+              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-60 sm:px-2.5"
+            >
+              <Save className="h-3.5 w-3.5 text-emerald-400" />
+              <span className="hidden sm:inline">
+                {saveState === 'saving'
+                  ? 'Saving...'
+                  : saveState === 'saved'
+                  ? 'Saved'
+                  : 'Save'}
+              </span>
+            </button>
           </div>
 
-          <button
-            type="button"
-            onClick={handleExportJs}
-            className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 shadow-[0_2px_0_#92400e] transition-transform hover:bg-amber-300 active:translate-y-0.5 sm:px-3.5"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span className="whitespace-nowrap">Export .js</span>
-          </button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            <div
+              title="Saved in browser localStorage"
+              className="hidden items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-300 md:flex"
+            >
+              <HardDrive className="h-3.5 w-3.5 text-amber-400" />
+              <span>Local</span>
+            </div>
 
-          <button
-            type="button"
-            onClick={onBackHome}
-            title="Back to Home"
-            className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
-          >
-            <LogOut className="h-4 w-4" />
-          </button>
+            <button
+              type="button"
+              onClick={handleExportJs}
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-2.5 py-1.5 font-display text-xs font-bold text-slate-950 shadow-[0_2px_0_#92400e] transition-transform hover:bg-amber-300 active:translate-y-0.5 sm:px-3.5"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span className="whitespace-nowrap">Export .js</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onBackHome}
+              title="Back to Home"
+              className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+            >
+              <LogOut className="h-4 w-4" />
+            </button>
+          </div>
         </div>
       </header>
 
@@ -1089,7 +1076,11 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
         onClose={() => setProjectsOpen(false)}
         projects={projects}
         activeProjectId={projectId}
-        onCreateNew={() => handleCreateNew()}
+        onCreateNew={() => {
+          setProjectsOpen(false);
+          setStartMenuClosable(true);
+          setStartMenuOpen(true);
+        }}
         onLoadProject={handleLoadProject}
         onDeleteProject={handleDeleteProject}
       />
@@ -1101,6 +1092,14 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
         onLoadProject={handleLoadProject}
         onDeleteProject={handleDeleteProject}
         onBackHome={onBackHome}
+        onClose={
+          startMenuClosable
+            ? () => {
+                setStartMenuOpen(false);
+                setStartMenuClosable(false);
+              }
+            : undefined
+        }
       />
     </div>
   );

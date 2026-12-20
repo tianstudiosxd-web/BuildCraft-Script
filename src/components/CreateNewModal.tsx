@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { FolderOpen, HardDrive, LogOut, Plus, Trash2 } from 'lucide-react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { FolderOpen, HardDrive, LogOut, Plus, Trash2, X } from 'lucide-react';
 import type { BuilderProject } from '../lib/projects';
 
 interface CreateNewModalProps {
@@ -9,6 +9,7 @@ interface CreateNewModalProps {
   onLoadProject: (project: BuilderProject) => void;
   onDeleteProject: (id: string) => void;
   onBackHome: () => void;
+  onClose?: () => void;
 }
 
 export function CreateNewModal({
@@ -18,8 +19,20 @@ export function CreateNewModal({
   onLoadProject,
   onDeleteProject,
   onBackHome,
+  onClose,
 }: CreateNewModalProps) {
   const [name, setName] = useState('Untitled Build');
+  const inputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    if (!open) return;
+    setName('Untitled Build');
+    const id = window.setTimeout(() => {
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }, 0);
+    return () => window.clearTimeout(id);
+  }, [open]);
 
   if (!open) return null;
 
@@ -29,8 +42,14 @@ export function CreateNewModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm">
-      <div className="flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#162033] text-slate-100 shadow-2xl">
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/80 p-4 backdrop-blur-sm"
+      onClick={onClose}
+    >
+      <div
+        className="flex max-h-[88vh] w-full max-w-md flex-col overflow-hidden rounded-2xl border border-slate-700 bg-[#162033] text-slate-100 shadow-2xl"
+        onClick={(e) => e.stopPropagation()}
+      >
         <div className="flex items-center justify-between border-b border-slate-700 bg-[#1b273d] px-5 py-3.5">
           <div className="flex items-center gap-2.5">
             <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-500/20 text-sky-400">
@@ -47,15 +66,26 @@ export function CreateNewModal({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={onBackHome}
-            title="Back to Home"
-            className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
-          >
-            <LogOut className="h-4 w-4" />
-            <span className="hidden sm:inline">Back</span>
-          </button>
+          {onClose ? (
+            <button
+              type="button"
+              onClick={onClose}
+              title="Close"
+              className="cursor-pointer rounded-lg p-1.5 text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={onBackHome}
+              title="Back to Home"
+              className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-semibold text-slate-400 transition-colors hover:bg-slate-800 hover:text-white"
+            >
+              <LogOut className="h-4 w-4" />
+              <span className="hidden sm:inline">Back</span>
+            </button>
+          )}
         </div>
 
         <div className="studio-scroll flex-1 space-y-5 overflow-y-auto p-5">
@@ -68,13 +98,14 @@ export function CreateNewModal({
                 Structure Name
               </label>
               <input
+                ref={inputRef}
                 id="new-structure-name"
                 type="text"
                 value={name}
                 maxLength={60}
                 onChange={(e) => setName(e.target.value)}
+                onFocus={(e) => e.target.select()}
                 placeholder="e.g. Modern House"
-                autoFocus
                 className="w-full rounded-xl border border-slate-700 bg-slate-900/90 px-3.5 py-2.5 text-sm font-semibold text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none"
               />
             </div>
