@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowLeft, ArrowRight, Boxes, Lock } from 'lucide-react';
 import mascotImg from '../assets/images/login_mascot_cube_1797682172840.jpg';
-import toolsBgImg from '../assets/images/tools_menu_ocean_sunset_1797785698503.jpg';
+import toolsBgImg from '../assets/images/tools_bsl_sun_1797786482749.jpg';
 
 interface ToolsMenuProps {
   onSelectBuildToScript: () => void;
@@ -57,7 +57,7 @@ export function ToolsMenu({ onSelectBuildToScript, onBackHome }: ToolsMenuProps)
         </button>
       </header>
 
-      {/* Full-screen Ore UI backdrop with serene Minecraft sunset ocean */}
+      {/* Full-screen Ore UI backdrop with serene Minecraft sunset ocean and tilted BSL-lit square sun */}
       <main className="relative flex min-h-0 w-full flex-1 flex-col overflow-hidden">
         {!bgBroken ? (
           <img
