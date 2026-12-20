@@ -44,12 +44,15 @@ import {
   makeBlockKey,
   parseBlockKey,
   sanitizeCommandName,
+  sanitizeFileName,
   type BlockEntry,
   type ScriptMode,
 } from '../lib/scriptGenerator';
 
 interface BuilderWorkspaceProps {
   onBackHome: () => void;
+  showFps: boolean;
+  onToggleShowFps: () => void;
 }
 
 const DEFAULT_BLOCK_ID = 'minecraft:grass_block';
@@ -59,7 +62,25 @@ const GRID_MIN_XZ = -16;
 const GRID_MAX_XZ = 15;
 const GRID_MAX_Y = 31;
 
-export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
+function useIsMobile(): boolean {
+  const [isMobile, setIsMobile] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerWidth < 768;
+  });
+
+  useEffect(() => {
+    const mq = window.matchMedia('(max-width: 767px)');
+    const update = () => setIsMobile(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, []);
+
+  return isMobile;
+}
+
+export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: BuilderWorkspaceProps) {
+  const isMobile = useIsMobile();
 
   const [projectId, setProjectId] = useState<string>(() => generateProjectId());
   const [isPersisted, setIsPersisted] = useState(false);
@@ -70,6 +91,12 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
 
   const [history, setHistory] = useState<Record<string, string>[]>([]);
   const [future, setFuture] = useState<Record<string, string>[]>([]);
+  const blocksRef = useRef(blocks);
+  const historyRef = useRef(history);
+  const futureRef = useRef(future);
+  blocksRef.current = blocks;
+  historyRef.current = history;
+  futureRef.current = future;
 
   const [selectedBlockId, setSelectedBlockId] = useState<string>(DEFAULT_BLOCK_ID);
   const [facing, setFacing] = useState<BlockFacing>('north');
@@ -81,6 +108,12 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+    };
+  }, []);
 
   const [projects, setProjects] = useState<BuilderProject[]>(() => listLocalProjects());
   const [projectsOpen, setProjectsOpen] = useState(false);
@@ -98,7 +131,7 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
 
   const showToast = useCallback((message: string) => {
     setToast(message);
-    if (toastTimerRef.current) window.clearTimeout(toastTimerRef.current);
+    if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
   }, []);
 
@@ -136,14 +169,17 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
 
   const commitBlocks = useCallback(
     (updater: (prev: Record<string, string>) => Record<string, string>) => {
-      setBlocks((prev) => {
-        const next = updater(prev);
-        if (next === prev) return prev;
-        setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), prev]);
-        setFuture([]);
-        setSaveState('dirty');
-        return next;
-      });
+      const prev = blocksRef.current;
+      const next = updater(prev);
+      if (next === prev) return;
+      blocksRef.current = next;
+      const nextHistory = [...historyRef.current.slice(-(MAX_HISTORY - 1)), prev];
+      historyRef.current = nextHistory;
+      futureRef.current = [];
+      setBlocks(next);
+      setHistory(nextHistory);
+      setFuture([]);
+      setSaveState('dirty');
     },
     [],
   );
@@ -420,29 +456,35 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
   }, [blocks, commitBlocks, selectedKeys, showToast]);
 
   const handleUndo = useCallback(() => {
-    setHistory((prevH) => {
-      if (prevH.length === 0) return prevH;
-      const previous = prevH[prevH.length - 1];
-      setBlocks((cur) => {
-        setFuture((f) => [cur, ...f.slice(0, MAX_HISTORY - 1)]);
-        return previous;
-      });
-      setSaveState('dirty');
-      return prevH.slice(0, -1);
-    });
+    const prevH = historyRef.current;
+    if (prevH.length === 0) return;
+    const previous = prevH[prevH.length - 1];
+    const current = blocksRef.current;
+    const nextHistory = prevH.slice(0, -1);
+    const nextFuture = [current, ...futureRef.current.slice(0, MAX_HISTORY - 1)];
+    blocksRef.current = previous;
+    historyRef.current = nextHistory;
+    futureRef.current = nextFuture;
+    setBlocks(previous);
+    setHistory(nextHistory);
+    setFuture(nextFuture);
+    setSaveState('dirty');
   }, []);
 
   const handleRedo = useCallback(() => {
-    setFuture((prevF) => {
-      if (prevF.length === 0) return prevF;
-      const restored = prevF[0];
-      setBlocks((cur) => {
-        setHistory((h) => [...h.slice(-(MAX_HISTORY - 1)), cur]);
-        return restored;
-      });
-      setSaveState('dirty');
-      return prevF.slice(1);
-    });
+    const prevF = futureRef.current;
+    if (prevF.length === 0) return;
+    const restored = prevF[0];
+    const current = blocksRef.current;
+    const nextHistory = [...historyRef.current.slice(-(MAX_HISTORY - 1)), current];
+    const nextFuture = prevF.slice(1);
+    blocksRef.current = restored;
+    historyRef.current = nextHistory;
+    futureRef.current = nextFuture;
+    setBlocks(restored);
+    setHistory(nextHistory);
+    setFuture(nextFuture);
+    setSaveState('dirty');
   }, []);
 
   const handleClear = useCallback(() => {
@@ -489,7 +531,7 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
 
   const handleExportJs = useCallback(() => {
     downloadScriptFile(title || 'bedrock_build', generatedCode);
-    showToast(`Downloaded ${sanitizeCommandName(title)}.js`);
+    showToast(`Downloaded ${sanitizeFileName(title || 'bedrock_build')}.js`);
   }, [generatedCode, showToast, title]);
 
   const handleCreateNew = (customTitle?: string) => {
@@ -535,7 +577,7 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (startMenuOpen) return;
+      if (startMenuOpen || projectsOpen) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
@@ -587,6 +629,7 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
     hoverCoord,
     mode,
     handleRotateSelected,
+    projectsOpen,
     startMenuOpen,
   ]);
 
@@ -625,13 +668,19 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
     };
 
     const onUp = () => {
-      target.releasePointerCapture(e.pointerId);
+      try {
+        target.releasePointerCapture(e.pointerId);
+      } catch {
+        // Capture may already be released
+      }
       window.removeEventListener('pointermove', onMove);
       window.removeEventListener('pointerup', onUp);
+      window.removeEventListener('pointercancel', onUp);
     };
 
     window.addEventListener('pointermove', onMove);
     window.addEventListener('pointerup', onUp);
+    window.addEventListener('pointercancel', onUp);
   };
 
   return (
@@ -871,19 +920,123 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
       </header>
 
       <div ref={workspaceRef} className="relative flex min-h-0 flex-1 overflow-hidden">
-        <div className="hidden h-full w-full md:flex">
-          <div
-            className="flex h-full min-w-0 flex-col"
-            style={{
-              width: codeCollapsed ? 'calc(100% - 40px)' : `${leftWidthPct}%`,
-            }}
-          >
+        {!isMobile ? (
+          <div className="flex h-full w-full">
             <div
-              className="relative min-h-0 w-full"
+              className="flex h-full min-w-0 flex-col"
               style={{
-                height: blockCollapsed ? 'calc(100% - 44px)' : `${builderHeightPct}%`,
+                width: codeCollapsed ? 'calc(100% - 40px)' : `${leftWidthPct}%`,
               }}
             >
+              <div
+                className="relative min-h-0 w-full"
+                style={{
+                  height: blockCollapsed ? 'calc(100% - 44px)' : `${builderHeightPct}%`,
+                }}
+              >
+                <BuilderViewport
+                  blocks={blocks}
+                  selectedBlockId={selectedBlockId}
+                  facing={facing}
+                  autoFace={autoFace}
+                  mode={mode}
+                  selectedKeys={selectedKeys}
+                  clipboard={clipboard}
+                  onPlaceBlock={handlePlaceBlock}
+                  onDeleteBlock={handleDeleteBlock}
+                  onToggleSelect={handleToggleSelect}
+                  onRotateBlock={handleRotateBlock}
+                  onPasteAt={handlePasteAt}
+                  onHoverCoordChange={setHoverCoord}
+                  showFps={showFps}
+                />
+              </div>
+
+              <div
+                role="separator"
+                aria-orientation="horizontal"
+                aria-label="Resize blocks panel height"
+                onPointerDown={(e) => startResize(e, 'horizontal')}
+                className="group relative flex h-2.5 shrink-0 cursor-row-resize touch-none items-center justify-center bg-[#0f172a] hover:bg-sky-500/30"
+              >
+                <div className="h-1 w-14 rounded-full bg-slate-600 transition-colors group-hover:bg-sky-400" />
+              </div>
+
+              <div
+                className="min-h-0 w-full overflow-hidden"
+                style={{
+                  height: blockCollapsed ? '44px' : `calc(${100 - builderHeightPct}% - 10px)`,
+                }}
+              >
+                <BlockPalette
+                  selectedBlockId={selectedBlockId}
+                  facing={facing}
+                  autoFace={autoFace}
+                  onToggleAutoFace={toggleAutoFace}
+                  onRotateFacing={rotateFacing}
+                  onSelectBlock={(id) => {
+                    setSelectedBlockId(id);
+                    if (mode === 'delete' || mode === 'paste') setMode('place');
+                  }}
+                  collapsed={blockCollapsed}
+                  onToggleCollapse={() => setBlockCollapsed((c) => !c)}
+                  showFps={showFps}
+                  onToggleShowFps={onToggleShowFps}
+                />
+              </div>
+            </div>
+
+            <div
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize JS code panel width"
+              onPointerDown={(e) => startResize(e, 'vertical')}
+              className="group relative flex h-full w-2.5 shrink-0 cursor-col-resize touch-none items-center justify-center bg-[#0f172a] hover:bg-sky-500/30"
+            >
+              <div className="h-14 w-1 rounded-full bg-slate-600 transition-colors group-hover:bg-sky-400" />
+            </div>
+
+            <div
+              className="h-full min-w-0 overflow-hidden"
+              style={{
+                width: codeCollapsed ? '40px' : `calc(${100 - leftWidthPct}% - 10px)`,
+              }}
+            >
+              <CodePanel
+                code={generatedCode}
+                scriptMode={scriptMode}
+                onScriptModeChange={(m) => {
+                  setScriptMode(m);
+                  setSaveState('dirty');
+                }}
+                commandName={commandName}
+                onCommandNameChange={(v) => {
+                  setCommandName(v);
+                  setSaveState('dirty');
+                }}
+                onExportJs={handleExportJs}
+                collapsed={codeCollapsed}
+                onToggleCollapse={() => setCodeCollapsed((c) => !c)}
+              />
+            </div>
+
+            {!blockCollapsed && !codeCollapsed && (
+              <button
+                type="button"
+                onPointerDown={(e) => startResize(e, 'corner')}
+                title="Drag corner to resize all 3 panels"
+                aria-label="Resize all three panels"
+                className="absolute z-30 h-5 w-5 -translate-x-1/2 -translate-y-1/2 cursor-move touch-none rounded-full border-2 border-slate-900 bg-sky-400 shadow-md transition-transform hover:scale-125"
+                style={{
+                  left: `calc(${leftWidthPct}% + 5px)`,
+                  top: `calc(${builderHeightPct}% + 5px)`,
+                }}
+              />
+            )}
+          </div>
+        ) : (
+          <div className="flex h-full w-full flex-col">
+            <div className="relative min-h-0 w-full" style={{ height: `${mobileBuilderPct}%` }}>
               <BuilderViewport
                 blocks={blocks}
                 selectedBlockId={selectedBlockId}
@@ -898,174 +1051,78 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
                 onRotateBlock={handleRotateBlock}
                 onPasteAt={handlePasteAt}
                 onHoverCoordChange={setHoverCoord}
+                showFps={showFps}
               />
             </div>
 
             <div
-              role="separator"
-              aria-orientation="horizontal"
-              aria-label="Resize blocks panel height"
-              onPointerDown={(e) => startResize(e, 'horizontal')}
-              className="group relative flex h-2.5 shrink-0 cursor-row-resize touch-none items-center justify-center bg-[#0f172a] hover:bg-sky-500/30"
+              onPointerDown={(e) => startResize(e, 'mobile-horizontal')}
+              className="flex h-5 shrink-0 cursor-row-resize touch-none items-center justify-center bg-[#0f172a]"
             >
-              <div className="h-1 w-14 rounded-full bg-slate-600 transition-colors group-hover:bg-sky-400" />
+              <div className="h-1 w-14 rounded-full bg-slate-500" />
             </div>
 
-            <div
-              className="min-h-0 w-full overflow-hidden"
-              style={{
-                height: blockCollapsed ? '44px' : `calc(${100 - builderHeightPct}% - 10px)`,
-              }}
-            >
-              <BlockPalette
-                selectedBlockId={selectedBlockId}
-                facing={facing}
-                autoFace={autoFace}
-                onToggleAutoFace={toggleAutoFace}
-                onRotateFacing={rotateFacing}
-                onSelectBlock={(id) => {
-                  setSelectedBlockId(id);
-                  if (mode === 'delete' || mode === 'paste') setMode('place');
-                }}
-                collapsed={blockCollapsed}
-                onToggleCollapse={() => setBlockCollapsed((c) => !c)}
-              />
+            <div className="flex shrink-0 items-center border-y border-slate-700 bg-[#182338] px-2 py-1 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setMobileTab('blocks')}
+                className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 ${
+                  mobileTab === 'blocks' ? 'bg-sky-500 text-slate-950' : 'text-slate-300'
+                }`}
+              >
+                <Box className="h-3.5 w-3.5" />
+                Blocks
+              </button>
+              <button
+                type="button"
+                onClick={() => setMobileTab('code')}
+                className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 ${
+                  mobileTab === 'code' ? 'bg-amber-400 text-slate-950' : 'text-slate-300'
+                }`}
+              >
+                <Download className="h-3.5 w-3.5" />
+                JS Code
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 overflow-hidden">
+              {mobileTab === 'blocks' ? (
+                <BlockPalette
+                  selectedBlockId={selectedBlockId}
+                  facing={facing}
+                  autoFace={autoFace}
+                  onToggleAutoFace={toggleAutoFace}
+                  onRotateFacing={rotateFacing}
+                  onSelectBlock={(id) => {
+                    setSelectedBlockId(id);
+                    if (mode === 'delete' || mode === 'paste') setMode('place');
+                  }}
+                  collapsed={false}
+                  onToggleCollapse={() => setMobileBuilderPct((p) => (p > 65 ? 45 : 74))}
+                  showFps={showFps}
+                  onToggleShowFps={onToggleShowFps}
+                />
+              ) : (
+                <CodePanel
+                  code={generatedCode}
+                  scriptMode={scriptMode}
+                  onScriptModeChange={(m) => {
+                    setScriptMode(m);
+                    setSaveState('dirty');
+                  }}
+                  commandName={commandName}
+                  onCommandNameChange={(v) => {
+                    setCommandName(v);
+                    setSaveState('dirty');
+                  }}
+                  onExportJs={handleExportJs}
+                  collapsed={false}
+                  onToggleCollapse={() => setMobileTab('blocks')}
+                />
+              )}
             </div>
           </div>
-
-          <div
-            role="separator"
-            aria-orientation="vertical"
-            aria-label="Resize JS code panel width"
-            onPointerDown={(e) => startResize(e, 'vertical')}
-            className="group relative flex h-full w-2.5 shrink-0 cursor-col-resize touch-none items-center justify-center bg-[#0f172a] hover:bg-sky-500/30"
-          >
-            <div className="h-14 w-1 rounded-full bg-slate-600 transition-colors group-hover:bg-sky-400" />
-          </div>
-
-          <div
-            className="h-full min-w-0 overflow-hidden"
-            style={{
-              width: codeCollapsed ? '40px' : `calc(${100 - leftWidthPct}% - 10px)`,
-            }}
-          >
-            <CodePanel
-              code={generatedCode}
-              scriptMode={scriptMode}
-              onScriptModeChange={(m) => {
-                setScriptMode(m);
-                setSaveState('dirty');
-              }}
-              commandName={commandName}
-              onCommandNameChange={(v) => {
-                setCommandName(v);
-                setSaveState('dirty');
-              }}
-              onExportJs={handleExportJs}
-              collapsed={codeCollapsed}
-              onToggleCollapse={() => setCodeCollapsed((c) => !c)}
-            />
-          </div>
-
-          {!blockCollapsed && !codeCollapsed && (
-            <button
-              type="button"
-              onPointerDown={(e) => startResize(e, 'corner')}
-              title="Drag corner to resize all 3 panels"
-              aria-label="Resize all three panels"
-              className="absolute z-30 h-5 w-5 -translate-x-1/2 -translate-y-1/2 cursor-move touch-none rounded-full border-2 border-slate-900 bg-sky-400 shadow-md transition-transform hover:scale-125"
-              style={{
-                left: `calc(${leftWidthPct}% + 5px)`,
-                top: `calc(${builderHeightPct}% + 5px)`,
-              }}
-            />
-          )}
-        </div>
-
-        <div className="flex h-full w-full flex-col md:hidden">
-          <div className="relative min-h-0 w-full" style={{ height: `${mobileBuilderPct}%` }}>
-            <BuilderViewport
-              blocks={blocks}
-              selectedBlockId={selectedBlockId}
-              facing={facing}
-              autoFace={autoFace}
-              mode={mode}
-              selectedKeys={selectedKeys}
-              clipboard={clipboard}
-              onPlaceBlock={handlePlaceBlock}
-              onDeleteBlock={handleDeleteBlock}
-              onToggleSelect={handleToggleSelect}
-              onRotateBlock={handleRotateBlock}
-              onPasteAt={handlePasteAt}
-              onHoverCoordChange={setHoverCoord}
-            />
-          </div>
-
-          <div
-            onPointerDown={(e) => startResize(e, 'mobile-horizontal')}
-            className="flex h-5 shrink-0 cursor-row-resize touch-none items-center justify-center bg-[#0f172a]"
-          >
-            <div className="h-1 w-14 rounded-full bg-slate-500" />
-          </div>
-
-          <div className="flex shrink-0 items-center border-y border-slate-700 bg-[#182338] px-2 py-1 text-xs font-bold">
-            <button
-              type="button"
-              onClick={() => setMobileTab('blocks')}
-              className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 ${
-                mobileTab === 'blocks' ? 'bg-sky-500 text-slate-950' : 'text-slate-300'
-              }`}
-            >
-              <Box className="h-3.5 w-3.5" />
-              Blocks
-            </button>
-            <button
-              type="button"
-              onClick={() => setMobileTab('code')}
-              className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 ${
-                mobileTab === 'code' ? 'bg-amber-400 text-slate-950' : 'text-slate-300'
-              }`}
-            >
-              <Download className="h-3.5 w-3.5" />
-              JS Code
-            </button>
-          </div>
-
-          <div className="min-h-0 flex-1 overflow-hidden">
-            {mobileTab === 'blocks' ? (
-              <BlockPalette
-                selectedBlockId={selectedBlockId}
-                facing={facing}
-                autoFace={autoFace}
-                onToggleAutoFace={toggleAutoFace}
-                onRotateFacing={rotateFacing}
-                onSelectBlock={(id) => {
-                  setSelectedBlockId(id);
-                  if (mode === 'delete' || mode === 'paste') setMode('place');
-                }}
-                collapsed={false}
-                onToggleCollapse={() => setMobileBuilderPct((p) => (p > 65 ? 45 : 74))}
-              />
-            ) : (
-              <CodePanel
-                code={generatedCode}
-                scriptMode={scriptMode}
-                onScriptModeChange={(m) => {
-                  setScriptMode(m);
-                  setSaveState('dirty');
-                }}
-                commandName={commandName}
-                onCommandNameChange={(v) => {
-                  setCommandName(v);
-                  setSaveState('dirty');
-                }}
-                onExportJs={handleExportJs}
-                collapsed={false}
-                onToggleCollapse={() => setMobileTab('blocks')}
-              />
-            )}
-          </div>
-        </div>
+        )}
 
         {toast && (
           <div className="pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-xl border border-slate-700 bg-slate-950/92 px-4 py-2 text-xs font-semibold text-white shadow-xl">

@@ -42,7 +42,7 @@ export function LoginHome({ onOpenApp }: LoginHomeProps) {
         </section>
 
         {/* Right stylish cartoon entry panel */}
-        <section className="flex flex-col justify-center gap-6 bg-[#fffdf7] p-6 sm:p-9 lg:col-span-5">
+        <section className="flex flex-col justify-center gap-5 bg-[#fffdf7] p-6 sm:p-9 lg:col-span-5">
           <div className="flex items-center gap-4">
             <div className="h-16 w-16 shrink-0 overflow-hidden rounded-2xl border-[3px] border-[#141926] bg-[#fff7dc] shadow-[4px_4px_0_#141926]">
               {!mascotBroken ? (

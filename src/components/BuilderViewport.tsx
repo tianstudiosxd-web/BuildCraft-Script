@@ -40,6 +40,7 @@ interface BuilderViewportProps {
   onRotateBlock: (key: string) => void;
   onPasteAt: (x: number, y: number, z: number) => void;
   onHoverCoordChange?: (coord: [number, number, number] | null) => void;
+  showFps: boolean;
 }
 
 const GRID_HALF = 16;
@@ -79,6 +80,7 @@ export function BuilderViewport({
   onRotateBlock,
   onPasteAt,
   onHoverCoordChange,
+  showFps,
 }: BuilderViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const fpsRef = useRef<HTMLSpanElement>(null);
@@ -129,6 +131,14 @@ export function BuilderViewport({
   useEffect(() => {
     const container = mountRef.current;
     if (!container) return;
+
+    let disposed = false;
+    let bootRaf = 0;
+    let bootTimer = 0;
+    let cleanupScene: (() => void) | null = null;
+
+    const initScene = () => {
+      if (disposed || !mountRef.current) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
     let renderer: THREE.WebGLRenderer;
@@ -369,7 +379,8 @@ export function BuilderViewport({
     dropGuide.visible = false;
     scene.add(dropGuide);
 
-    let frameId = 0;
+    let frameRafId = 0;
+    let frameTimeoutId = 0;
     let renderBusy = false;
     let renderDirty = false;
     let camTransition: { targetPos: THREE.Vector3; targetLook: THREE.Vector3 } | null = null;
@@ -378,7 +389,7 @@ export function BuilderViewport({
     function afterDraw(cb: () => void) {
       const gl = renderer.getContext() as WebGL2RenderingContext;
       if (!gl || typeof gl.fenceSync !== 'function') {
-        frameId = window.setTimeout(cb, 80);
+        frameTimeoutId = window.setTimeout(cb, 80);
         return;
       }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
@@ -386,13 +397,13 @@ export function BuilderViewport({
       const poll = () => {
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
-          frameId = window.setTimeout(poll, 5);
+          frameTimeoutId = window.setTimeout(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameId = window.setTimeout(cb, 80);
+          frameTimeoutId = window.setTimeout(cb, 80);
         }
       };
-      frameId = window.setTimeout(poll, 5);
+      frameTimeoutId = window.setTimeout(poll, 5);
     }
 
     function requestRender() {
@@ -401,7 +412,7 @@ export function BuilderViewport({
         return;
       }
       renderBusy = true;
-      frameId = requestAnimationFrame(() => {
+      frameRafId = requestAnimationFrame(() => {
         renderDirty = false;
         const now = performance.now();
         const dt = Math.min((now - lastTime) / 1000, 0.1);
@@ -801,9 +812,18 @@ export function BuilderViewport({
     let downY = 0;
     let downButton = 0;
     let pointerActive = false;
+    let multiTouchUsed = false;
+    const activePointers = new Set<number>();
     let lastHoverTime = 0;
 
     const onPointerDown = (e: PointerEvent) => {
+      activePointers.add(e.pointerId);
+      if (activePointers.size > 1) {
+        multiTouchUsed = true;
+        pointerActive = false;
+        return;
+      }
+      multiTouchUsed = false;
       pointerActive = true;
       downX = e.clientX;
       downY = e.clientY;
@@ -811,6 +831,7 @@ export function BuilderViewport({
     };
 
     const onPointerMove = (e: PointerEvent) => {
+      if (activePointers.size > 1) return;
       const now = performance.now();
       if (now - lastHoverTime < 28) return;
       lastHoverTime = now;
@@ -819,8 +840,17 @@ export function BuilderViewport({
       applyHover(target);
     };
 
+    const onPointerCancel = (e: PointerEvent) => {
+      activePointers.delete(e.pointerId);
+      pointerActive = false;
+      if (activePointers.size === 0) multiTouchUsed = false;
+    };
+
     const onPointerUp = (e: PointerEvent) => {
-      if (!pointerActive) return;
+      activePointers.delete(e.pointerId);
+      const wasMultiTouch = multiTouchUsed;
+      if (activePointers.size === 0) multiTouchUsed = false;
+      if (!pointerActive || wasMultiTouch) return;
       pointerActive = false;
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (dist > 7) return;
@@ -883,6 +913,7 @@ export function BuilderViewport({
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('pointermove', onPointerMove);
     dom.addEventListener('pointerup', onPointerUp);
+    dom.addEventListener('pointercancel', onPointerCancel);
     dom.addEventListener('pointerleave', onPointerLeave);
     dom.addEventListener('contextmenu', onContextMenu);
     dom.addEventListener('webglcontextlost', onContextLost);
@@ -911,23 +942,27 @@ export function BuilderViewport({
     requestRender();
 
     return () => {
-      cancelAnimationFrame(frameId);
-      clearTimeout(frameId);
+      cancelAnimationFrame(frameRafId);
+      window.clearTimeout(frameTimeoutId);
       resizeObserver.disconnect();
       dom.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('pointermove', onPointerMove);
       dom.removeEventListener('pointerup', onPointerUp);
+      dom.removeEventListener('pointercancel', onPointerCancel);
       dom.removeEventListener('pointerleave', onPointerLeave);
       dom.removeEventListener('contextmenu', onContextMenu);
       dom.removeEventListener('webglcontextlost', onContextLost);
       dom.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
+      gridHelper.dispose();
       groundBaseGeo.dispose();
       groundBaseMat.dispose();
       groundTopGeo.dispose();
       groundTopMat.dispose();
       originXGeo.dispose();
+      (originX.material as THREE.Material).dispose();
       originZGeo.dispose();
+      (originZ.material as THREE.Material).dispose();
       horizonGeo.dispose();
       horizonMat.dispose();
       selectEdgesGeo.dispose();
@@ -953,6 +988,20 @@ export function BuilderViewport({
       renderer.dispose();
       apiRef.current = null;
     };
+    };
+
+    bootRaf = requestAnimationFrame(() => {
+      bootTimer = window.setTimeout(() => {
+        cleanupScene = initScene() ?? null;
+      }, 0);
+    });
+
+    return () => {
+      disposed = true;
+      cancelAnimationFrame(bootRaf);
+      window.clearTimeout(bootTimer);
+      cleanupScene?.();
+    };
   }, []);
 
   useEffect(() => {
@@ -969,7 +1018,7 @@ export function BuilderViewport({
   }, [clipboard, mode, facing, autoFace, selectedBlockId]);
 
   useEffect(() => {
-    if (webglUnavailable) return;
+    if (!showFps || webglUnavailable) return;
     let rafId = 0;
     let frames = 0;
     let lastSample = performance.now();
@@ -990,7 +1039,7 @@ export function BuilderViewport({
 
     rafId = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(rafId);
-  }, [webglUnavailable]);
+  }, [showFps, webglUnavailable]);
 
   if (webglUnavailable) {
     return (
@@ -1016,12 +1065,14 @@ export function BuilderViewport({
       )}
 
       {/* Background-free live FPS counter at top-left */}
-      <span
-        ref={fpsRef}
-        className="pointer-events-none absolute top-3 left-3 z-10 font-mono text-xs font-bold text-slate-900 tabular-nums [text-shadow:0_1px_2px_rgba(255,255,255,0.85)]"
-      >
-        FPS: --
-      </span>
+      {showFps && (
+        <span
+          ref={fpsRef}
+          className="pointer-events-none absolute top-3 left-3 z-10 font-mono text-xs font-bold text-slate-900 tabular-nums [text-shadow:0_1px_2px_rgba(255,255,255,0.85)]"
+        >
+          FPS: --
+        </span>
+      )}
 
       {/* Subtle bottom-left coordinate & live orientation readout */}
       <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-lg bg-[#0f172a]/82 px-2.5 py-1.5 font-mono text-[11px] font-medium text-sky-100 tabular-nums">

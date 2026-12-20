@@ -140,7 +140,7 @@ export function sanitizeFunctionName(name: string): string {
     .replace(/_+/g, '_')
     .replace(/^_|_$/g, '');
   if (!cleaned) return 'buildStructure';
-  return /^[0-9]/.test(cleaned) ? `build_${cleaned}` : `build_${cleaned}`;
+  return `build_${cleaned}`;
 }
 
 export function generateBedrockScript(options: {
@@ -389,12 +389,18 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 `;
 }
 
+export function sanitizeFileName(filename: string): string {
+  return (
+    filename
+      .trim()
+      .toLowerCase()
+      .replace(/[^a-z0-9_-]+/g, '_')
+      .replace(/^_+|_+$/g, '') || 'bedrock_build'
+  );
+}
+
 export function downloadScriptFile(filename: string, content: string) {
-  const safeName = filename
-    .trim()
-    .toLowerCase()
-    .replace(/[^a-z0-9_-]+/g, '_')
-    .replace(/^_+|_+$/g, '') || 'bedrock_build';
+  const safeName = sanitizeFileName(filename);
   const blob = new Blob([content], { type: 'application/javascript;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
