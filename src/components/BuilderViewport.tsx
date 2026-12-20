@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
@@ -68,7 +68,7 @@ function detectSoftwareWebGL(): boolean {
   }
 }
 
-export function BuilderViewport({
+export const BuilderViewport = memo(function BuilderViewport({
   blocks,
   selectedBlockId,
   facing,
@@ -87,10 +87,12 @@ export function BuilderViewport({
 }: BuilderViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const fpsRef = useRef<HTMLSpanElement>(null);
+  const coordRef = useRef<HTMLSpanElement>(null);
+  const orientRef = useRef<HTMLSpanElement>(null);
+  const orientLabelRef = useRef<string>('NORTH');
   const [contextLost, setContextLost] = useState(false);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
-  const [hoverCoord, setHoverCoord] = useState<[number, number, number] | null>(null);
-  const [liveOrientLabel, setLiveOrientLabel] = useState<string>('NORTH');
+  const blockCount = useMemo(() => Object.keys(blocks).length, [blocks]);
 
   const propsRef = useRef({
     blocks,
@@ -161,9 +163,12 @@ export function BuilderViewport({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 1.05;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 2));
+    const maxDpr = window.innerWidth < 1024 ? 1.5 : 2;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.needsUpdate = true;
     renderer.domElement.style.display = 'block';
     renderer.domElement.style.width = '100%';
     renderer.domElement.style.height = '100%';
@@ -429,19 +434,31 @@ export function BuilderViewport({
       });
     }
 
+    let lastOrbitFacing: BlockFacing | null = null;
     controls.addEventListener('start', () => {
       camTransition = null;
     });
     controls.addEventListener('change', () => {
       if (propsRef.current.autoFace && propsRef.current.mode === 'place') {
-        updateIndicatorStyle();
+        const nextFacing = getCameraFacing();
+        if (nextFacing !== lastOrbitFacing) {
+          lastOrbitFacing = nextFacing;
+          updateIndicatorStyle();
+        }
       }
       requestRender();
     });
 
     function syncBlocks() {
       const targetBlocks = propsRef.current.blocks;
-      const chestConnectMap = getChestPartnerMap(targetBlocks);
+      let hasChest = false;
+      for (const rawId of Object.values(targetBlocks)) {
+        if (rawId.includes('chest')) {
+          hasChest = true;
+          break;
+        }
+      }
+      const chestConnectMap = hasChest ? getChestPartnerMap(targetBlocks) : new Map<string, 'none' | 'posX' | 'negX'>();
       let changed = false;
 
       for (const [key, obj] of objectByKey.entries()) {
@@ -467,7 +484,12 @@ export function BuilderViewport({
         changed = true;
       }
 
-      if (changed || raycastTargets.length === 0) rebuildRaycastList();
+      if (changed) {
+        rebuildRaycastList();
+        renderer.shadowMap.needsUpdate = true;
+      } else if (raycastTargets.length === 0) {
+        rebuildRaycastList();
+      }
       requestRender();
     }
 
@@ -592,7 +614,10 @@ export function BuilderViewport({
           : curFacing.toUpperCase();
       if (nextLabel !== lastLabelKey) {
         lastLabelKey = nextLabel;
-        setLiveOrientLabel(nextLabel);
+        orientLabelRef.current = nextLabel;
+        if (orientRef.current) {
+          orientRef.current.textContent = propsRef.current.autoFace ? `AUTO ${nextLabel}` : nextLabel;
+        }
       }
 
       if (m === 'delete') {
@@ -747,7 +772,9 @@ export function BuilderViewport({
         pasteGhostGroup.visible = false;
         if (lastCoordKey !== '') {
           lastCoordKey = '';
-          setHoverCoord(null);
+          if (coordRef.current) {
+            coordRef.current.textContent = 'Hover 3D grid';
+          }
           propsRef.current.onHoverCoordChange?.(null);
         }
         requestRender();
@@ -781,7 +808,9 @@ export function BuilderViewport({
 
       if (key !== lastCoordKey) {
         lastCoordKey = key;
-        setHoverCoord([x, y, z]);
+        if (coordRef.current) {
+          coordRef.current.textContent = `X:${x}  Y:${y}  Z:${z}`;
+        }
         propsRef.current.onHoverCoordChange?.([x, y, z]);
       }
       requestRender();
@@ -810,11 +839,10 @@ export function BuilderViewport({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (activePointers.size > 1) return;
+      if (e.pointerType === 'touch' || activePointers.size > 1 || e.buttons !== 0) return;
       const now = performance.now();
-      if (now - lastHoverTime < 28) return;
+      if (now - lastHoverTime < 32) return;
       lastHoverTime = now;
-      if (e.buttons !== 0) return;
       const target = computeTargetCoord(e.clientX, e.clientY);
       applyHover(target);
     };
@@ -898,15 +926,22 @@ export function BuilderViewport({
     dom.addEventListener('webglcontextlost', onContextLost);
     dom.addEventListener('webglcontextrestored', onContextRestored);
 
+    let resizeRafId = 0;
+    let pendingW = 0;
+    let pendingH = 0;
     const resizeObserver = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const w = Math.max(Math.floor(entry.contentRect.width), 1);
-        const h = Math.max(Math.floor(entry.contentRect.height), 1);
-        camera.aspect = w / h;
+      const entry = entries[entries.length - 1];
+      if (!entry) return;
+      pendingW = Math.max(Math.floor(entry.contentRect.width), 1);
+      pendingH = Math.max(Math.floor(entry.contentRect.height), 1);
+      if (resizeRafId) return;
+      resizeRafId = requestAnimationFrame(() => {
+        resizeRafId = 0;
+        camera.aspect = pendingW / pendingH;
         camera.updateProjectionMatrix();
-        renderer.setSize(w, h, false);
+        renderer.setSize(pendingW, pendingH, false);
         requestRender();
-      }
+      });
     });
     resizeObserver.observe(container);
 
@@ -922,6 +957,7 @@ export function BuilderViewport({
 
     return () => {
       cancelAnimationFrame(frameRafId);
+      cancelAnimationFrame(resizeRafId);
       window.clearTimeout(frameTimeoutId);
       resizeObserver.disconnect();
       dom.removeEventListener('pointerdown', onPointerDown);
@@ -1054,17 +1090,13 @@ export function BuilderViewport({
 
       {/* Background-free bottom-left coordinate & live orientation readout */}
       <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 font-mono text-[11px] font-bold text-slate-900 tabular-nums [text-shadow:0_1px_2px_rgba(255,255,255,0.85)]">
-        <span>
-          {hoverCoord
-            ? `X:${hoverCoord[0]}  Y:${hoverCoord[1]}  Z:${hoverCoord[2]}`
-            : 'Hover 3D grid'}
+        <span ref={coordRef}>Hover 3D grid</span>
+        <span className="text-slate-600">|</span>
+        <span ref={orientRef} className={autoFace ? 'text-emerald-800' : 'text-amber-800'}>
+          {autoFace ? `AUTO ${orientLabelRef.current}` : orientLabelRef.current}
         </span>
         <span className="text-slate-600">|</span>
-        <span className={autoFace ? 'text-emerald-800' : 'text-amber-800'}>
-          {autoFace ? `AUTO ${liveOrientLabel}` : liveOrientLabel}
-        </span>
-        <span className="text-slate-600">|</span>
-        <span className="text-slate-800">{Object.keys(blocks).length} blocks</span>
+        <span className="text-slate-800">{blockCount} blocks</span>
       </div>
 
       {/* Camera presets top-right */}
@@ -1098,4 +1130,4 @@ export function BuilderViewport({
       </div>
     </div>
   );
-}
+});

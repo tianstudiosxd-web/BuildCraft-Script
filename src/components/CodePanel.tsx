@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronRight, Copy, Download, FileCode2 } from 'lucide-react';
 import type { ScriptMode } from '../lib/scriptGenerator';
 
@@ -62,7 +62,7 @@ function renderHighlightedLine(line: string, lineIndex: number): ReactNode {
   return tokens;
 }
 
-export function CodePanel({
+export const CodePanel = memo(function CodePanel({
   code,
   scriptMode,
   onScriptModeChange,
@@ -113,7 +113,11 @@ export function CodePanel({
     }
   };
 
-  const lines = code.split('\n');
+  const lines = useMemo(() => code.split('\n'), [code]);
+  const highlightedLines = useMemo(
+    () => (lines.length <= 600 ? lines.map((line, i) => renderHighlightedLine(line, i)) : null),
+    [lines],
+  );
 
   return (
     <div className="relative h-full w-full overflow-hidden bg-[#0f172a] text-slate-100">
@@ -239,7 +243,7 @@ export function CodePanel({
                     {i + 1}
                   </td>
                   <td className="whitespace-pre text-slate-100">
-                    {renderHighlightedLine(line, i)}
+                    {highlightedLines ? highlightedLines[i] : line}
                   </td>
                 </tr>
               ))}
@@ -254,4 +258,4 @@ export function CodePanel({
       </div>
     </div>
   );
-}
+});

@@ -279,7 +279,7 @@ export function createMinecraftEnvironment(
   for (const [sx0, sx1, sz0, sz1] of waterBounds) {
     const stripGeo = createWorldUVStrip(sx0, sx1, sz0, sz1, waterY);
     const stripMesh = new THREE.Mesh(stripGeo, waterMat);
-    stripMesh.receiveShadow = true;
+    stripMesh.receiveShadow = false;
     group.add(stripMesh);
     disposables.push(stripGeo);
   }
@@ -294,7 +294,7 @@ export function createMinecraftEnvironment(
 
   // ── 3. Minecraft Sky Dome, Square Sun & Blocky Clouds ──
   const skyTex = createMinecraftSkyTexture();
-  const skyGeo = new THREE.SphereGeometry(280, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(280, 16, 12);
   const skyMat = new THREE.MeshBasicMaterial({
     map: skyTex,
     side: THREE.BackSide,

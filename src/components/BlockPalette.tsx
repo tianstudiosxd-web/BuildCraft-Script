@@ -1,8 +1,9 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState } from 'react';
 import { ChevronDown, Compass, RotateCw, Search, X } from 'lucide-react';
 import {
   BLOCK_CATALOG,
   BLOCK_CATEGORIES,
+  BLOCK_MAP,
   getBlockThumbnail,
   type BlockCategory,
   type BlockFacing,
@@ -72,7 +73,7 @@ interface BlockPaletteProps {
   onHeaderHeightChange?: (height: number) => void;
 }
 
-export function BlockPalette({
+export const BlockPalette = memo(function BlockPalette({
   selectedBlockId,
   facing,
   autoFace,
@@ -197,7 +198,7 @@ export function BlockPalette({
     return scored.map((item) => item.block);
   }, [activeCategory, query]);
 
-  const activeBlock = BLOCK_CATALOG.find((b) => b.id === selectedBlockId);
+  const activeBlock = BLOCK_MAP.get(selectedBlockId);
 
   return (
     <div className="flex h-full w-full flex-col bg-[#162033] text-slate-100">
@@ -403,4 +404,4 @@ export function BlockPalette({
       </div>
     </div>
   );
-}
+});

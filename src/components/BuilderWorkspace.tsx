@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   Box,
   ClipboardPaste,
@@ -112,7 +112,12 @@ export function BuilderWorkspace({
   const [mode, setMode] = useState<BuilderMode>('place');
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [clipboard, setClipboard] = useState<BlockEntry[]>([]);
-  const [hoverCoord, setHoverCoord] = useState<[number, number, number] | null>(null);
+  const hoverCoordRef = useRef<[number, number, number] | null>(null);
+  const modeRef = useRef<BuilderMode>(mode);
+  modeRef.current = mode;
+  const handleHoverCoordChange = useCallback((coord: [number, number, number] | null) => {
+    hoverCoordRef.current = coord;
+  }, []);
 
   const [toast, setToast] = useState<string | null>(null);
   const toastTimerRef = useRef<number | null>(null);
@@ -167,16 +172,18 @@ export function BuilderWorkspace({
     });
   }, [facing, showToast]);
 
-  const generatedCode = useMemo(
-    () =>
-      generateBedrockScript({
-        title,
-        commandName,
-        blocks,
-        mode: scriptMode,
-      }),
-    [title, commandName, blocks, scriptMode],
-  );
+  const codeVisible = isMobile ? mobileTab === 'code' : !codeCollapsed;
+  const deferredBlocks = useDeferredValue(blocks);
+
+  const generatedCode = useMemo(() => {
+    if (!codeVisible) return '';
+    return generateBedrockScript({
+      title,
+      commandName,
+      blocks: deferredBlocks,
+      mode: scriptMode,
+    });
+  }, [codeVisible, title, commandName, deferredBlocks, scriptMode]);
 
   const commitBlocks = useCallback(
     (updater: (prev: Record<string, string>) => Record<string, string>) => {
@@ -210,7 +217,7 @@ export function BuilderWorkspace({
           showToast('Not enough space for 2-block bed here.');
           return;
         }
-        if (blocks[makeBlockKey(hx, y, hz)]) {
+        if (blocksRef.current[makeBlockKey(hx, y, hz)]) {
           showToast('Space blocked for 2-block bed head.');
           return;
         }
@@ -222,7 +229,7 @@ export function BuilderWorkspace({
         return { ...prev, [key]: spec };
       });
     },
-    [autoFace, blocks, commitBlocks, facing, selectedBlockId, showToast],
+    [autoFace, commitBlocks, facing, selectedBlockId, showToast],
   );
 
   const handleRotateBlock = useCallback(
@@ -541,9 +548,49 @@ export function BuilderWorkspace({
   }, [saveState, handleSave]);
 
   const handleExportJs = useCallback(() => {
-    downloadScriptFile(title || 'bedrock_build', generatedCode);
+    const code = generateBedrockScript({
+      title,
+      commandName,
+      blocks: blocksRef.current,
+      mode: scriptMode,
+    });
+    downloadScriptFile(title || 'bedrock_build', code);
     showToast(`Downloaded ${sanitizeFileName(title || 'bedrock_build')}.js`);
-  }, [generatedCode, showToast, title]);
+  }, [commandName, scriptMode, showToast, title]);
+
+  const handleSelectBlock = useCallback((id: string) => {
+    setSelectedBlockId(id);
+    if (modeRef.current === 'delete' || modeRef.current === 'paste') {
+      setMode('place');
+    }
+  }, []);
+
+  const handleToggleBlockCollapse = useCallback(() => {
+    setBlockCollapsed((c) => !c);
+  }, []);
+
+  const handleToggleCodeCollapse = useCallback(() => {
+    setCodeCollapsed((c) => !c);
+  }, []);
+
+  const handleMobileBlockToggleCollapse = useCallback(() => {
+    setMobileBlockCollapsed((prev) => !prev);
+    setMobileBuilderPct((p) => (p > 60 ? 55 : p));
+  }, []);
+
+  const handleMobileCodeClose = useCallback(() => {
+    setMobileTab('blocks');
+  }, []);
+
+  const handleScriptModeChange = useCallback((m: ScriptMode) => {
+    setScriptMode(m);
+    setSaveState('dirty');
+  }, []);
+
+  const handleCommandNameChange = useCallback((v: string) => {
+    setCommandName(v);
+    setSaveState('dirty');
+  }, []);
 
   const handleCreateNew = (customTitle?: string) => {
     const cleanTitle = customTitle?.trim() || 'Untitled Build';
@@ -607,8 +654,9 @@ export function BuilderWorkspace({
         handleDuplicate();
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
         e.preventDefault();
-        if (hoverCoord && clipboard.length > 0) {
-          handlePasteAt(hoverCoord[0], hoverCoord[1], hoverCoord[2]);
+        const hc = hoverCoordRef.current;
+        if (hc && clipboard.length > 0) {
+          handlePasteAt(hc[0], hc[1], hc[2]);
         } else {
           handlePasteMode();
         }
@@ -637,7 +685,6 @@ export function BuilderWorkspace({
     handlePasteMode,
     handleRedo,
     handleUndo,
-    hoverCoord,
     mode,
     handleRotateSelected,
     projectsOpen,
@@ -960,7 +1007,7 @@ export function BuilderWorkspace({
                   onToggleSelect={handleToggleSelect}
                   onRotateBlock={handleRotateBlock}
                   onPasteAt={handlePasteAt}
-                  onHoverCoordChange={setHoverCoord}
+                  onHoverCoordChange={handleHoverCoordChange}
                   showFps={showFps}
                   showGrid={showGrid}
                 />
@@ -992,12 +1039,9 @@ export function BuilderWorkspace({
                   autoFace={autoFace}
                   onToggleAutoFace={toggleAutoFace}
                   onRotateFacing={rotateFacing}
-                  onSelectBlock={(id) => {
-                    setSelectedBlockId(id);
-                    if (mode === 'delete' || mode === 'paste') setMode('place');
-                  }}
+                  onSelectBlock={handleSelectBlock}
                   collapsed={blockCollapsed}
-                  onToggleCollapse={() => setBlockCollapsed((c) => !c)}
+                  onToggleCollapse={handleToggleBlockCollapse}
                   showFps={showFps}
                   onToggleShowFps={onToggleShowFps}
                   showGrid={showGrid}
@@ -1028,18 +1072,12 @@ export function BuilderWorkspace({
               <CodePanel
                 code={generatedCode}
                 scriptMode={scriptMode}
-                onScriptModeChange={(m) => {
-                  setScriptMode(m);
-                  setSaveState('dirty');
-                }}
+                onScriptModeChange={handleScriptModeChange}
                 commandName={commandName}
-                onCommandNameChange={(v) => {
-                  setCommandName(v);
-                  setSaveState('dirty');
-                }}
+                onCommandNameChange={handleCommandNameChange}
                 onExportJs={handleExportJs}
                 collapsed={codeCollapsed}
-                onToggleCollapse={() => setCodeCollapsed((c) => !c)}
+                onToggleCollapse={handleToggleCodeCollapse}
               />
             </div>
 
@@ -1077,7 +1115,7 @@ export function BuilderWorkspace({
                 onToggleSelect={handleToggleSelect}
                 onRotateBlock={handleRotateBlock}
                 onPasteAt={handlePasteAt}
-                onHoverCoordChange={setHoverCoord}
+                onHoverCoordChange={handleHoverCoordChange}
                 showFps={showFps}
                 showGrid={showGrid}
               />
@@ -1131,19 +1169,9 @@ export function BuilderWorkspace({
                   autoFace={autoFace}
                   onToggleAutoFace={toggleAutoFace}
                   onRotateFacing={rotateFacing}
-                  onSelectBlock={(id) => {
-                    setSelectedBlockId(id);
-                    if (mode === 'delete' || mode === 'paste') setMode('place');
-                  }}
+                  onSelectBlock={handleSelectBlock}
                   collapsed={mobileBlockCollapsed}
-                  onToggleCollapse={() => {
-                    if (mobileBlockCollapsed) {
-                      setMobileBlockCollapsed(false);
-                      if (mobileBuilderPct > 60) setMobileBuilderPct(55);
-                    } else {
-                      setMobileBlockCollapsed(true);
-                    }
-                  }}
+                  onToggleCollapse={handleMobileBlockToggleCollapse}
                   showFps={showFps}
                   onToggleShowFps={onToggleShowFps}
                   showGrid={showGrid}
@@ -1154,18 +1182,12 @@ export function BuilderWorkspace({
                 <CodePanel
                   code={generatedCode}
                   scriptMode={scriptMode}
-                  onScriptModeChange={(m) => {
-                    setScriptMode(m);
-                    setSaveState('dirty');
-                  }}
+                  onScriptModeChange={handleScriptModeChange}
                   commandName={commandName}
-                  onCommandNameChange={(v) => {
-                    setCommandName(v);
-                    setSaveState('dirty');
-                  }}
+                  onCommandNameChange={handleCommandNameChange}
                   onExportJs={handleExportJs}
                   collapsed={false}
-                  onToggleCollapse={() => setMobileTab('blocks')}
+                  onToggleCollapse={handleMobileCodeClose}
                 />
               )}
             </div>

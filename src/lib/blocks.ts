@@ -1444,6 +1444,7 @@ const SHARED_LANTERN_BODY_GEO = new THREE.BoxGeometry(0.38, 0.42, 0.38);
 const SHARED_LANTERN_CORE_GEO = new THREE.BoxGeometry(0.28, 0.32, 0.28);
 const SHARED_LANTERN_CAP_GEO = new THREE.BoxGeometry(0.42, 0.08, 0.42);
 const SHARED_LANTERN_RING_GEO = new THREE.BoxGeometry(0.18, 0.14, 0.06);
+const SHARED_LANTERN_BAR_GEO = new THREE.BoxGeometry(0.05, 0.42, 0.05);
 const SHARED_CHEST_BASE_GEO = new THREE.BoxGeometry(0.86, 0.56, 0.86);
 const SHARED_CHEST_LID_GEO = new THREE.BoxGeometry(0.86, 0.28, 0.86);
 const SHARED_CHEST_RIM_GEO = new THREE.BoxGeometry(0.88, 0.05, 0.88);
@@ -1775,9 +1776,8 @@ export function buildBlockObject(
     topCap.position.set(0, -0.02, 0);
     const ring = new THREE.Mesh(SHARED_LANTERN_RING_GEO, SHARED_IRON_DARK_MAT);
     ring.position.set(0, 0.09, 0);
-    const barGeo = new THREE.BoxGeometry(0.05, 0.42, 0.05);
     [[-0.17, -0.17], [0.17, -0.17], [-0.17, 0.17], [0.17, 0.17]].forEach(([cx, cz]) => {
-      const bar = new THREE.Mesh(barGeo, SHARED_IRON_DARK_MAT);
+      const bar = new THREE.Mesh(SHARED_LANTERN_BAR_GEO, SHARED_IRON_DARK_MAT);
       bar.position.set(cx, -0.22, cz);
       visual.add(bar);
     });
