@@ -53,6 +53,8 @@ interface BuilderWorkspaceProps {
   onBackHome: () => void;
   showFps: boolean;
   onToggleShowFps: () => void;
+  showGrid: boolean;
+  onToggleShowGrid: () => void;
 }
 
 const DEFAULT_BLOCK_ID = 'minecraft:grass_block';
@@ -79,7 +81,13 @@ function useIsMobile(): boolean {
   return isMobile;
 }
 
-export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: BuilderWorkspaceProps) {
+export function BuilderWorkspace({
+  onBackHome,
+  showFps,
+  onToggleShowFps,
+  showGrid,
+  onToggleShowGrid,
+}: BuilderWorkspaceProps) {
   const isMobile = useIsMobile();
 
   const [projectId, setProjectId] = useState<string>(() => generateProjectId());
@@ -128,6 +136,9 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
   const [codeCollapsed, setCodeCollapsed] = useState(false);
   const [mobileTab, setMobileTab] = useState<'blocks' | 'code'>('blocks');
   const [mobileBuilderPct, setMobileBuilderPct] = useState(55);
+  const [mobileBlockCollapsed, setMobileBlockCollapsed] = useState(false);
+  const [paletteHeaderH, setPaletteHeaderH] = useState(44);
+  const [isResizing, setIsResizing] = useState(false);
 
   const showToast = useCallback((message: string) => {
     setToast(message);
@@ -642,6 +653,7 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
     target.setPointerCapture(e.pointerId);
     const container = workspaceRef.current;
     if (!container) return;
+    setIsResizing(true);
 
     const onMove = (moveEvent: PointerEvent) => {
       const rect = container.getBoundingClientRect();
@@ -651,23 +663,27 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
         const pct = ((moveEvent.clientX - rect.left) / rect.width) * 100;
         const clamped = Math.max(36, Math.min(86, pct));
         setLeftWidthPct(clamped);
-        if (codeCollapsed && clamped < 84) setCodeCollapsed(false);
+        if (clamped < 84) setCodeCollapsed(false);
       }
 
       if (kind === 'horizontal' || kind === 'corner') {
         const pct = ((moveEvent.clientY - rect.top) / rect.height) * 100;
         const clamped = Math.max(26, Math.min(88, pct));
         setBuilderHeightPct(clamped);
-        if (blockCollapsed && clamped < 86) setBlockCollapsed(false);
+        if (clamped < 86) setBlockCollapsed(false);
       }
 
       if (kind === 'mobile-horizontal') {
         const pct = ((moveEvent.clientY - rect.top) / rect.height) * 100;
-        setMobileBuilderPct(Math.max(30, Math.min(78, pct)));
+        const clamped = Math.max(30, Math.min(78, pct));
+        setMobileBuilderPct(clamped);
+        if (clamped < 70) setMobileBlockCollapsed(false);
+        else if (clamped > 74) setMobileBlockCollapsed(true);
       }
     };
 
     const onUp = () => {
+      setIsResizing(false);
       try {
         target.releasePointerCapture(e.pointerId);
       } catch {
@@ -923,17 +939,14 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
         {!isMobile ? (
           <div className="flex h-full w-full">
             <div
-              className="flex h-full min-w-0 flex-col"
+              className={`flex h-full min-w-0 flex-col ${
+                isResizing ? '' : 'transition-[width] duration-250 ease-out'
+              }`}
               style={{
                 width: codeCollapsed ? 'calc(100% - 40px)' : `${leftWidthPct}%`,
               }}
             >
-              <div
-                className="relative min-h-0 w-full"
-                style={{
-                  height: blockCollapsed ? 'calc(100% - 44px)' : `${builderHeightPct}%`,
-                }}
-              >
+              <div className="relative min-h-0 w-full flex-1">
                 <BuilderViewport
                   blocks={blocks}
                   selectedBlockId={selectedBlockId}
@@ -949,6 +962,7 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
                   onPasteAt={handlePasteAt}
                   onHoverCoordChange={setHoverCoord}
                   showFps={showFps}
+                  showGrid={showGrid}
                 />
               </div>
 
@@ -963,9 +977,13 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
               </div>
 
               <div
-                className="min-h-0 w-full overflow-hidden"
+                className={`min-h-0 w-full shrink-0 overflow-hidden ${
+                  isResizing ? '' : 'transition-[height] duration-250 ease-out'
+                }`}
                 style={{
-                  height: blockCollapsed ? '44px' : `calc(${100 - builderHeightPct}% - 10px)`,
+                  height: blockCollapsed
+                    ? `${paletteHeaderH}px`
+                    : `calc(${100 - builderHeightPct}% - 10px)`,
                 }}
               >
                 <BlockPalette
@@ -982,6 +1000,9 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
                   onToggleCollapse={() => setBlockCollapsed((c) => !c)}
                   showFps={showFps}
                   onToggleShowFps={onToggleShowFps}
+                  showGrid={showGrid}
+                  onToggleShowGrid={onToggleShowGrid}
+                  onHeaderHeightChange={setPaletteHeaderH}
                 />
               </div>
             </div>
@@ -997,7 +1018,9 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
             </div>
 
             <div
-              className="h-full min-w-0 overflow-hidden"
+              className={`h-full min-w-0 shrink-0 overflow-hidden ${
+                isResizing ? '' : 'transition-[width] duration-250 ease-out'
+              }`}
               style={{
                 width: codeCollapsed ? '40px' : `calc(${100 - leftWidthPct}% - 10px)`,
               }}
@@ -1026,7 +1049,11 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
                 onPointerDown={(e) => startResize(e, 'corner')}
                 title="Drag corner to resize all 3 panels"
                 aria-label="Resize all three panels"
-                className="absolute z-30 h-5 w-5 -translate-x-1/2 -translate-y-1/2 cursor-move touch-none rounded-full border-2 border-slate-900 bg-sky-400 shadow-md transition-transform hover:scale-125"
+                className={`absolute z-30 h-5 w-5 -translate-x-1/2 -translate-y-1/2 cursor-move touch-none rounded-full border-2 border-slate-900 bg-sky-400 shadow-md hover:scale-125 ${
+                  isResizing
+                    ? 'transition-transform'
+                    : 'transition-[left,top,transform] duration-250 ease-out'
+                }`}
                 style={{
                   left: `calc(${leftWidthPct}% + 5px)`,
                   top: `calc(${builderHeightPct}% + 5px)`,
@@ -1036,7 +1063,7 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
           </div>
         ) : (
           <div className="flex h-full w-full flex-col">
-            <div className="relative min-h-0 w-full" style={{ height: `${mobileBuilderPct}%` }}>
+            <div className="relative min-h-0 w-full flex-1">
               <BuilderViewport
                 blocks={blocks}
                 selectedBlockId={selectedBlockId}
@@ -1052,6 +1079,7 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
                 onPasteAt={handlePasteAt}
                 onHoverCoordChange={setHoverCoord}
                 showFps={showFps}
+                showGrid={showGrid}
               />
             </div>
 
@@ -1066,7 +1094,7 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
               <button
                 type="button"
                 onClick={() => setMobileTab('blocks')}
-                className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 ${
+                className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 transition-colors ${
                   mobileTab === 'blocks' ? 'bg-sky-500 text-slate-950' : 'text-slate-300'
                 }`}
               >
@@ -1076,7 +1104,7 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
               <button
                 type="button"
                 onClick={() => setMobileTab('code')}
-                className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 ${
+                className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 transition-colors ${
                   mobileTab === 'code' ? 'bg-amber-400 text-slate-950' : 'text-slate-300'
                 }`}
               >
@@ -1085,7 +1113,17 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
               </button>
             </div>
 
-            <div className="min-h-0 flex-1 overflow-hidden">
+            <div
+              className={`min-h-0 shrink-0 overflow-hidden ${
+                isResizing ? '' : 'transition-[height] duration-250 ease-out'
+              }`}
+              style={{
+                height:
+                  mobileTab === 'blocks' && mobileBlockCollapsed
+                    ? `${paletteHeaderH}px`
+                    : `${100 - mobileBuilderPct}%`,
+              }}
+            >
               {mobileTab === 'blocks' ? (
                 <BlockPalette
                   selectedBlockId={selectedBlockId}
@@ -1097,10 +1135,20 @@ export function BuilderWorkspace({ onBackHome, showFps, onToggleShowFps }: Build
                     setSelectedBlockId(id);
                     if (mode === 'delete' || mode === 'paste') setMode('place');
                   }}
-                  collapsed={false}
-                  onToggleCollapse={() => setMobileBuilderPct((p) => (p > 65 ? 45 : 74))}
+                  collapsed={mobileBlockCollapsed}
+                  onToggleCollapse={() => {
+                    if (mobileBlockCollapsed) {
+                      setMobileBlockCollapsed(false);
+                      if (mobileBuilderPct > 60) setMobileBuilderPct(55);
+                    } else {
+                      setMobileBlockCollapsed(true);
+                    }
+                  }}
                   showFps={showFps}
                   onToggleShowFps={onToggleShowFps}
+                  showGrid={showGrid}
+                  onToggleShowGrid={onToggleShowGrid}
+                  onHeaderHeightChange={setPaletteHeaderH}
                 />
               ) : (
                 <CodePanel

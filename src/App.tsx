@@ -6,6 +6,7 @@ import { BuilderWorkspace } from './components/BuilderWorkspace';
 type ViewMode = 'home' | 'workspace';
 
 const SHOW_FPS_KEY = 'bedrockcraft_show_fps_v2';
+const SHOW_GRID_KEY = 'bedrockcraft_show_grid_v1';
 
 function readInitialShowFps(): boolean {
   try {
@@ -17,15 +18,38 @@ function readInitialShowFps(): boolean {
   }
 }
 
+function readInitialShowGrid(): boolean {
+  try {
+    const raw = window.localStorage.getItem(SHOW_GRID_KEY);
+    if (raw === null) return true;
+    return raw === 'true';
+  } catch {
+    return true;
+  }
+}
+
 export default function App() {
   const [view, setView] = useState<ViewMode>('home');
   const [showFps, setShowFps] = useState<boolean>(readInitialShowFps);
+  const [showGrid, setShowGrid] = useState<boolean>(readInitialShowGrid);
 
   const toggleShowFps = useCallback(() => {
     setShowFps((prev) => {
       const next = !prev;
       try {
         window.localStorage.setItem(SHOW_FPS_KEY, String(next));
+      } catch {
+        // Ignore storage errors gracefully
+      }
+      return next;
+    });
+  }, []);
+
+  const toggleShowGrid = useCallback(() => {
+    setShowGrid((prev) => {
+      const next = !prev;
+      try {
+        window.localStorage.setItem(SHOW_GRID_KEY, String(next));
       } catch {
         // Ignore storage errors gracefully
       }
@@ -42,6 +66,8 @@ export default function App() {
           onBackHome={() => setView('home')}
           showFps={showFps}
           onToggleShowFps={toggleShowFps}
+          showGrid={showGrid}
+          onToggleShowGrid={toggleShowGrid}
         />
       )}
     </ErrorBoundary>

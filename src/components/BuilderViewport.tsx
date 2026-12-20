@@ -16,6 +16,7 @@ import {
   type BlockVertical,
 } from '../lib/blocks';
 import { makeBlockKey, parseBlockKey, type BlockEntry } from '../lib/scriptGenerator';
+import { createMinecraftEnvironment } from '../lib/environment';
 
 export type BuilderMode = 'place' | 'delete' | 'select' | 'paste' | 'rotate';
 
@@ -41,6 +42,7 @@ interface BuilderViewportProps {
   onPasteAt: (x: number, y: number, z: number) => void;
   onHoverCoordChange?: (coord: [number, number, number] | null) => void;
   showFps: boolean;
+  showGrid: boolean;
 }
 
 const GRID_HALF = 16;
@@ -81,6 +83,7 @@ export function BuilderViewport({
   onPasteAt,
   onHoverCoordChange,
   showFps,
+  showGrid,
 }: BuilderViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const fpsRef = useRef<HTMLSpanElement>(null);
@@ -103,6 +106,7 @@ export function BuilderViewport({
     onRotateBlock,
     onPasteAt,
     onHoverCoordChange,
+    showGrid,
   });
   propsRef.current = {
     blocks,
@@ -118,6 +122,7 @@ export function BuilderViewport({
     onRotateBlock,
     onPasteAt,
     onHoverCoordChange,
+    showGrid,
   };
 
   const apiRef = useRef<{
@@ -126,6 +131,7 @@ export function BuilderViewport({
     syncPasteGhost: () => void;
     updateIndicatorStyle: () => void;
     setCameraPreset: (preset: 'iso' | 'top' | 'front') => void;
+    setGridVisible: (visible: boolean) => void;
   } | null>(null);
 
   useEffect(() => {
@@ -168,13 +174,13 @@ export function BuilderViewport({
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
     const scene = new THREE.Scene();
-    const skyColor = new THREE.Color('#c8e8fb');
-    scene.background = skyColor;
-    scene.fog = new THREE.Fog(skyColor, 48, 120);
+    const skyHorizonColor = new THREE.Color('#b8d7ff');
+    scene.background = skyHorizonColor;
+    scene.fog = new THREE.Fog(skyHorizonColor, 68, 225);
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 250);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 420);
     camera.position.set(11, 10, 12);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -214,42 +220,21 @@ export function BuilderViewport({
     controls.update();
 
     const groundSize = GRID_HALF * 2;
-    const groundBaseGeo = new THREE.BoxGeometry(groundSize + 0.4, 0.8, groundSize + 0.4);
-    const groundBaseMat = new THREE.MeshStandardMaterial({
-      color: '#5a7a4f',
-      roughness: 0.95,
-      metalness: 0,
-    });
-    const groundBase = new THREE.Mesh(groundBaseGeo, groundBaseMat);
-    groundBase.position.set(-0.5, -0.41, -0.5);
-    groundBase.receiveShadow = true;
-    scene.add(groundBase);
+    const mcEnv = createMinecraftEnvironment(GRID_HALF, maxAniso, keyLight.position);
+    const groundPlate = mcEnv.groundPlate;
+    scene.add(mcEnv.group);
 
-    const groundTopGeo = new THREE.PlaneGeometry(groundSize, groundSize);
-    groundTopGeo.rotateX(-Math.PI / 2);
-    const groundTopMat = new THREE.MeshStandardMaterial({
-      color: '#b6d6a3',
-      roughness: 0.94,
-      metalness: 0,
-      polygonOffset: true,
-      polygonOffsetFactor: 1,
-      polygonOffsetUnits: 1,
-    });
-    const groundPlate = new THREE.Mesh(groundTopGeo, groundTopMat);
-    groundPlate.position.set(-0.5, 0, -0.5);
-    groundPlate.receiveShadow = true;
-    scene.add(groundPlate);
-
-    const gridHelper = new THREE.GridHelper(groundSize, groundSize, '#2e4d36', '#678f5c');
-    gridHelper.position.set(-0.5, 0.008, -0.5);
+    const gridHelper = new THREE.GridHelper(groundSize, groundSize, '#1c3318', '#2c4f24');
+    gridHelper.position.set(-0.5, 0.012, -0.5);
     const gridMaterials = Array.isArray(gridHelper.material)
       ? gridHelper.material
       : [gridHelper.material];
     gridMaterials.forEach((m) => {
       m.transparent = true;
-      m.opacity = 0.55;
+      m.opacity = 0.48;
       m.depthWrite = false;
     });
+    gridHelper.visible = propsRef.current.showGrid;
     scene.add(gridHelper);
 
     const originXGeo = new THREE.BoxGeometry(1.1, 0.03, 0.08);
@@ -261,18 +246,6 @@ export function BuilderViewport({
     const originZ = new THREE.Mesh(originZGeo, new THREE.MeshBasicMaterial({ color: '#2563eb' }));
     originZ.position.set(-0.5, 0.015, 0.05);
     scene.add(originZ);
-
-    const horizonGeo = new THREE.RingGeometry(24, 110, 48);
-    horizonGeo.rotateX(-Math.PI / 2);
-    const horizonMat = new THREE.MeshBasicMaterial({
-      color: '#d4ecfc',
-      transparent: true,
-      opacity: 0.55,
-      depthWrite: false,
-    });
-    const horizonPlane = new THREE.Mesh(horizonGeo, horizonMat);
-    horizonPlane.position.y = -0.82;
-    scene.add(horizonPlane);
 
     const blocksGroup = new THREE.Group();
     scene.add(blocksGroup);
@@ -666,12 +639,18 @@ export function BuilderViewport({
       requestRender();
     }
 
+    function setGridVisible(visible: boolean) {
+      gridHelper.visible = visible;
+      requestRender();
+    }
+
     apiRef.current = {
       syncBlocks,
       syncSelection,
       syncPasteGhost,
       updateIndicatorStyle,
       setCameraPreset,
+      setGridVisible,
     };
 
     const raycaster = new THREE.Raycaster();
@@ -955,16 +934,11 @@ export function BuilderViewport({
       dom.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
       gridHelper.dispose();
-      groundBaseGeo.dispose();
-      groundBaseMat.dispose();
-      groundTopGeo.dispose();
-      groundTopMat.dispose();
+      mcEnv.dispose();
       originXGeo.dispose();
       (originX.material as THREE.Material).dispose();
       originZGeo.dispose();
       (originZ.material as THREE.Material).dispose();
-      horizonGeo.dispose();
-      horizonMat.dispose();
       selectEdgesGeo.dispose();
       selectLineMat.dispose();
       ghostBoxGeo.dispose();
@@ -1016,6 +990,10 @@ export function BuilderViewport({
     apiRef.current?.syncPasteGhost();
     apiRef.current?.updateIndicatorStyle();
   }, [clipboard, mode, facing, autoFace, selectedBlockId]);
+
+  useEffect(() => {
+    apiRef.current?.setGridVisible(showGrid);
+  }, [showGrid]);
 
   useEffect(() => {
     if (!showFps || webglUnavailable) return;
@@ -1074,19 +1052,19 @@ export function BuilderViewport({
         </span>
       )}
 
-      {/* Subtle bottom-left coordinate & live orientation readout */}
-      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-lg bg-[#0f172a]/82 px-2.5 py-1.5 font-mono text-[11px] font-medium text-sky-100 tabular-nums">
+      {/* Background-free bottom-left coordinate & live orientation readout */}
+      <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 font-mono text-[11px] font-bold text-slate-900 tabular-nums [text-shadow:0_1px_2px_rgba(255,255,255,0.85)]">
         <span>
           {hoverCoord
             ? `X:${hoverCoord[0]}  Y:${hoverCoord[1]}  Z:${hoverCoord[2]}`
             : 'Hover 3D grid'}
         </span>
-        <span className="text-slate-500">|</span>
-        <span className={autoFace ? 'text-emerald-300' : 'text-amber-300'}>
+        <span className="text-slate-600">|</span>
+        <span className={autoFace ? 'text-emerald-800' : 'text-amber-800'}>
           {autoFace ? `AUTO ${liveOrientLabel}` : liveOrientLabel}
         </span>
-        <span className="text-slate-500">|</span>
-        <span className="text-slate-300">{Object.keys(blocks).length} blocks</span>
+        <span className="text-slate-600">|</span>
+        <span className="text-slate-800">{Object.keys(blocks).length} blocks</span>
       </div>
 
       {/* Camera presets top-right */}

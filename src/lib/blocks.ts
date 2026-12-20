@@ -1356,6 +1356,26 @@ export function getThreeTexture(key: TextureKey, maxAnisotropy = 4): THREE.Canva
   return texture;
 }
 
+export function createTiledTexture(
+  key: 'grass_top' | 'grass_side' | 'dirt',
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy = 4,
+): THREE.CanvasTexture {
+  const canvas = getCanvasForPattern(key);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = maxAnisotropy;
+  texture.needsUpdate = true;
+  return texture;
+}
+
 function makeMaterialForKey(
   key: TextureKey,
   def: BlockDefinition,
