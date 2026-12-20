@@ -973,7 +973,7 @@ export function BuilderWorkspace({
             <button
               type="button"
               onClick={onBackHome}
-              title="Back to Home"
+              title="Back to Tools"
               className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
             >
               <LogOut className="h-4 w-4" />

@@ -1,9 +1,10 @@
 import { useCallback, useState } from 'react';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginHome } from './components/LoginHome';
+import { ToolsMenu } from './components/ToolsMenu';
 import { BuilderWorkspace } from './components/BuilderWorkspace';
 
-type ViewMode = 'home' | 'workspace';
+type ViewMode = 'home' | 'tools' | 'workspace';
 
 const SHOW_FPS_KEY = 'bedrockcraft_show_fps_v2';
 const SHOW_GRID_KEY = 'bedrockcraft_show_grid_v1';
@@ -60,10 +61,15 @@ export default function App() {
   return (
     <ErrorBoundary>
       {view === 'home' ? (
-        <LoginHome onOpenApp={() => setView('workspace')} />
+        <LoginHome onOpenApp={() => setView('tools')} />
+      ) : view === 'tools' ? (
+        <ToolsMenu
+          onSelectBuildToScript={() => setView('workspace')}
+          onBackHome={() => setView('home')}
+        />
       ) : (
         <BuilderWorkspace
-          onBackHome={() => setView('home')}
+          onBackHome={() => setView('tools')}
           showFps={showFps}
           onToggleShowFps={toggleShowFps}
           showGrid={showGrid}
