@@ -167,6 +167,54 @@ function hashCloud(n: number): number {
 }
 
 /**
+ * Generates a calm, balanced 16x16 pixel-art Minecraft grass-top texture calibrated
+ * for top-down readability under ACESFilmicToneMapping (prevents neon saturation spike
+ * and high-frequency moire shimmer when viewed from straight overhead).
+ */
+function createCalmGrassTopTexture(
+  repeatX: number,
+  repeatY: number,
+  maxAnisotropy: number,
+): THREE.CanvasTexture {
+  const size = 16;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  const palette = ['#61864b', '#668c4f', '#6b9254', '#709759', '#759d5e'];
+  ctx.fillStyle = palette[2];
+  ctx.fillRect(0, 0, size, size);
+
+  // Deterministic organic Minecraft grass pixel speckles (gentle low-contrast range)
+  for (let y = 0; y < size; y++) {
+    for (let x = 0; x < size; x++) {
+      const h = hashCloud(x * 13.7 + y * 29.3 + 4.1);
+      let idx = 2;
+      if (h < 0.14) idx = 0;
+      else if (h < 0.36) idx = 1;
+      else if (h < 0.68) idx = 2;
+      else if (h < 0.88) idx = 3;
+      else idx = 4;
+      ctx.fillStyle = palette[idx];
+      ctx.fillRect(x, y, 1, 1);
+    }
+  }
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.colorSpace = THREE.SRGBColorSpace;
+  texture.wrapS = THREE.RepeatWrapping;
+  texture.wrapT = THREE.RepeatWrapping;
+  texture.repeat.set(repeatX, repeatY);
+  texture.magFilter = THREE.NearestFilter;
+  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.generateMipmaps = true;
+  texture.anisotropy = maxAnisotropy;
+  texture.needsUpdate = true;
+  return texture;
+}
+
+/**
  * Creates the full Minecraft environment surrounding the 3D builder:
  * 1. Grass-block build island aligned pixel-for-pixel with the 32x32 build grid
  * 2. Seamless surrounding Minecraft water ocean extending to the horizon fog
@@ -192,51 +240,27 @@ export function createMinecraftEnvironment(
   const seabedY = -0.99;
   const oceanHalf = 240;
 
-  // ── 1. Grass Block Build Island ──
-  const grassTopTex = createTiledTexture('grass_top', groundSize, groundSize, maxAnisotropy);
+  // ── 1. Grass Block Build Island (zero coplanar hidden faces, zero specular glare) ──
+  const grassTopTex = createCalmGrassTopTexture(groundSize, groundSize, maxAnisotropy);
   const grassSideTex = createTiledTexture('grass_side', groundSize, 1, maxAnisotropy);
+  grassSideTex.wrapT = THREE.ClampToEdgeWrapping;
   const dirtTex = createTiledTexture('dirt', groundSize, groundSize, maxAnisotropy);
   disposables.push(grassTopTex, grassSideTex, dirtTex);
 
-  const groundTopMat = new THREE.MeshStandardMaterial({
+  // MeshLambertMaterial is purely diffuse (view-independent): prevents overhead brightness/saturation shift
+  const groundTopMat = new THREE.MeshLambertMaterial({
     map: grassTopTex,
-    roughness: 1,
-    metalness: 0,
-    envMapIntensity: 0.05,
-    polygonOffset: true,
-    polygonOffsetFactor: 1,
-    polygonOffsetUnits: 1,
+    color: '#d4dbd0',
   });
-  const grassSideMat = new THREE.MeshStandardMaterial({
+  const grassSideMat = new THREE.MeshLambertMaterial({
     map: grassSideTex,
-    roughness: 1,
-    metalness: 0,
-    envMapIntensity: 0.05,
   });
-  const dirtMat = new THREE.MeshStandardMaterial({
+  const dirtMat = new THREE.MeshLambertMaterial({
     map: dirtTex,
-    roughness: 1,
-    metalness: 0,
-    envMapIntensity: 0.05,
   });
   disposables.push(groundTopMat, grassSideMat, dirtMat);
 
-  // Island side walls (1 full block tall so grass_side pixels stay 1:1 square)
-  const islandGeo = new THREE.BoxGeometry(groundSize, 1.0, groundSize);
-  const islandMesh = new THREE.Mesh(islandGeo, [
-    grassSideMat, // +X
-    grassSideMat, // -X
-    dirtMat,      // +Y (covered by groundPlate)
-    dirtMat,      // -Y
-    grassSideMat, // +Z
-    grassSideMat, // -Z
-  ]);
-  islandMesh.position.set(centerX, -0.502, centerZ);
-  islandMesh.receiveShadow = true;
-  group.add(islandMesh);
-  disposables.push(islandGeo);
-
-  // Separate raycastable top grass surface at y = 0
+  // Separate raycastable top grass surface at y = 0 (single unambiguous top face — no z-fighting possible)
   const groundTopGeo = new THREE.PlaneGeometry(groundSize, groundSize);
   groundTopGeo.rotateX(-Math.PI / 2);
   const groundPlate = new THREE.Mesh(groundTopGeo, groundTopMat);
@@ -244,6 +268,31 @@ export function createMinecraftEnvironment(
   groundPlate.receiveShadow = true;
   group.add(groundPlate);
   disposables.push(groundTopGeo);
+
+  // 4 outward-facing vertical grass_side walls spanning y = -1.0 to y = 0.0 (1:1 square pixels)
+  const wallGeo = new THREE.PlaneGeometry(groundSize, 1.0);
+  disposables.push(wallGeo);
+  const walls: Array<{ x: number; z: number; rotY: number }> = [
+    { x: centerX, z: maxZ, rotY: 0 },            // South (+Z)
+    { x: centerX, z: minZ, rotY: Math.PI },      // North (-Z)
+    { x: maxX, z: centerZ, rotY: Math.PI / 2 },  // East (+X)
+    { x: minX, z: centerZ, rotY: -Math.PI / 2 }, // West (-X)
+  ];
+  for (const w of walls) {
+    const wall = new THREE.Mesh(wallGeo, grassSideMat);
+    wall.position.set(w.x, -0.5, w.z);
+    wall.rotation.y = w.rotY;
+    wall.receiveShadow = true;
+    group.add(wall);
+  }
+
+  // Dirt underside cap at y = -1.0
+  const bottomGeo = new THREE.PlaneGeometry(groundSize, groundSize);
+  bottomGeo.rotateX(Math.PI / 2);
+  const bottomMesh = new THREE.Mesh(bottomGeo, dirtMat);
+  bottomMesh.position.set(centerX, -1.0, centerZ);
+  group.add(bottomMesh);
+  disposables.push(bottomGeo);
 
   // ── 2. Surrounding Minecraft Water Ocean & Seabed ──
   const waterTex = createMinecraftWaterTexture(maxAnisotropy);
@@ -254,14 +303,12 @@ export function createMinecraftEnvironment(
   const oceanMinZ = centerZ - oceanHalf;
   const oceanMaxZ = centerZ + oceanHalf;
 
-  const waterMat = new THREE.MeshStandardMaterial({
+  // Lambert matte water keeps consistent Minecraft blue from both side and top-down angles
+  const waterMat = new THREE.MeshLambertMaterial({
     map: waterTex,
-    color: '#e6f1ff',
-    roughness: 0.55,
-    metalness: 0,
-    envMapIntensity: 0.08,
+    color: '#d8e8ff',
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.9,
   });
   const seabedMat = new THREE.MeshBasicMaterial({
     color: '#193d7d',

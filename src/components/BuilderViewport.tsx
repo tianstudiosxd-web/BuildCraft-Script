@@ -185,7 +185,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.1, 420);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.25, 420);
     camera.position.set(11, 10, 12);
 
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
@@ -229,27 +229,28 @@ export const BuilderViewport = memo(function BuilderViewport({
     const groundPlate = mcEnv.groundPlate;
     scene.add(mcEnv.group);
 
-    const gridHelper = new THREE.GridHelper(groundSize, groundSize, '#1c3318', '#2c4f24');
-    gridHelper.position.set(-0.5, 0.012, -0.5);
+    const gridHelper = new THREE.GridHelper(groundSize, groundSize, '#1a3016', '#274521');
+    gridHelper.position.set(-0.5, 0.018, -0.5);
+    gridHelper.renderOrder = 1;
     const gridMaterials = Array.isArray(gridHelper.material)
       ? gridHelper.material
       : [gridHelper.material];
     gridMaterials.forEach((m) => {
       m.transparent = true;
-      m.opacity = 0.48;
+      m.opacity = 0.38;
       m.depthWrite = false;
     });
     gridHelper.visible = propsRef.current.showGrid;
     scene.add(gridHelper);
 
-    const originXGeo = new THREE.BoxGeometry(1.1, 0.03, 0.08);
+    const originXGeo = new THREE.BoxGeometry(1.1, 0.02, 0.08);
     const originX = new THREE.Mesh(originXGeo, new THREE.MeshBasicMaterial({ color: '#ef4444' }));
-    originX.position.set(0.05, 0.015, -0.5);
+    originX.position.set(0.05, 0.022, -0.5);
     scene.add(originX);
 
-    const originZGeo = new THREE.BoxGeometry(0.08, 0.03, 1.1);
+    const originZGeo = new THREE.BoxGeometry(0.08, 0.02, 1.1);
     const originZ = new THREE.Mesh(originZGeo, new THREE.MeshBasicMaterial({ color: '#2563eb' }));
-    originZ.position.set(-0.5, 0.015, 0.05);
+    originZ.position.set(-0.5, 0.022, 0.05);
     scene.add(originZ);
 
     const blocksGroup = new THREE.Group();
