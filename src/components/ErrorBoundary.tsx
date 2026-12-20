@@ -29,10 +29,6 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
-      let friendly = this.state.message;
-      if (friendly.includes('Missing or insufficient permissions')) {
-        friendly = 'Database access was denied. Please sign in with a verified Google account.';
-      }
       return (
         <div className="cartoon-dot-bg flex min-h-screen items-center justify-center p-6 text-slate-900">
           <div className="cartoon-card w-full max-w-md rounded-3xl bg-white p-8 text-center">
@@ -40,7 +36,7 @@ export class ErrorBoundary extends Component<Props, State> {
               Something went wrong
             </h1>
             <p className="mt-3 text-sm leading-relaxed text-slate-600">
-              {friendly}
+              {this.state.message}
             </p>
             <button
               type="button"
