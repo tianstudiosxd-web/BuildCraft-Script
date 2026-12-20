@@ -765,12 +765,13 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
             </button>
           </div>
 
-          <div className="hidden items-center gap-0.5 border-l border-slate-700 pl-1.5 sm:flex">
+          <div className="flex items-center gap-0.5 border-l border-slate-700 pl-1.5">
             <button
               type="button"
               disabled={history.length === 0}
               onClick={handleUndo}
               title="Undo (Ctrl+Z)"
+              aria-label="Undo"
               className="cursor-pointer rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
             >
               <Undo2 className="h-4 w-4" />
@@ -780,6 +781,7 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
               disabled={future.length === 0}
               onClick={handleRedo}
               title="Redo (Ctrl+Y)"
+              aria-label="Redo"
               className="cursor-pointer rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
             >
               <Redo2 className="h-4 w-4" />
@@ -788,6 +790,7 @@ export function BuilderWorkspace({ onBackHome }: BuilderWorkspaceProps) {
               type="button"
               onClick={handleClear}
               title="Clear entire grid"
+              aria-label="Clear entire grid"
               className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
             >
               <Trash2 className="h-3.5 w-3.5" />

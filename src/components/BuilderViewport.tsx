@@ -81,6 +81,7 @@ export function BuilderViewport({
   onHoverCoordChange,
 }: BuilderViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
+  const fpsRef = useRef<HTMLSpanElement>(null);
   const [contextLost, setContextLost] = useState(false);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [hoverCoord, setHoverCoord] = useState<[number, number, number] | null>(null);
@@ -967,6 +968,30 @@ export function BuilderViewport({
     apiRef.current?.updateIndicatorStyle();
   }, [clipboard, mode, facing, autoFace, selectedBlockId]);
 
+  useEffect(() => {
+    if (webglUnavailable) return;
+    let rafId = 0;
+    let frames = 0;
+    let lastSample = performance.now();
+
+    const tick = (now: number) => {
+      frames += 1;
+      const elapsed = now - lastSample;
+      if (elapsed >= 500) {
+        const fps = Math.round((frames * 1000) / elapsed);
+        if (fpsRef.current) {
+          fpsRef.current.textContent = `FPS: ${fps}`;
+        }
+        frames = 0;
+        lastSample = now;
+      }
+      rafId = requestAnimationFrame(tick);
+    };
+
+    rafId = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(rafId);
+  }, [webglUnavailable]);
+
   if (webglUnavailable) {
     return (
       <div className="flex h-full w-full items-center justify-center bg-sky-100 p-6 text-center text-slate-800">
@@ -989,6 +1014,14 @@ export function BuilderViewport({
           <p className="text-sm font-medium">Restoring 3D WebGL context...</p>
         </div>
       )}
+
+      {/* Background-free live FPS counter at top-left */}
+      <span
+        ref={fpsRef}
+        className="pointer-events-none absolute top-3 left-3 z-10 font-mono text-xs font-bold text-slate-900 tabular-nums [text-shadow:0_1px_2px_rgba(255,255,255,0.85)]"
+      >
+        FPS: --
+      </span>
 
       {/* Subtle bottom-left coordinate & live orientation readout */}
       <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 rounded-lg bg-[#0f172a]/82 px-2.5 py-1.5 font-mono text-[11px] font-medium text-sky-100 tabular-nums">
