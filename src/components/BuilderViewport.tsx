@@ -243,13 +243,11 @@ export const BuilderViewport = memo(function BuilderViewport({
     const groundPlate = mcEnv.groundPlate;
     scene.add(mcEnv.group);
 
-    // High-contrast crisp tiled grid (avoids WebGL's 1px dark GridHelper disappearing against grass)
+    // Crisp tiled 1x1 black grid (avoids WebGL's 1px GridHelper disappearing at distance)
     const createGridTileTexture = (
       repeatCount: number,
-      outerLineWidth: number,
-      outerColor: string,
-      innerLineWidth: number,
-      innerColor: string,
+      lineWidth: number,
+      color: string,
     ): THREE.CanvasTexture => {
       const size = 128;
       const canvas = document.createElement('canvas');
@@ -258,12 +256,8 @@ export const BuilderViewport = memo(function BuilderViewport({
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.clearRect(0, 0, size, size);
-        // Subtle dark border framing the bright line for readability in sun & shadow
-        ctx.strokeStyle = outerColor;
-        ctx.lineWidth = outerLineWidth;
-        ctx.strokeRect(0, 0, size, size);
-        ctx.strokeStyle = innerColor;
-        ctx.lineWidth = innerLineWidth;
+        ctx.strokeStyle = color;
+        ctx.lineWidth = lineWidth;
         ctx.strokeRect(0, 0, size, size);
       }
       const tex = new THREE.CanvasTexture(canvas);
@@ -282,10 +276,8 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const minorGridTex = createGridTileTexture(
       groundSize,
-      10,
-      'rgba(10, 22, 10, 0.55)',
       5,
-      'rgba(240, 255, 236, 0.78)',
+      'rgba(0, 0, 0, 0.85)',
     );
     const minorGridGeo = new THREE.PlaneGeometry(groundSize, groundSize);
     minorGridGeo.rotateX(-Math.PI / 2);
@@ -300,28 +292,6 @@ export const BuilderViewport = memo(function BuilderViewport({
     const minorGridMesh = new THREE.Mesh(minorGridGeo, minorGridMat);
     minorGridMesh.renderOrder = 2;
     gridGroup.add(minorGridMesh);
-
-    const majorGridTex = createGridTileTexture(
-      groundSize / 4,
-      12,
-      'rgba(10, 22, 10, 0.6)',
-      6,
-      'rgba(255, 250, 200, 0.92)',
-    );
-    const majorGridGeo = new THREE.PlaneGeometry(groundSize, groundSize);
-    majorGridGeo.rotateX(-Math.PI / 2);
-    const majorGridMat = new THREE.MeshBasicMaterial({
-      map: majorGridTex,
-      transparent: true,
-      depthWrite: false,
-      polygonOffset: true,
-      polygonOffsetFactor: -2,
-      polygonOffsetUnits: -2,
-    });
-    const majorGridMesh = new THREE.Mesh(majorGridGeo, majorGridMat);
-    majorGridMesh.position.y = 0.002;
-    majorGridMesh.renderOrder = 3;
-    gridGroup.add(majorGridMesh);
 
     gridGroup.visible = propsRef.current.showGrid;
     scene.add(gridGroup);
@@ -1134,9 +1104,6 @@ export const BuilderViewport = memo(function BuilderViewport({
       minorGridGeo.dispose();
       minorGridMat.dispose();
       minorGridTex.dispose();
-      majorGridGeo.dispose();
-      majorGridMat.dispose();
-      majorGridTex.dispose();
       mcEnv.dispose();
       originXGeo.dispose();
       (originX.material as THREE.Material).dispose();
