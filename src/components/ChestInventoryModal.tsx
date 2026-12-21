@@ -176,7 +176,7 @@ export function ChestInventoryModal({
     const mq = window.matchMedia?.('(pointer: coarse), (hover: none)');
     return Boolean(mq?.matches || navigator.maxTouchPoints > 0);
   });
-  const [touchStackMode, setTouchStackMode] = useState<'1' | '64'>('64');
+  const [touchStackMode, setTouchStackMode] = useState<'1' | '64'>('1');
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingThumbRef = useRef(false);
   const lastDestroyHeldAtRef = useRef<number>(0);
