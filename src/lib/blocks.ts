@@ -2565,8 +2565,10 @@ function getNamedCutoutMaterial(
     metalness?: number;
   },
 ): THREE.MeshStandardMaterial {
-  const roughness = options?.roughness ?? (options?.emissive ? 0.35 : 0.85);
+  const rawRoughness = options?.roughness ?? (options?.emissive ? 0.35 : 0.98);
   const metalness = options?.metalness ?? 0;
+  const isMatte = metalness <= 0.25 && !options?.emissive;
+  const roughness = isMatte ? Math.max(rawRoughness, 0.98) : rawRoughness;
   const cacheKey = `${texName}|${options?.emissive ? options.emissiveColor ?? 'w' : '0'}|${options?.polygonOffset ? '1' : '0'}|${roughness}|${metalness}`;
   const cached = cutoutNamedMatCache.get(cacheKey);
   if (cached) return cached;
@@ -2576,7 +2578,7 @@ function getNamedCutoutMaterial(
     map,
     roughness,
     metalness,
-    envMapIntensity: metalness > 0.4 ? 0.56 : 0.1,
+    envMapIntensity: metalness > 0.4 ? 0.48 : 0,
     alphaTest: 0.5,
     transparent: false,
     depthWrite: true,
@@ -2600,16 +2602,20 @@ function getNamedOpaqueMaterial(
   maxAnisotropy = 4,
   options?: { roughness?: number; metalness?: number; emissive?: boolean; emissiveColor?: string; emissiveIntensity?: number },
 ): THREE.MeshStandardMaterial {
-  const cacheKey = `${texName}|${options?.roughness ?? 0.85}|${options?.metalness ?? 0}|${options?.emissive ? options.emissiveColor ?? 'w' : '0'}`;
+  const rawRoughness = options?.roughness ?? 0.98;
+  const metalness = options?.metalness ?? 0;
+  const isMatte = metalness <= 0.25 && !options?.emissive;
+  const roughness = isMatte ? Math.max(rawRoughness, 0.98) : rawRoughness;
+  const cacheKey = `${texName}|${roughness}|${metalness}|${options?.emissive ? options.emissiveColor ?? 'w' : '0'}`;
   const cached = opaqueNamedMatCache.get(cacheKey);
   if (cached) return cached;
 
   const map = getThreeNamedTexture(texName, maxAnisotropy);
   const mat = new THREE.MeshStandardMaterial({
     map,
-    roughness: options?.roughness ?? 0.85,
-    metalness: options?.metalness ?? 0,
-    envMapIntensity: (options?.metalness ?? 0) > 0.4 ? 0.56 : 0.1,
+    roughness,
+    metalness,
+    envMapIntensity: metalness > 0.4 ? 0.48 : 0,
     side: THREE.FrontSide,
   });
   if (options?.emissive) {
@@ -2691,11 +2697,12 @@ function getRealDoorMaterial(baseId: string, def: BlockDefinition, maxAnisotropy
     doorTextureCache.set(baseId, tex);
   }
 
+  const doorMetal = def.metalness ?? 0.0;
   const mat = new THREE.MeshStandardMaterial({
     map: tex,
-    roughness: def.roughness ?? 0.78,
-    metalness: def.metalness ?? 0.0,
-    envMapIntensity: (def.metalness ?? 0) > 0.4 ? 0.7 : 0.22,
+    roughness: doorMetal > 0.4 ? def.roughness ?? 0.34 : Math.max(def.roughness ?? 0.98, 0.98),
+    metalness: doorMetal,
+    envMapIntensity: doorMetal > 0.4 ? 0.48 : 0,
     alphaTest: 0.5,
     transparent: false,
     depthWrite: true,
@@ -2864,12 +2871,17 @@ function makeMaterialFromMap(
   }
 
   const isLeaves = def.id.endsWith('_leaves');
+  const blockMetal = def.metalness ?? 0.0;
+  const isIceLike = def.id === 'minecraft:ice' || def.id === 'minecraft:packed_ice' || def.id === 'minecraft:blue_ice';
+  const isGlossyBlock = isGlassLike || isIceLike || blockMetal > 0.25;
   const mat = new THREE.MeshStandardMaterial({
     map,
     color: albedoTint,
-    roughness: def.roughness ?? (isGlassLike ? 0.14 : 0.88),
-    metalness: def.metalness ?? 0.0,
-    envMapIntensity: (def.metalness ?? 0) > 0.4 ? 0.62 : isGlassLike ? 0.38 : 0.1,
+    roughness: isGlossyBlock
+      ? def.roughness ?? (isGlassLike ? 0.2 : 0.35)
+      : Math.max(def.roughness ?? 0.98, 0.98),
+    metalness: blockMetal,
+    envMapIntensity: blockMetal > 0.4 ? 0.48 : isGlassLike || isIceLike ? 0.24 : 0,
     transparent: isTranslucent,
     opacity,
     alphaTest: isCutout ? 0.5 : 0,
@@ -3029,7 +3041,8 @@ const SHARED_CHEST_HALF_LID_GEO = new THREE.BoxGeometry(0.93, 0.28, 0.86);
 const SHARED_CHEST_HALF_RIM_GEO = new THREE.BoxGeometry(0.94, 0.05, 0.88);
 const SHARED_CHEST_LATCH_GEO = new THREE.BoxGeometry(0.14, 0.22, 0.08);
 const SHARED_DOOR_SLAB_GEO = (() => {
-  const g = new THREE.BoxGeometry(1, 2, 0.18);
+  // Tiny 0.002 inset eliminates coplanar z-fighting against flush doorframe, wall, and floor blocks
+  const g = new THREE.BoxGeometry(0.996, 1.996, 0.178);
   const uv = g.attributes.uv as THREE.BufferAttribute;
   // Thin edge faces sample crisp 3px border strip from 16x32 door sheet instead of squishing full door front.
   const setRect = (faceIdx: number, x1: number, y1: number, x2: number, y2: number, tw: number, th: number) => {

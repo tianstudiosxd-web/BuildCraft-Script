@@ -236,7 +236,13 @@ export function ChestInventoryModal({
     setLocalMedievalLootOn(active);
     onMedievalLootChange?.(active);
   };
+  const [panelLayout, setPanelLayout] = useState<{ scale: number; width: number; height: number }>({
+    scale: 1,
+    width: 782,
+    height: 396,
+  });
   const trackRef = useRef<HTMLDivElement>(null);
+  const contentRef = useRef<HTMLDivElement>(null);
   const draggingThumbRef = useRef(false);
   const lastDestroyHeldAtRef = useRef<number>(0);
   const lastChestSlotClickRef = useRef<{ idx: number; time: number } | null>(null);
@@ -336,12 +342,45 @@ export function ChestInventoryModal({
     return filteredItems.slice(start, start + CREATIVE_VISIBLE_ROWS * COLS);
   }, [filteredItems, scrollRow]);
 
+  useEffect(() => {
+    if (!open) return;
+    const updateScale = () => {
+      const el = contentRef.current;
+      const natW = el ? el.offsetWidth : 782;
+      const natH = el ? el.offsetHeight : 396;
+      if (natW <= 0 || natH <= 0) return;
+      const padX = window.innerWidth < 640 ? 12 : 32;
+      const padY = window.innerWidth < 640 ? 12 : 32;
+      const availW = Math.max(120, window.innerWidth - padX);
+      const availH = Math.max(120, window.innerHeight - padY);
+      const scale = Math.min(1, availW / natW, availH / natH);
+      setPanelLayout((prev) =>
+        Math.abs(prev.scale - scale) < 0.002 &&
+        prev.width === natW &&
+        prev.height === natH
+          ? prev
+          : { scale, width: natW, height: natH },
+      );
+    };
+    updateScale();
+    const ro = new ResizeObserver(updateScale);
+    if (contentRef.current) ro.observe(contentRef.current);
+    window.addEventListener('resize', updateScale, { passive: true });
+    window.addEventListener('orientationchange', updateScale, { passive: true });
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', updateScale);
+      window.removeEventListener('orientationchange', updateScale);
+    };
+  }, [open, slotCount, isTouchDevice]);
+
   const updateScrollFromClientY = useCallback(
     (clientY: number) => {
       const track = trackRef.current;
       if (!track || maxScrollRow === 0) return;
       const rect = track.getBoundingClientRect();
-      const thumbH = 30;
+      // Scale thumb height to match transformed container so dragging stays accurate on Android
+      const thumbH = track.offsetHeight > 0 ? rect.height * (30 / track.offsetHeight) : 30;
       const usable = Math.max(1, rect.height - thumbH);
       const ratio = Math.max(0, Math.min(1, (clientY - rect.top - thumbH / 2) / usable));
       setScrollRow(Math.round(ratio * maxScrollRow));
@@ -780,7 +819,7 @@ export function ChestInventoryModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/70 p-2 sm:p-4 select-none"
+      className="fixed inset-0 z-50 flex items-center justify-center overflow-hidden bg-black/70 p-1.5 sm:p-4 select-none"
       onClick={() => {
         if (held) {
           setHeld(null);
@@ -790,11 +829,24 @@ export function ChestInventoryModal({
       }}
       onContextMenu={(e) => e.preventDefault()}
     >
-      {/* Main container: Creative Category Tab (LEFT) + Chest Inventory (RIGHT) */}
+      {/* Scaled wrapper keeps visual bounding box centered across Android/tablet/desktop */}
       <div
-        className="flex max-h-[96vh] max-w-full flex-col items-center gap-3 overflow-y-auto lg:flex-row lg:items-center lg:gap-4"
+        className="relative shrink-0"
+        style={{
+          width: `${panelLayout.width * panelLayout.scale}px`,
+          height: `${panelLayout.height * panelLayout.scale}px`,
+        }}
         onClick={(e) => e.stopPropagation()}
       >
+        {/* Main container: Creative Category Tab (LEFT) + Chest Inventory (RIGHT) — always side-by-side */}
+        <div
+          ref={contentRef}
+          className="absolute top-0 left-0 flex w-max flex-row items-center gap-3 sm:gap-4"
+          style={{
+            transform: `scale(${panelLayout.scale})`,
+            transformOrigin: 'top left',
+          }}
+        >
         {/* ================= LEFT: AUTHENTIC MINECRAFT CREATIVE ITEM TABS ================= */}
         <div className="relative flex shrink-0 flex-col items-start pt-[44px] pb-[44px]">
           {/* Top row tabs (6) */}
@@ -844,7 +896,7 @@ export function ChestInventoryModal({
 
           {/* Creative Panel Body (classic authentic Minecraft #c6c6c6 beveled frame) */}
           <div
-            className="relative z-10 w-[372px] max-w-[94vw] p-[12px] shadow-[0_8px_28px_rgba(0,0,0,0.65)] sm:w-[392px]"
+            className="relative z-10 w-[392px] p-[12px] shadow-[0_8px_28px_rgba(0,0,0,0.65)]"
             style={{
               backgroundColor: '#c6c6c6',
               borderTop: '4px solid #ffffff',
@@ -956,7 +1008,7 @@ export function ChestInventoryModal({
                   draggingThumbRef.current = true;
                   updateScrollFromClientY(e.clientY);
                 }}
-                className="relative w-[22px] shrink-0 cursor-pointer"
+                className="relative w-[22px] shrink-0 cursor-pointer touch-none"
                 style={{
                   backgroundColor: '#555555',
                   borderTop: '2px solid #373737',
@@ -1102,7 +1154,7 @@ export function ChestInventoryModal({
 
         {/* ================= RIGHT: AUTHENTIC MINECRAFT CHEST INVENTORY ================= */}
         <div
-          className={`relative shrink-0 w-[356px] max-w-[94vw] p-[12px] shadow-[0_8px_28px_rgba(0,0,0,0.65)] sm:w-[374px] ${chestBgTint}`}
+          className={`relative shrink-0 w-[374px] p-[12px] shadow-[0_8px_28px_rgba(0,0,0,0.65)] ${chestBgTint}`}
           style={{
             backgroundColor: '#c6c6c6',
             borderTop: '4px solid #ffffff',
@@ -1293,6 +1345,7 @@ export function ChestInventoryModal({
             </button>
           </div>
         </div>
+        </div>
       </div>
 
       {/* Authentic Minecraft Purple Tooltip */}
@@ -1300,7 +1353,7 @@ export function ChestInventoryModal({
         <div
           className="pointer-events-none fixed z-[70] max-w-[260px] px-2 py-1 font-mono text-[11px] leading-snug"
           style={{
-            left: Math.min(window.innerWidth - 220, cursorPos.x + 14),
+            left: Math.max(8, Math.min(window.innerWidth - 220, cursorPos.x + 14)),
             top: Math.max(8, cursorPos.y - 26),
             backgroundColor: 'rgba(16, 0, 16, 0.94)',
             border: '2px solid #5000ff',

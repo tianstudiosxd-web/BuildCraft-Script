@@ -30,14 +30,16 @@ const SLEEVE_BASE = '#00a0a0';
 const SLEEVE_DARK = '#008282';
 
 function drawArmFace(ctx: CanvasRenderingContext2D, seed: number, shaded: boolean): void {
-  // 4x12 texture where rows 0..10 are warm skin (full visible forearm/fist)
-  // and row 11 is subtle cuff/sleeve far below the viewport bottom edge
+  // 4x12 texture: full warm skin forearm rising cleanly from the bottom edge of the screen
   for (let y = 0; y < 11; y++) {
     for (let x = 0; x < 4; x++) {
       const h = ((x * 31 + y * 17 + seed * 13) % 19) / 19;
       let col = shaded ? SKIN_DARK : SKIN_BASE;
       if (y === 0) {
+        // Subtle fingertip/palm edge highlight
         col = shaded ? SKIN_MID : SKIN_LIGHT;
+      } else if (y === 1 && (x === 1 || x === 2) && !shaded) {
+        col = SKIN_LIGHT;
       } else if (y === 2 && x === 2 && !shaded) {
         col = SKIN_MID;
       } else if (y === 4 && x === 1 && !shaded) {
@@ -62,7 +64,14 @@ function drawCap(ctx: CanvasRenderingContext2D, isFist: boolean): void {
     for (let x = 0; x < 4; x++) {
       const border = x === 0 || x === 3 || y === 0 || y === 3;
       if (isFist) {
-        ctx.fillStyle = border ? SKIN_DEEP : (x + y) % 2 === 0 ? SKIN_MID : SKIN_BASE;
+        // Subtle open-palm pixel shading facing straight ahead (-Z)
+        ctx.fillStyle = border
+          ? SKIN_DEEP
+          : y === 0
+          ? SKIN_LIGHT
+          : (x + y) % 2 === 0
+          ? SKIN_MID
+          : SKIN_BASE;
       } else {
         ctx.fillStyle = border ? SLEEVE_DARK : SLEEVE_BASE;
       }
@@ -84,18 +93,18 @@ export interface FirstPersonHandController {
 const DEG2RAD = Math.PI / 180;
 const SWING_DURATION = 0.28;
 const HAND_CAM_FOV = 70;
-const HAND_DEPTH = 0.78;
+const HAND_DEPTH = 0.72;
 const TAN_HALF_FOV = Math.tan((HAND_CAM_FOV * 0.5) * DEG2RAD);
 
 export function createFirstPersonHand(initialAspect: number): FirstPersonHandController {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(HAND_CAM_FOV, Math.max(initialAspect, 0.1), 0.05, 10);
 
-  // Clean crisp directional shading (brighter top/front face, shaded inner left face)
-  const hemi = new THREE.HemisphereLight('#f5efe8', '#68594f', 0.84);
+  // Clean crisp directional shading (brighter top face, shaded inner left side)
+  const hemi = new THREE.HemisphereLight('#f5efe8', '#68594f', 0.86);
   scene.add(hemi);
-  const key = new THREE.DirectionalLight('#fff5e4', 0.74);
-  key.position.set(1.6, 2.4, 1.8);
+  const key = new THREE.DirectionalLight('#fff5e4', 0.76);
+  key.position.set(1.4, 2.6, 1.6);
   scene.add(key);
 
   const frontTex = makeNearestTexture(createPixelCanvas(4, 12, (ctx) => drawArmFace(ctx, 1, false)));
@@ -109,21 +118,21 @@ export function createFirstPersonHand(initialAspect: number): FirstPersonHandCon
   const materials = [
     new THREE.MeshStandardMaterial({ map: rightTex, ...matOpts }),  // +x outer
     new THREE.MeshStandardMaterial({ map: leftTex, ...matOpts }),   // -x inner (shaded left face)
-    new THREE.MeshStandardMaterial({ map: topTex, ...matOpts }),    // +y fist tip
-    new THREE.MeshStandardMaterial({ map: bottomTex, ...matOpts }), // -y base
-    new THREE.MeshStandardMaterial({ map: frontTex, ...matOpts }),  // +z top/front broad face
-    new THREE.MeshStandardMaterial({ map: backTex, ...matOpts }),   // -z underside/back
+    new THREE.MeshStandardMaterial({ map: topTex, ...matOpts }),    // +y open palm/tip facing forward (-Z)
+    new THREE.MeshStandardMaterial({ map: bottomTex, ...matOpts }), // -y base (below bottom edge)
+    new THREE.MeshStandardMaterial({ map: frontTex, ...matOpts }),  // +z upper broad face
+    new THREE.MeshStandardMaterial({ map: backTex, ...matOpts }),   // -z underside
   ];
 
-  // Compact Minecraft forearm block (shorter so it never feels overly tall/long)
-  const armGeo = new THREE.BoxGeometry(0.26, 0.52, 0.26);
+  // Classic chunky Minecraft right arm extended forward with slightly broader palm silhouette
+  const armGeo = new THREE.BoxGeometry(0.25, 0.50, 0.22);
   const armMesh = new THREE.Mesh(armGeo, materials);
   armMesh.position.set(0, 0, 0);
 
-  // Rest angle: extends forward (-Z) into the view and slightly inward (-X), not straight upward (+Y)
+  // Straight-forward rest angle: reaches truly ahead (-Z) from bottom edge, not sideways from corner
   const armPivot = new THREE.Group();
   armPivot.rotation.order = 'YXZ';
-  armPivot.rotation.set(-1.02, 0.45, 0.22);
+  armPivot.rotation.set(-1.24, 0.14, 0.06);
   armPivot.add(armMesh);
 
   const swingGroup = new THREE.Group();
@@ -140,13 +149,15 @@ export function createFirstPersonHand(initialAspect: number): FirstPersonHandCon
 
   const applyPose = () => {
     const equipEase = 1 - Math.pow(1 - equipProgress, 3);
-    const equipOffset = -(1 - equipEase) * 0.40;
+    const equipOffset = -(1 - equipEase) * 0.36;
 
-    // Anchor relative to bottom-right of current viewport aspect ratio across phone/tablet/desktop
+    // Anchor along the BOTTOM edge (right of center), keeping identical framing on phone/tablet/desktop
     const halfH = HAND_DEPTH * TAN_HALF_FOV;
     const halfW = halfH * camera.aspect;
-    const baseX = Math.max(0.24, halfW * 0.78);
-    const baseY = -halfH * 0.80;
+    const baseX = halfW * 0.56;
+    const baseY = -halfH * 0.88;
+    const armScale = Math.min(1, Math.max(0.72, camera.aspect / 1.15));
+    armPivot.scale.setScalar(armScale);
 
     // Authentic Minecraft 6-tick swing curve (forward thrust, inward sweep, subtle dip)
     const p = isSwinging ? Math.min(1, swingTime / SWING_DURATION) : 0;
@@ -155,17 +166,17 @@ export function createFirstPersonHand(initialAspect: number): FirstPersonHandCon
     const f2 = Math.sin(p * Math.PI);
     const f3 = Math.sin(p * p * Math.PI);
 
-    const swingTx = -0.26 * f;
-    const swingTy = 0.19 * Math.sin(sqrtP * Math.PI * 2) - 0.04 * f2;
-    const swingTz = -0.28 * f2;
+    const swingTx = -0.18 * f;
+    const swingTy = 0.20 * Math.sin(sqrtP * Math.PI * 2) - 0.04 * f2;
+    const swingTz = -0.24 * f2;
 
-    const swingRotX = -0.44 * f;
-    const swingRotY = 0.75 * f;
-    const swingRotZ = -0.26 * f3;
+    const swingRotX = -0.34 * f;
+    const swingRotY = 0.52 * f;
+    const swingRotZ = -0.18 * f3;
 
     // Gentle walking bobbing synced to movement
-    const bobX = -Math.sin(bobPhase) * 0.024 * bobAmp;
-    const bobY = -Math.abs(Math.cos(bobPhase)) * 0.032 * bobAmp;
+    const bobX = -Math.sin(bobPhase) * 0.020 * bobAmp;
+    const bobY = -Math.abs(Math.cos(bobPhase)) * 0.028 * bobAmp;
     const idleY = Math.sin(idleTime * 1.7) * 0.004;
 
     swingGroup.position.set(

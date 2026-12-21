@@ -1,7 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
-import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {
   BLOCK_MAP,
   buildBlockObject,
@@ -285,11 +284,34 @@ export const BuilderViewport = memo(function BuilderViewport({
     const camera = new THREE.PerspectiveCamera(46, width / height, 0.25, 420);
     camera.position.set(11, 10, 12);
 
+    // Panel-free outdoor sky-to-grass gradient environment: keeps metals reflective without white softbox glare blobs
+    const envCanvas = document.createElement('canvas');
+    envCanvas.width = 4;
+    envCanvas.height = 64;
+    const envCtx = envCanvas.getContext('2d');
+    if (envCtx) {
+      const grad = envCtx.createLinearGradient(0, 0, 0, 64);
+      grad.addColorStop(0.0, '#78a8e2');
+      grad.addColorStop(0.45, '#a8c9ef');
+      grad.addColorStop(0.55, '#bdd4ea');
+      grad.addColorStop(1.0, '#5f7354');
+      envCtx.fillStyle = grad;
+      envCtx.fillRect(0, 0, 4, 64);
+    }
+    const envSkyTex = new THREE.CanvasTexture(envCanvas);
+    envSkyTex.colorSpace = THREE.SRGBColorSpace;
+    const envScene = new THREE.Scene();
+    const envGeo = new THREE.SphereGeometry(10, 12, 8);
+    const envMat = new THREE.MeshBasicMaterial({ map: envSkyTex, side: THREE.BackSide });
+    envScene.add(new THREE.Mesh(envGeo, envMat));
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
-    const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
+    const envTex = pmremGenerator.fromScene(envScene, 0.08).texture;
     scene.environment = envTex;
-    scene.environmentIntensity = 0.28;
+    scene.environmentIntensity = 0.34;
     pmremGenerator.dispose();
+    envGeo.dispose();
+    envMat.dispose();
+    envSkyTex.dispose();
 
     const hemiLight = new THREE.HemisphereLight('#c6dbf2', '#55634e', 0.48);
     scene.add(hemiLight);
@@ -799,6 +821,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     const savedEditorCamPos = new THREE.Vector3();
     const savedEditorTarget = new THREE.Vector3();
     const savedEditorFov = camera.fov;
+    const savedEditorNear = camera.near;
+    const savedEditorFar = camera.far;
 
     const PLAYER_RADIUS = 0.3;
     const PLAYER_HEIGHT_STAND = 1.8;
@@ -1120,6 +1144,60 @@ export const BuilderViewport = memo(function BuilderViewport({
       else playerState.vz = 0;
     };
 
+    // Gently push the player out horizontally if a door/trapdoor swings into them
+    const pushPlayerOutHorizontally = (curHeight: number, curBlocks: Record<string, string>) => {
+      if (!isAabbBlocked(playerState.x, playerState.y, playerState.z, PLAYER_RADIUS, curHeight, curBlocks)) {
+        return;
+      }
+      const boxes = collectExpandedBoxes(
+        curBlocks,
+        playerState.x - PLAYER_RADIUS,
+        playerState.y,
+        playerState.z - PLAYER_RADIUS,
+        playerState.x + PLAYER_RADIUS,
+        playerState.y + curHeight,
+        playerState.z + PLAYER_RADIUS,
+        0,
+      );
+      const boundMin = -GRID_HALF + 0.5;
+      const boundMax = GRID_HALF - 1.5;
+      for (let iter = 0; iter < 3; iter++) {
+        let bestPen = Infinity;
+        let bestAxis: 0 | 2 = 0;
+        let bestTarget = playerState.x;
+        let hit = false;
+        for (const b of boxes) {
+          const xMin = b[0] - PLAYER_RADIUS;
+          const xMax = b[3] + PLAYER_RADIUS;
+          const zMin = b[2] - PLAYER_RADIUS;
+          const zMax = b[5] + PLAYER_RADIUS;
+          if (
+            playerState.x > xMin && playerState.x < xMax &&
+            playerState.y + curHeight > b[1] && playerState.y < b[4] &&
+            playerState.z > zMin && playerState.z < zMax
+          ) {
+            const cands: Array<[number, 0 | 2, number]> = [
+              [playerState.x - xMin, 0, xMin - 0.002],
+              [xMax - playerState.x, 0, xMax + 0.002],
+              [playerState.z - zMin, 2, zMin - 0.002],
+              [zMax - playerState.z, 2, zMax + 0.002],
+            ];
+            for (const [pen, axis, target] of cands) {
+              if (pen < bestPen) {
+                bestPen = pen;
+                bestAxis = axis;
+                bestTarget = target;
+                hit = true;
+              }
+            }
+          }
+        }
+        if (!hit) break;
+        if (bestAxis === 0) playerState.x = THREE.MathUtils.clamp(bestTarget, boundMin, boundMax);
+        else playerState.z = THREE.MathUtils.clamp(bestTarget, boundMin, boundMax);
+      }
+    };
+
     const previewTick = () => {
       if (!previewActive) return;
       const now = performance.now();
@@ -1165,6 +1243,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       playerState.vz = THREE.MathUtils.damp(playerState.vz, desiredVz, accel, dt);
 
       const allowAutoJump = !isSneaking && inputLen > 0.1;
+      pushPlayerOutHorizontally(curHeight, curBlocks);
       moveAxisWithStep('x', playerState.vx * dt, curHeight, curBlocks, allowAutoJump);
       moveAxisWithStep('z', playerState.vz * dt, curHeight, curBlocks, allowAutoJump);
 
@@ -1240,7 +1319,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       updatePreviewRaycast();
       handController.update(dt, speedRatio, playerState.onGround, isSneaking);
 
-      renderer.clear();
+      renderer.autoClear = true;
       renderer.render(scene, camera);
       renderer.autoClear = false;
       renderer.clearDepth();
@@ -1248,7 +1327,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       renderer.autoClear = true;
 
       if (isSoftwareGl) {
-        afterDraw(previewTick);
+        afterDraw(previewTick, true);
       } else {
         previewRafId = requestAnimationFrame(previewTick);
       }
@@ -1294,6 +1373,8 @@ export const BuilderViewport = memo(function BuilderViewport({
         playerState.bobAmp = 0;
 
         camera.fov = 70;
+        camera.near = 0.05;
+        camera.far = savedEditorFar;
         camera.updateProjectionMatrix();
         handController.resize(Math.max(container.clientWidth, 1) / Math.max(container.clientHeight, 1));
         handController.resetEquip();
@@ -1322,6 +1403,8 @@ export const BuilderViewport = memo(function BuilderViewport({
         setPointerLocked(false);
 
         camera.fov = savedEditorFov;
+        camera.near = savedEditorNear;
+        camera.far = savedEditorFar;
         camera.rotation.order = 'XYZ';
         camera.position.copy(savedEditorCamPos);
         camera.updateProjectionMatrix();
@@ -1337,33 +1420,49 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
     };
 
-    function afterDraw(cb: () => void) {
+    function afterDraw(cb: () => void, isPreview = false) {
+      const setTimer = (fn: () => void, ms: number) => {
+        const id = window.setTimeout(fn, ms);
+        if (isPreview) previewTimeoutId = id;
+        else frameTimeoutId = id;
+      };
       const gl = renderer.getContext() as WebGL2RenderingContext;
       if (!gl || typeof gl.fenceSync !== 'function') {
-        frameTimeoutId = window.setTimeout(cb, 80);
+        setTimer(cb, 80);
         return;
       }
       const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
       gl.flush();
       const poll = () => {
+        if (isPreview && !previewActive) {
+          if (sync) gl.deleteSync(sync);
+          return;
+        }
         const state = sync && gl.getSyncParameter(sync, gl.SYNC_STATUS);
         if (state === gl.UNSIGNALED) {
-          frameTimeoutId = window.setTimeout(poll, 5);
+          setTimer(poll, 5);
         } else {
           if (sync) gl.deleteSync(sync);
-          frameTimeoutId = window.setTimeout(cb, 80);
+          setTimer(cb, 80);
         }
       };
-      frameTimeoutId = window.setTimeout(poll, 5);
+      setTimer(poll, 5);
     }
 
     function requestRender() {
+      // Never let editor renders compete with the first-person preview loop (prevents door/block flicker & hand blink)
+      if (previewActive) return;
       if (renderBusy) {
         renderDirty = true;
         return;
       }
       renderBusy = true;
       frameRafId = requestAnimationFrame(() => {
+        if (previewActive) {
+          renderBusy = false;
+          renderDirty = false;
+          return;
+        }
         renderDirty = false;
         const now = performance.now();
         const dt = Math.min((now - lastTime) / 1000, 0.1);
@@ -1424,6 +1523,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       camTransition = null;
     });
     controls.addEventListener('change', () => {
+      if (previewActive) return;
       if (propsRef.current.autoFace && propsRef.current.mode === 'place') {
         const nextFacing = getCameraFacing();
         const nextVertical = getEffectiveVertical(lastNormalY);
