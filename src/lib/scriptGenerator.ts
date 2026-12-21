@@ -9,6 +9,42 @@ export interface BlockEntry {
   blockId: string;
 }
 
+export interface ScriptChestItem {
+  id: string;
+  count: number;
+}
+
+function getBaseBlockId(blockId: string): string {
+  const bracket = blockId.indexOf('[');
+  return bracket === -1 ? blockId : blockId.slice(0, bracket);
+}
+
+function isChestBlock(blockId: string): boolean {
+  const baseId = getBaseBlockId(blockId);
+  return (
+    baseId === 'minecraft:chest' ||
+    baseId === 'minecraft:trapped_chest' ||
+    baseId.endsWith('copper_chest') ||
+    baseId === 'minecraft:ender_chest'
+  );
+}
+
+function isContainerChestBlock(blockId: string): boolean {
+  const baseId = getBaseBlockId(blockId);
+  return (
+    baseId === 'minecraft:chest' ||
+    baseId === 'minecraft:trapped_chest' ||
+    baseId.endsWith('copper_chest')
+  );
+}
+
+function toFullBedrockItemId(rawId: string): string {
+  const trimmed = rawId.trim();
+  if (!trimmed) return '';
+  const withNs = trimmed.startsWith('minecraft:') ? trimmed : `minecraft:${trimmed}`;
+  return toBedrockBlockId(withNs);
+}
+
 export function makeBlockKey(x: number, y: number, z: number): string {
   return `${x},${y},${z}`;
 }
@@ -67,7 +103,7 @@ function compressBlocks(entries: BlockEntry[]): BuildOp[] {
       blockId.includes('[') ||
       blockId.endsWith('_door') ||
       blockId.endsWith('bed') ||
-      blockId === 'minecraft:chest'
+      isChestBlock(blockId)
     ) {
       remaining.delete(startKey);
       ops.push({ type: 'set', blockId, x: start.x, y: start.y, z: start.z });
@@ -149,9 +185,10 @@ export function generateBedrockScript(options: {
   title: string;
   commandName: string;
   blocks: Record<string, string>;
+  chestInventories?: Record<string, (ScriptChestItem | null)[]>;
   mode: ScriptMode;
 }): string {
-  const { title, commandName, blocks, mode } = options;
+  const { title, commandName, blocks, chestInventories, mode } = options;
   const safeCmd = sanitizeCommandName(commandName);
   const fnName = sanitizeFunctionName(title);
   const entries = entriesFromMap(blocks);
@@ -197,7 +234,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       e.blockId.includes('[') ||
       e.blockId.endsWith('_door') ||
       e.blockId.endsWith('bed') ||
-      e.blockId === 'minecraft:chest'
+      isChestBlock(e.blockId)
     ) {
       needsHelper = true;
     }
@@ -210,6 +247,50 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     blockId: e.blockId,
   }));
 
+  const blockEntryMap = new Map<string, BlockEntry>();
+  for (const e of entries) {
+    blockEntryMap.set(makeBlockKey(e.x, e.y, e.z), e);
+  }
+
+  const chestDataEntries: Array<{
+    x: number;
+    y: number;
+    z: number;
+    items: Array<[number, string, number]>;
+  }> = [];
+
+  if (chestInventories) {
+    for (const [key, slots] of Object.entries(chestInventories)) {
+      if (!Array.isArray(slots) || slots.length === 0) continue;
+      const [cx, cy, cz] = parseBlockKey(key);
+      const entry = blockEntryMap.get(makeBlockKey(cx, cy, cz));
+      if (!entry || !isContainerChestBlock(entry.blockId)) continue;
+
+      const items: Array<[number, string, number]> = [];
+      for (let slotIndex = 0; slotIndex < Math.min(slots.length, 54); slotIndex++) {
+        const slot = slots[slotIndex];
+        if (!slot || typeof slot.id !== 'string') continue;
+        const count = Math.floor(Number(slot.count));
+        if (!Number.isFinite(count) || count <= 0) continue;
+        const fullItemId = toFullBedrockItemId(slot.id);
+        if (!fullItemId || fullItemId === 'minecraft:') continue;
+        items.push([slotIndex, fullItemId, Math.max(1, Math.min(64, count))]);
+      }
+
+      if (items.length > 0) {
+        chestDataEntries.push({
+          x: cx - minX,
+          y: cy - minY,
+          z: cz - minZ,
+          items,
+        });
+      }
+    }
+
+    chestDataEntries.sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x);
+  }
+
+  const hasChests = chestDataEntries.length > 0;
   const usesFill = mode === 'compact';
   const ops: BuildOp[] = usesFill
     ? compressBlocks(normalized)
@@ -221,6 +302,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   const importParts = ['system'];
   if (hasFillOp) importParts.push('BlockVolume');
   if (needsHelper) importParts.push('BlockPermutation');
+  if (hasChests) importParts.push('ItemStack');
   const imports = `import { ${importParts.join(', ')} } from "@minecraft/server";`;
 
   const paletteList = [...uniqueBlocks].sort();
@@ -441,6 +523,55 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     ${placeCall}
   }`;
 
+  const chestDataSection = hasChests
+    ? `const CHEST_DATA = [
+${chestDataEntries
+  .map((chest) => {
+    const itemLines = chest.items
+      .map(([slot, itemId, count]) => `    [${slot}, ${JSON.stringify(itemId)}, ${count}],`)
+      .join('\n');
+    return `  [${chest.x}, ${chest.y}, ${chest.z}, [\n${itemLines}\n  ]],`;
+  })
+  .join('\n')}
+];
+
+function fillChest(dimension, origin, rx, ry, rz, items, attempt = 0) {
+  const location = { x: origin.x + rx, y: origin.y + ry, z: origin.z + rz };
+  const block = dimension.getBlock(location);
+  const container = block?.getComponent("inventory")?.container;
+  let maxSlot = 0;
+  for (const [slot] of items) {
+    if (slot > maxSlot) maxSlot = slot;
+  }
+  if (!container || container.size <= maxSlot) {
+    if (attempt < 5) {
+      system.runTimeout(() => fillChest(dimension, origin, rx, ry, rz, items, attempt + 1), 1);
+    }
+    return;
+  }
+  try {
+    container.clearAll();
+  } catch {}
+  for (const [slot, itemId, count] of items) {
+    if (slot < 0 || slot >= container.size) continue;
+    try {
+      const stack = new ItemStack(itemId, 1);
+      const maxAmt = stack.maxAmount || 64;
+      stack.amount = Math.max(1, Math.min(count, maxAmt));
+      container.setItem(slot, stack);
+    } catch {}
+  }
+}
+
+`
+    : '';
+
+  const chestRunnerLogic = hasChests
+    ? `\n  for (const [rx, ry, rz, items] of CHEST_DATA) {
+    fillChest(dimension, origin, rx, ry, rz, items);
+  }`
+    : '';
+
   return `${imports}
 
 const PALETTE = [
@@ -451,8 +582,8 @@ const BUILD_DATA = [
 ${bodyLines}
 ];
 
-${setHelper}export function ${fnName}(dimension, origin) {
-${runnerLogic}
+${chestDataSection}${setHelper}export function ${fnName}(dimension, origin) {
+${runnerLogic}${chestRunnerLogic}
 }
 
 system.afterEvents.scriptEventReceive.subscribe((event) => {

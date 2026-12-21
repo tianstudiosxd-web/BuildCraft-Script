@@ -26,7 +26,7 @@ import { subscribeRealTextureUpdates } from '../lib/mcRealTextures';
 import { makeBlockKey, parseBlockKey, type BlockEntry } from '../lib/scriptGenerator';
 import { createMinecraftEnvironment } from '../lib/environment';
 
-export type BuilderMode = 'place' | 'delete' | 'select' | 'paste' | 'rotate';
+export type BuilderMode = 'interact' | 'place' | 'delete' | 'select' | 'paste' | 'rotate';
 
 export interface PlacementContext {
   normal: [number, number, number];
@@ -894,22 +894,31 @@ export const BuilderViewport = memo(function BuilderViewport({
         stairPrevMat.color.set(isTop ? '#fbbf24' : '#38bdf8');
       }
 
-      const nextLabel = isAxis
-        ? `AXIS ${curAxis.toUpperCase()}`
-        : curVertical !== 'none'
-        ? curVertical.toUpperCase()
-        : isStair && curHalf === 'top'
-        ? `${curFacing.toUpperCase()} · TOP`
-        : curFacing.toUpperCase();
+      const nextLabel =
+        m === 'interact'
+          ? 'INTERACT'
+          : isAxis
+          ? `AXIS ${curAxis.toUpperCase()}`
+          : curVertical !== 'none'
+          ? curVertical.toUpperCase()
+          : isStair && curHalf === 'top'
+          ? `${curFacing.toUpperCase()} · TOP`
+          : curFacing.toUpperCase();
       if (nextLabel !== lastLabelKey) {
         lastLabelKey = nextLabel;
         orientLabelRef.current = nextLabel;
         if (orientRef.current) {
-          orientRef.current.textContent = propsRef.current.autoFace ? `AUTO ${nextLabel}` : nextLabel;
+          orientRef.current.textContent =
+            m === 'interact' ? nextLabel : propsRef.current.autoFace ? `AUTO ${nextLabel}` : nextLabel;
         }
       }
 
-      if (m === 'delete') {
+      if (m === 'interact') {
+        indicatorLineMat.color.set('#38bdf8');
+        indicatorFillMat.color.set('#bae6fd');
+        indicatorFillMat.opacity = 0.14;
+        dropGuideMat.color.set('#38bdf8');
+      } else if (m === 'delete') {
         indicatorLineMat.color.set('#e11d48');
         indicatorFillMat.color.set('#fb7185');
         indicatorFillMat.opacity = 0.28;
@@ -996,7 +1005,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           blockKey: string;
           isTall?: boolean;
         };
-        if (curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
+        if (curMode === 'interact' || curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
           const [bx, by, bz] = parseBlockKey(blockKey);
           return {
             coord: [bx, by, bz],
@@ -1043,7 +1052,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         }
       }
 
-      if (curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
+      if (curMode === 'interact' || curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
         return null;
       }
       _vec3.copy(hit.point);
@@ -1119,7 +1128,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         pasteGhostGroup.visible = false;
       }
 
-      if (y > 0) {
+      if (y > 0 && propsRef.current.mode !== 'interact') {
         const positions = dropGuide.geometry.attributes.position as THREE.BufferAttribute;
         positions.setXYZ(0, x, y, z);
         positions.setXYZ(1, x, 0.02, z);
@@ -1226,6 +1235,13 @@ export const BuilderViewport = memo(function BuilderViewport({
         const hit = hits.find((h) => h.object !== groundPlate);
         if (hit) {
           const { blockKey } = hit.object.userData as { blockKey: string };
+          if (curMode === 'interact') {
+            const hitId = curBlocks[blockKey];
+            if (interactFn && hitId && (isTrapdoorBlockId(hitId) || isChestBlockId(hitId))) {
+              interactFn(blockKey, null);
+            }
+            return;
+          }
           const [bx, by, bz] = parseBlockKey(blockKey);
           delFn(bx, by, bz);
         }
@@ -1244,6 +1260,16 @@ export const BuilderViewport = memo(function BuilderViewport({
       const isInteractable = Boolean(
         rawHitId && (isTrapdoorBlockId(rawHitId) || isChestBlockId(rawHitId)),
       );
+
+      if (curMode === 'interact') {
+        lastTapTime = 0;
+        lastTapHitKey = null;
+        lastTapPlacedKey = null;
+        if (interactFn && isInteractable && rawHitKey) {
+          interactFn(rawHitKey, null);
+        }
+        return;
+      }
 
       if (
         interactFn &&

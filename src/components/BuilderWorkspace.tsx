@@ -130,7 +130,7 @@ export function BuilderWorkspace({
   const [manualVertical, setManualVertical] = useState<BlockVertical>('none');
   const [manualWall, setManualWall] = useState<BlockWallMount>('floor');
   const [autoFace, setAutoFace] = useState<boolean>(true);
-  const [mode, setMode] = useState<BuilderMode>('place');
+  const [mode, setMode] = useState<BuilderMode>('interact');
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [clipboard, setClipboard] = useState<BlockEntry[]>([]);
   const [pasteRotation, setPasteRotation] = useState<0 | 90 | 180 | 270>(0);
@@ -325,11 +325,12 @@ export function BuilderWorkspace({
         title,
         commandName,
         blocks: deferredBlocks,
+        chestInventories,
         mode: scriptMode,
       }),
       mcStructureStats: null,
     };
-  }, [codeVisible, exportFormat, title, commandName, deferredBlocks, scriptMode]);
+  }, [codeVisible, exportFormat, title, commandName, deferredBlocks, chestInventories, scriptMode]);
 
   const commitBlocks = useCallback(
     (updater: (prev: Record<string, string>) => Record<string, string>) => {
@@ -653,7 +654,15 @@ export function BuilderWorkspace({
     );
   }, [blocks, buildClipboardFromKeys, selectedKeys, showToast]);
 
+  const handleToggleMode = useCallback((target: Exclude<BuilderMode, 'interact'>) => {
+    setMode((prev) => (prev === target ? 'interact' : target));
+  }, []);
+
   const handlePasteMode = useCallback(() => {
+    if (modeRef.current === 'paste') {
+      setMode('interact');
+      return;
+    }
     if (clipboard.length === 0) {
       showToast('Clipboard is empty — click Copy first.');
       return;
@@ -831,11 +840,12 @@ export function BuilderWorkspace({
       title,
       commandName,
       blocks: blocksRef.current,
+      chestInventories,
       mode: scriptMode,
     });
     downloadScriptFile(safeTitle, code);
     showToast(`Downloaded ${sanitizeFileName(safeTitle)}.js`);
-  }, [commandName, exportFormat, scriptMode, showToast, title]);
+  }, [chestInventories, commandName, exportFormat, scriptMode, showToast, title]);
 
   const handleSelectBlock = useCallback((id: string) => {
     setSelectedBlockId(id);
@@ -846,7 +856,11 @@ export function BuilderWorkspace({
       setManualVertical('none');
     }
     setManualWall('floor');
-    if (modeRef.current === 'delete' || modeRef.current === 'paste') {
+    if (
+      modeRef.current === 'delete' ||
+      modeRef.current === 'paste' ||
+      modeRef.current === 'interact'
+    ) {
       setMode('place');
     }
   }, []);
@@ -953,16 +967,16 @@ export function BuilderWorkspace({
       } else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) {
         handleRotateSelected();
       } else if (e.key === '1') {
-        setMode('place');
+        handleToggleMode('place');
       } else if (e.key === '2') {
-        setMode('delete');
+        handleToggleMode('delete');
       } else if (e.key === '3') {
-        setMode('select');
+        handleToggleMode('select');
       } else if (e.key === '4') {
-        setMode('rotate');
+        handleToggleMode('rotate');
       } else if (e.key === 'Escape') {
         setSelectedKeys([]);
-        if (mode === 'paste') setMode('place');
+        setMode('interact');
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -974,8 +988,8 @@ export function BuilderWorkspace({
     handlePasteAt,
     handlePasteMode,
     handleRedo,
+    handleToggleMode,
     handleUndo,
-    mode,
     handleRotateSelected,
     projectsOpen,
     startMenuOpen,
@@ -1053,9 +1067,10 @@ export function BuilderWorkspace({
       >
         <button
           type="button"
-          onClick={() => setMode('place')}
-          title="Place (1)"
+          onClick={() => handleToggleMode('place')}
+          title={mode === 'place' ? 'Place (1) · Click again to exit' : 'Place (1)'}
           aria-label="Place"
+          aria-pressed={mode === 'place'}
           className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
             mode === 'place'
               ? 'bg-sky-500 text-slate-950'
@@ -1066,9 +1081,10 @@ export function BuilderWorkspace({
         </button>
         <button
           type="button"
-          onClick={() => setMode('delete')}
-          title="Delete (2)"
+          onClick={() => handleToggleMode('delete')}
+          title={mode === 'delete' ? 'Delete (2) · Click again to exit' : 'Delete (2)'}
           aria-label="Delete"
+          aria-pressed={mode === 'delete'}
           className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
             mode === 'delete'
               ? 'bg-rose-500 text-white'
@@ -1079,9 +1095,10 @@ export function BuilderWorkspace({
         </button>
         <button
           type="button"
-          onClick={() => setMode('select')}
-          title="Select (3)"
+          onClick={() => handleToggleMode('select')}
+          title={mode === 'select' ? 'Select (3) · Click again to exit' : 'Select (3)'}
           aria-label="Select"
+          aria-pressed={mode === 'select'}
           className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
             mode === 'select'
               ? 'bg-amber-400 text-slate-950'
@@ -1092,9 +1109,10 @@ export function BuilderWorkspace({
         </button>
         <button
           type="button"
-          onClick={() => setMode('rotate')}
-          title="Rotate (4)"
+          onClick={() => handleToggleMode('rotate')}
+          title={mode === 'rotate' ? 'Rotate (4) · Click again to exit' : 'Rotate (4)'}
           aria-label="Rotate"
+          aria-pressed={mode === 'rotate'}
           className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
             mode === 'rotate'
               ? 'bg-purple-500 text-white'
@@ -1127,8 +1145,9 @@ export function BuilderWorkspace({
         <button
           type="button"
           onClick={handlePasteMode}
-          title="Paste (Ctrl+V · R to rotate)"
+          title={mode === 'paste' ? 'Paste · Click again to exit' : 'Paste (Ctrl+V · R to rotate)'}
           aria-label="Paste"
+          aria-pressed={mode === 'paste'}
           className={`relative flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
             mode === 'paste'
               ? 'bg-emerald-500 text-slate-950'

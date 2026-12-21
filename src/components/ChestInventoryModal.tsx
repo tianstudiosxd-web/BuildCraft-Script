@@ -180,6 +180,7 @@ export function ChestInventoryModal({
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingThumbRef = useRef(false);
   const lastDestroyHeldAtRef = useRef<number>(0);
+  const lastChestSlotClickRef = useRef<{ idx: number; time: number } | null>(null);
 
   useEffect(() => {
     if (typeof window === 'undefined' || !window.matchMedia) return;
@@ -240,6 +241,7 @@ export function ChestInventoryModal({
       setHeld(null);
       setHoveredTip(null);
       setSelectedChestSlot(null);
+      lastChestSlotClickRef.current = null;
       return;
     }
     const onKey = (e: KeyboardEvent) => {
@@ -355,13 +357,17 @@ export function ChestInventoryModal({
     });
   };
 
-  const handleDestroySlotClick = (e: ReactMouseEvent) => {
+  const handleDestroySlotClick = (e: ReactMouseEvent, isRightClick: boolean) => {
     e.preventDefault();
     e.stopPropagation();
+    const single = isRightClick || isTouchSingleMode;
+    const removeAmt = single ? 1 : 64;
+
     if (held) {
       lastDestroyHeldAtRef.current = Date.now();
-      if (held.count > 1) {
-        setHeld({ ...held, count: held.count - 1 });
+      const nextCount = held.count - removeAmt;
+      if (nextCount > 0) {
+        setHeld({ ...held, count: nextCount });
       } else {
         setHeld(null);
       }
@@ -370,9 +376,11 @@ export function ChestInventoryModal({
     if (selectedChestSlot !== null) {
       const slot = normalized[selectedChestSlot];
       if (slot) {
+        lastDestroyHeldAtRef.current = Date.now();
         const next = [...normalized];
-        if (slot.count > 1) {
-          next[selectedChestSlot] = { ...slot, count: slot.count - 1 };
+        const nextCount = slot.count - removeAmt;
+        if (nextCount > 0) {
+          next[selectedChestSlot] = { ...slot, count: nextCount };
         } else {
           next[selectedChestSlot] = null;
         }
@@ -389,11 +397,96 @@ export function ChestInventoryModal({
       setHeld(null);
       return;
     }
-    // Avoid wiping the chest if this double-click just finished deleting a held stack of 1
+    // Avoid wiping the chest if this double-click just finished deleting a held stack or selected slot
     if (Date.now() - lastDestroyHeldAtRef.current < 450) {
       return;
     }
     handleClearChest();
+  };
+
+  const gatherMatchingStacks = (
+    idx: number,
+    curHeld: HeldItem | null,
+    curItems: (ChestSlotItem | null)[],
+    clientX: number,
+    clientY: number,
+  ): { items: (ChestSlotItem | null)[]; held: HeldItem | null } | null => {
+    const slotItem = curItems[idx];
+    // Never merge if cursor holds a different item than the clicked slot
+    if (curHeld && slotItem && curHeld.id !== slotItem.id) return null;
+
+    const targetId = curHeld?.id ?? slotItem?.id;
+    if (!targetId) return null;
+
+    const meta = getCreativeItemById(targetId);
+    const maxStack = curHeld?.maxStack ?? meta?.maxStack ?? 64;
+    const baseCount = curHeld ? curHeld.count : 0;
+    const slotCountHere = slotItem && slotItem.id === targetId ? slotItem.count : 0;
+
+    // Require at least one other matching slot to gather (avoids unwanted pickup on fast single-stack clicks)
+    const hasOtherMatching = curItems.some(
+      (s, i) => i !== idx && s !== null && s.id === targetId && s.count > 0,
+    );
+    if (!hasOtherMatching) return null;
+
+    let count = baseCount;
+    let remainingSpace = maxStack - count;
+    if (remainingSpace <= 0) return null;
+
+    const next = [...curItems];
+
+    // 1. Drain clicked slot first (handles cases where the 2nd click placed the stack back)
+    if (slotCountHere > 0 && slotItem) {
+      const take = Math.min(remainingSpace, slotCountHere);
+      count += take;
+      remainingSpace -= take;
+      const left = slotCountHere - take;
+      next[idx] = left > 0 ? { ...slotItem, count: left } : null;
+    }
+
+    // 2. Drain partial stacks first (authentic Minecraft priority)
+    if (remainingSpace > 0) {
+      for (let i = 0; i < next.length && remainingSpace > 0; i++) {
+        if (i === idx) continue;
+        const s = next[i];
+        if (!s || s.id !== targetId || s.count >= maxStack) continue;
+        const take = Math.min(remainingSpace, s.count);
+        count += take;
+        remainingSpace -= take;
+        const left = s.count - take;
+        next[i] = left > 0 ? { ...s, count: left } : null;
+      }
+    }
+
+    // 3. Drain full stacks if cursor still has space
+    if (remainingSpace > 0) {
+      for (let i = 0; i < next.length && remainingSpace > 0; i++) {
+        if (i === idx) continue;
+        const s = next[i];
+        if (!s || s.id !== targetId || s.count < maxStack) continue;
+        const take = Math.min(remainingSpace, s.count);
+        count += take;
+        remainingSpace -= take;
+        const left = s.count - take;
+        next[i] = left > 0 ? { ...s, count: left } : null;
+      }
+    }
+
+    if (count === baseCount) return null;
+
+    setCursorPos({ x: clientX, y: clientY });
+    return {
+      items: next,
+      held: {
+        id: targetId,
+        name: curHeld?.name ?? slotItem?.name ?? meta?.name ?? targetId,
+        icon: curHeld?.icon ?? slotItem?.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
+        iconCode: curHeld?.iconCode ?? meta?.iconCode ?? '',
+        count,
+        maxStack,
+        tint: curHeld?.tint ?? meta?.tint,
+      },
+    };
   };
 
   const handleChestSlotAction = (e: ReactMouseEvent, idx: number, isRightClick: boolean) => {
@@ -405,44 +498,79 @@ export function ChestInventoryModal({
 
     // Shift-click clears slot
     if (e.shiftKey && current) {
+      lastChestSlotClickRef.current = null;
       next[idx] = null;
       onChangeItems(next);
       return;
     }
+
+    const now = Date.now();
+    const prevClick = lastChestSlotClickRef.current;
+    const isDoubleClick =
+      !isRightClick && prevClick !== null && prevClick.idx === idx && now - prevClick.time < 350;
+
+    if (isRightClick) {
+      lastChestSlotClickRef.current = null;
+    } else if (isDoubleClick) {
+      lastChestSlotClickRef.current = null;
+    } else {
+      lastChestSlotClickRef.current = { idx, time: now };
+    }
+
+    const commitWithGather = (
+      nextItems: (ChestSlotItem | null)[],
+      nextHeld: HeldItem | null,
+      itemsChanged: boolean,
+    ) => {
+      if (isDoubleClick) {
+        const gathered = gatherMatchingStacks(idx, nextHeld, nextItems, e.clientX, e.clientY);
+        if (gathered) {
+          onChangeItems(gathered.items);
+          setHeld(gathered.held);
+          return;
+        }
+      }
+      if (itemsChanged) onChangeItems(nextItems);
+      setHeld(nextHeld);
+    };
 
     const single = isRightClick || isTouchSingleMode;
     if (held) {
       if (!current) {
         const take = single ? 1 : held.count;
         next[idx] = { id: held.id, name: held.name, icon: held.icon, count: take };
-        onChangeItems(next);
         const left = held.count - take;
-        setHeld(left > 0 ? { ...held, count: left } : null);
+        commitWithGather(next, left > 0 ? { ...held, count: left } : null, true);
         return;
       }
       if (current.id === held.id) {
         const space = held.maxStack - current.count;
-        if (space <= 0) return;
+        if (space <= 0) {
+          commitWithGather(normalized, held, false);
+          return;
+        }
         const add = single ? 1 : Math.min(space, held.count);
         next[idx] = { ...current, count: current.count + add };
-        onChangeItems(next);
         const left = held.count - add;
-        setHeld(left > 0 ? { ...held, count: left } : null);
+        commitWithGather(next, left > 0 ? { ...held, count: left } : null, true);
         return;
       }
       // Swap different items
       const meta = getCreativeItemById(current.id);
       next[idx] = { id: held.id, name: held.name, icon: held.icon, count: held.count };
-      onChangeItems(next);
-      setHeld({
-        id: current.id,
-        name: current.name ?? meta?.name ?? current.id,
-        icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
-        iconCode: meta?.iconCode ?? '',
-        count: current.count,
-        maxStack: meta?.maxStack ?? 64,
-        tint: meta?.tint,
-      });
+      commitWithGather(
+        next,
+        {
+          id: current.id,
+          name: current.name ?? meta?.name ?? current.id,
+          icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
+          iconCode: meta?.iconCode ?? '',
+          count: current.count,
+          maxStack: meta?.maxStack ?? 64,
+          tint: meta?.tint,
+        },
+        true,
+      );
       return;
     }
 
@@ -454,32 +582,38 @@ export function ChestInventoryModal({
       const pick = isTouchSingleMode && !isRightClick ? 1 : Math.ceil(current.count / 2);
       const remain = current.count - pick;
       next[idx] = remain > 0 ? { ...current, count: remain } : null;
-      onChangeItems(next);
       setCursorPos({ x: e.clientX, y: e.clientY });
-      setHeld({
-        id: current.id,
-        name: current.name ?? meta?.name ?? current.id,
-        icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
-        iconCode: meta?.iconCode ?? '',
-        count: pick,
-        maxStack,
-        tint: meta?.tint,
-      });
+      commitWithGather(
+        next,
+        {
+          id: current.id,
+          name: current.name ?? meta?.name ?? current.id,
+          icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
+          iconCode: meta?.iconCode ?? '',
+          count: pick,
+          maxStack,
+          tint: meta?.tint,
+        },
+        true,
+      );
       return;
     }
 
     next[idx] = null;
-    onChangeItems(next);
     setCursorPos({ x: e.clientX, y: e.clientY });
-    setHeld({
-      id: current.id,
-      name: current.name ?? meta?.name ?? current.id,
-      icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
-      iconCode: meta?.iconCode ?? '',
-      count: current.count,
-      maxStack,
-      tint: meta?.tint,
-    });
+    commitWithGather(
+      next,
+      {
+        id: current.id,
+        name: current.name ?? meta?.name ?? current.id,
+        icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
+        iconCode: meta?.iconCode ?? '',
+        count: current.count,
+        maxStack,
+        tint: meta?.tint,
+      },
+      true,
+    );
   };
 
   const handleChestSlotWheel = (e: ReactWheelEvent, idx: number) => {
@@ -748,12 +882,9 @@ export function ChestInventoryModal({
                 <button
                   type="button"
                   aria-label="Destroy Item"
-                  onClick={handleDestroySlotClick}
+                  onClick={(e) => handleDestroySlotClick(e, false)}
                   onDoubleClick={handleDestroySlotDoubleClick}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    handleDestroySlotClick(e);
-                  }}
+                  onContextMenu={(e) => handleDestroySlotClick(e, true)}
                 onMouseEnter={() =>
                   setHoveredTip({
                     name: 'Destroy Item',
@@ -919,6 +1050,7 @@ export function ChestInventoryModal({
                   style={{
                     backgroundImage: `url(${MC_UI}/slot.png)`,
                     backgroundSize: '100% 100%',
+                    touchAction: 'manipulation',
                     ...PIXEL_STYLE,
                   }}
                 >
