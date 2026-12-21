@@ -656,6 +656,7 @@ function normalizeDirectionFlags(def: BlockDefinition): BlockDefinition {
     s === 'tripwire_hook'
   ) {
     next.wallMountable = true;
+    if (s === 'tripwire_hook') next.rotatable = true;
     return next;
   }
 
@@ -868,6 +869,16 @@ export function rotateBlockSpecCW(
     if (idx < 3) return `${baseId}[wall=${FACING_CYCLE[idx + 1]}]`;
     return `${baseId}[wall=ceiling]`;
   }
+  if (baseId === 'minecraft:tripwire_hook') {
+    if (wall === 'floor' || wall === 'ceiling') {
+      const idx = FACING_CYCLE.indexOf(facing);
+      if (idx < 3) return `${baseId}[facing=${FACING_CYCLE[idx + 1]}]`;
+      return `${baseId}[wall=north]`;
+    }
+    const idx = FACING_CYCLE.indexOf(wall);
+    if (idx < 3) return `${baseId}[wall=${FACING_CYCLE[idx + 1]}]`;
+    return baseId;
+  }
   if (def.wallMountable) {
     if (wall === 'floor') return `${baseId}[wall=north]`;
     if (wall === 'ceiling') return baseId;
@@ -896,6 +907,74 @@ export function rotateBlockSpecCW(
     const nextFacing = FACING_CYCLE[(FACING_CYCLE.indexOf(facing) + 1) % 4];
     return formatBlockSpec(baseId, nextFacing, wall);
   }
+  return rawId;
+}
+
+/**
+ * Rotates a block state 90° clockwise purely around the vertical Y axis.
+ * Keeps vertical pillars upright, preserves stair/slab/trapdoor half, keeps
+ * floor/ceiling mounts attached, and keeps wall-mounted blocks on walls —
+ * ideal for rotating an entire copied structure before pasting.
+ */
+export function rotateBlockSpecHorizontalCW(rawId: string): string {
+  const { baseId, facing, wall, half, vertical, axis } = parseBlockSpec(rawId);
+  const def = BLOCK_MAP.get(baseId);
+  if (!def) return rawId;
+
+  if (baseId === 'minecraft:tripwire') {
+    if (axis === 'x') return `${baseId}[axis=z]`;
+    if (axis === 'z') return `${baseId}[axis=x]`;
+    return rawId;
+  }
+
+  if (isAxisRotatableId(baseId)) {
+    if (axis === 'x') return formatBlockSpec(baseId, facing, wall, half, vertical, 'z');
+    if (axis === 'z') return formatBlockSpec(baseId, facing, wall, half, vertical, 'x');
+    return rawId;
+  }
+
+  const nextFacing = FACING_CYCLE[(FACING_CYCLE.indexOf(facing) + 1) % 4];
+
+  if (isHopperId(baseId)) {
+    if (vertical === 'down' || vertical === 'up') return rawId;
+    return formatBlockSpec(baseId, nextFacing, wall, half, 'none', axis);
+  }
+
+  if (isLeverId(baseId)) {
+    const isEW = facing === 'east' || facing === 'west';
+    if (wall === 'floor') return isEW ? baseId : `${baseId}[facing=east]`;
+    if (wall === 'ceiling') return isEW ? `${baseId}[wall=ceiling]` : `${baseId}[wall=ceiling,facing=east]`;
+    const nextWall = FACING_CYCLE[(FACING_CYCLE.indexOf(wall) + 1) % 4];
+    return `${baseId}[wall=${nextWall}]`;
+  }
+
+  if (baseId === 'minecraft:tripwire_hook') {
+    if (wall === 'floor' || wall === 'ceiling') {
+      return nextFacing === 'north' ? baseId : `${baseId}[facing=${nextFacing}]`;
+    }
+    const nextWall = FACING_CYCLE[(FACING_CYCLE.indexOf(wall) + 1) % 4];
+    return `${baseId}[wall=${nextWall}]`;
+  }
+
+  if (def.wallMountable) {
+    if (wall === 'floor' || wall === 'ceiling') return rawId;
+    const nextWall = FACING_CYCLE[(FACING_CYCLE.indexOf(wall) + 1) % 4];
+    return `${baseId}[wall=${nextWall}]`;
+  }
+
+  if (def.shape === 'stairs' || def.shape === 'trapdoor') {
+    return formatBlockSpec(baseId, nextFacing, wall, half, vertical, axis);
+  }
+
+  if (def.verticalRotatable) {
+    if (vertical === 'up' || vertical === 'down') return rawId;
+    return formatBlockSpec(baseId, nextFacing, wall, half, 'none', axis);
+  }
+
+  if (def.rotatable) {
+    return formatBlockSpec(baseId, nextFacing, wall, half, vertical, axis);
+  }
+
   return rawId;
 }
 
@@ -1354,7 +1433,10 @@ function computeSingleConnectState(
         return true;
       }
       if (nsp.baseId === 'minecraft:tripwire_hook') {
-        return nsp.wall === expectedHookWall || nsp.wall === 'floor' || nsp.wall === 'ceiling';
+        if (nsp.wall === 'floor' || nsp.wall === 'ceiling') {
+          return nsp.facing === expectedHookWall;
+        }
+        return nsp.wall === expectedHookWall;
       }
       return false;
     };
@@ -2649,6 +2731,7 @@ function makeMaterialFromMap(
     }
   }
 
+  const isLeaves = def.id.endsWith('_leaves');
   const mat = new THREE.MeshStandardMaterial({
     map,
     color: albedoTint,
@@ -2659,8 +2742,9 @@ function makeMaterialFromMap(
     opacity,
     alphaTest: isCutout ? 0.5 : 0,
     depthWrite: !isTranslucent,
-    // Cutout blocks (incl. trapdoor window openings) and glass panes need DoubleSide so inner edges remain visible.
-    side: isCutout || (isTranslucent && def.shape === 'pane') ? THREE.DoubleSide : THREE.FrontSide,
+    // Cutout thin/hollow blocks (incl. trapdoors & fences) and glass panes need DoubleSide so inner edges remain visible.
+    // Full leaf cubes use FrontSide so adjacent leaf blocks never Z-fight on shared coplanar faces.
+    side: (isCutout && !isLeaves) || (isTranslucent && def.shape === 'pane') ? THREE.DoubleSide : THREE.FrontSide,
     polygonOffset: isOverlay,
     polygonOffsetFactor: isOverlay ? -1 : 0,
     polygonOffsetUnits: isOverlay ? -1 : 0,
@@ -3834,7 +3918,7 @@ export function buildBlockObject(
   if (shape === 'door' || isDoublePlant) {
     const proxy = new THREE.Mesh(SHARED_DOUBLE_PLANT_PROXY_GEO, SHARED_PROXY_MAT);
     proxy.position.set(0, 0.5, 0);
-    proxy.userData = { blockKey: key, blockId: rawId, x, y, z, isProxy: true };
+    proxy.userData = { blockKey: key, blockId: rawId, x, y, z, isProxy: true, isTall: true };
     group.add(proxy);
   } else if (shape === 'bed') {
     const [dx, dz] = facingToBedOffset(facing);

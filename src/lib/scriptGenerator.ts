@@ -366,8 +366,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     }
 
     if (baseId === "minecraft:tripwire_hook") {
-      const hookDirMap = { floor: 3, ceiling: 3, south: 0, west: 1, north: 2, east: 3 };
-      block.setPermutation(BlockPermutation.resolve(baseId, { direction: hookDirMap[wall] ?? 3 }));
+      const hookDirMap = { south: 0, west: 1, north: 2, east: 3 };
+      const hookDirKey = wall === "floor" || wall === "ceiling" ? facing : wall;
+      block.setPermutation(BlockPermutation.resolve(baseId, { direction: hookDirMap[hookDirKey] ?? 2 }));
       return;
     }
 

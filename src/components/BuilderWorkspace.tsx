@@ -31,6 +31,7 @@ import {
   normalToWallMount,
   parseBlockSpec,
   rotateBlockSpecCW,
+  rotateBlockSpecHorizontalCW,
   type BlockFacing,
   type BlockVertical,
   type BlockWallMount,
@@ -52,6 +53,12 @@ import {
   type BlockEntry,
   type ScriptMode,
 } from '../lib/scriptGenerator';
+import {
+  downloadMcStructureFile,
+  generateMcStructureBinary,
+  generateMcStructurePreview,
+  type ExportFormat,
+} from '../lib/mcstructureGenerator';
 
 interface BuilderWorkspaceProps {
   onBackHome: () => void;
@@ -118,6 +125,8 @@ export function BuilderWorkspace({
   const [mode, setMode] = useState<BuilderMode>('place');
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [clipboard, setClipboard] = useState<BlockEntry[]>([]);
+  const [pasteRotation, setPasteRotation] = useState<0 | 90 | 180 | 270>(0);
+  const [exportFormat, setExportFormat] = useState<ExportFormat>('js');
   const hoverCoordRef = useRef<[number, number, number] | null>(null);
   const modeRef = useRef<BuilderMode>(mode);
   modeRef.current = mode;
@@ -295,15 +304,24 @@ export function BuilderWorkspace({
   const codeVisible = isMobile ? mobileTab === 'code' : !codeCollapsed;
   const deferredBlocks = useDeferredValue(blocks);
 
-  const generatedCode = useMemo(() => {
-    if (!codeVisible) return '';
-    return generateBedrockScript({
-      title,
-      commandName,
-      blocks: deferredBlocks,
-      mode: scriptMode,
-    });
-  }, [codeVisible, title, commandName, deferredBlocks, scriptMode]);
+  const codePreview = useMemo(() => {
+    if (!codeVisible) {
+      return { code: '', mcStructureStats: null };
+    }
+    if (exportFormat === 'mcstructure') {
+      const { text, stats } = generateMcStructurePreview(title, deferredBlocks);
+      return { code: text, mcStructureStats: stats };
+    }
+    return {
+      code: generateBedrockScript({
+        title,
+        commandName,
+        blocks: deferredBlocks,
+        mode: scriptMode,
+      }),
+      mcStructureStats: null,
+    };
+  }, [codeVisible, exportFormat, title, commandName, deferredBlocks, scriptMode]);
 
   const commitBlocks = useCallback(
     (updater: (prev: Record<string, string>) => Record<string, string>) => {
@@ -423,7 +441,38 @@ export function BuilderWorkspace({
     [blocks, commitBlocks, showToast],
   );
 
+  const handleRotateClipboard = useCallback(() => {
+    if (clipboard.length === 0) return;
+    let minX = Infinity;
+    let minZ = Infinity;
+    const rotated = clipboard.map((item) => {
+      const rx = -item.z;
+      const rz = item.x;
+      if (rx < minX) minX = rx;
+      if (rz < minZ) minZ = rz;
+      return {
+        x: rx,
+        y: item.y,
+        z: rz,
+        blockId: rotateBlockSpecHorizontalCW(item.blockId),
+      };
+    });
+    const normalized = rotated.map((item) => ({
+      ...item,
+      x: item.x - minX,
+      z: item.z - minZ,
+    }));
+    const nextRot = ((pasteRotation + 90) % 360) as 0 | 90 | 180 | 270;
+    setClipboard(normalized);
+    setPasteRotation(nextRot);
+    showToast(`Rotated paste structure: ${nextRot}°`);
+  }, [clipboard, pasteRotation, showToast]);
+
   const handleRotateSelected = useCallback(() => {
+    if (mode === 'paste' && clipboard.length > 0) {
+      handleRotateClipboard();
+      return;
+    }
     if (selectedKeys.length === 0) {
       rotateFacing();
       return;
@@ -473,14 +522,14 @@ export function BuilderWorkspace({
           continue;
         }
         const nk = makeBlockKey(rx, e.y, rz);
-        next[nk] = rotateBlockSpecCW(e.spec);
+        next[nk] = rotateBlockSpecHorizontalCW(e.spec);
         newKeys.push(nk);
       }
       return next;
     });
     setSelectedKeys(newKeys);
     showToast(`Rotated ${entries.length} selected blocks 90°.`);
-  }, [blocks, commitBlocks, handleRotateBlock, rotateFacing, selectedKeys, showToast]);
+  }, [blocks, clipboard.length, commitBlocks, handleRotateBlock, handleRotateClipboard, mode, rotateFacing, selectedKeys, showToast]);
 
   const handleDeleteBlock = useCallback(
     (x: number, y: number, z: number) => {
@@ -536,6 +585,7 @@ export function BuilderWorkspace({
       return;
     }
     setClipboard(clip);
+    setPasteRotation(0);
     showToast(
       selectedKeys.length > 0
         ? `Copied ${clip.length} selected block${clip.length > 1 ? 's' : ''}.`
@@ -549,7 +599,7 @@ export function BuilderWorkspace({
       return;
     }
     setMode('paste');
-    showToast('Paste mode active — click the grid to place.');
+    showToast('Paste mode active — press R or Rotate to turn, then click to place.');
   }, [clipboard.length, showToast]);
 
   const handlePasteAt = useCallback(
@@ -708,16 +758,23 @@ export function BuilderWorkspace({
     };
   }, [saveState, handleSave]);
 
-  const handleExportJs = useCallback(() => {
+  const handleExport = useCallback(() => {
+    const safeTitle = title || 'bedrock_build';
+    if (exportFormat === 'mcstructure') {
+      const bytes = generateMcStructureBinary(blocksRef.current);
+      downloadMcStructureFile(safeTitle, bytes);
+      showToast(`Downloaded ${sanitizeFileName(safeTitle)}.mcstructure`);
+      return;
+    }
     const code = generateBedrockScript({
       title,
       commandName,
       blocks: blocksRef.current,
       mode: scriptMode,
     });
-    downloadScriptFile(title || 'bedrock_build', code);
-    showToast(`Downloaded ${sanitizeFileName(title || 'bedrock_build')}.js`);
-  }, [commandName, scriptMode, showToast, title]);
+    downloadScriptFile(safeTitle, code);
+    showToast(`Downloaded ${sanitizeFileName(safeTitle)}.js`);
+  }, [commandName, exportFormat, scriptMode, showToast, title]);
 
   const handleSelectBlock = useCallback((id: string) => {
     setSelectedBlockId(id);
@@ -914,238 +971,277 @@ export function BuilderWorkspace({
     window.addEventListener('pointercancel', onUp);
   };
 
+  const renderToolRail = (compact: boolean) => {
+    const btnSize = compact ? 'h-6 w-6 rounded-md' : 'h-8 w-8 rounded-lg';
+    const iconSize = compact ? 'h-3 w-3' : 'h-4 w-4';
+    return (
+      <div
+        role="toolbar"
+        aria-label="Builder tools"
+        aria-orientation="vertical"
+        className={
+          compact
+            ? 'absolute top-1/2 left-1.5 z-10 flex max-h-[calc(100%-3rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-0.5 rounded-lg border border-slate-700/85 bg-[#0f172a]/88 p-0.5 shadow-lg'
+            : 'absolute top-1/2 left-2.5 z-10 flex max-h-[calc(100%-3.75rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-1 rounded-xl border border-slate-700/85 bg-[#0f172a]/88 p-1 shadow-lg'
+        }
+      >
+        <button
+          type="button"
+          onClick={() => setMode('place')}
+          title="Place (1)"
+          aria-label="Place"
+          className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
+            mode === 'place'
+              ? 'bg-sky-500 text-slate-950'
+              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+          }`}
+        >
+          <PlusSquare className={iconSize} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('delete')}
+          title="Delete (2)"
+          aria-label="Delete"
+          className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
+            mode === 'delete'
+              ? 'bg-rose-500 text-white'
+              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+          }`}
+        >
+          <Trash2 className={iconSize} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('select')}
+          title="Select (3)"
+          aria-label="Select"
+          className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
+            mode === 'select'
+              ? 'bg-amber-400 text-slate-950'
+              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+          }`}
+        >
+          <MousePointerClick className={iconSize} />
+        </button>
+        <button
+          type="button"
+          onClick={() => setMode('rotate')}
+          title="Rotate (4)"
+          aria-label="Rotate"
+          className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
+            mode === 'rotate'
+              ? 'bg-purple-500 text-white'
+              : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+          }`}
+        >
+          <RotateCw className={iconSize} />
+        </button>
+
+        <div className={compact ? 'my-0.5 h-px w-3.5 shrink-0 bg-slate-700/90' : 'my-0.5 h-px w-5 shrink-0 bg-slate-700/90'} />
+
+        <button
+          type="button"
+          onClick={handleDuplicate}
+          title="Duplicate (Ctrl+D)"
+          aria-label="Duplicate"
+          className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center text-sky-300 transition-colors hover:bg-slate-800 hover:text-sky-200`}
+        >
+          <CopyPlus className={iconSize} />
+        </button>
+        <button
+          type="button"
+          onClick={handleCopy}
+          title="Copy (Ctrl+C)"
+          aria-label="Copy"
+          className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center text-amber-300 transition-colors hover:bg-slate-800 hover:text-amber-200`}
+        >
+          <Copy className={iconSize} />
+        </button>
+        <button
+          type="button"
+          onClick={handlePasteMode}
+          title="Paste (Ctrl+V · R to rotate)"
+          aria-label="Paste"
+          className={`relative flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
+            mode === 'paste'
+              ? 'bg-emerald-500 text-slate-950'
+              : 'text-emerald-300 hover:bg-slate-800 hover:text-emerald-200'
+          }`}
+        >
+          <ClipboardPaste className={iconSize} />
+          {clipboard.length > 0 && (
+            <span
+              className={`pointer-events-none absolute -top-0.5 -right-0.5 flex items-center justify-center rounded-full px-0.5 font-mono leading-none font-bold tabular-nums ${
+                compact ? 'h-2.5 min-w-2.5 text-[7px]' : 'h-3.5 min-w-3.5 text-[9px]'
+              } ${
+                mode === 'paste'
+                  ? 'bg-slate-950 text-emerald-300'
+                  : 'bg-emerald-500 text-slate-950'
+              }`}
+            >
+              {clipboard.length > 99 ? '99+' : clipboard.length}
+            </span>
+          )}
+        </button>
+      </div>
+    );
+  };
+
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[#0f172a] text-slate-100">
-      <header className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 bg-[#182338] px-2.5 py-2 sm:px-3.5">
-        {/* Left Corner: Builder Tools */}
-        <div className="flex flex-wrap items-center gap-1.5">
-          <div className="flex items-center rounded-xl border border-slate-700 bg-slate-900 p-0.5">
-            <button
-              type="button"
-              onClick={() => setMode('place')}
-              title="Place Mode (Key 1)"
-              className={`flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                mode === 'place'
-                  ? 'bg-sky-500 text-slate-950'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <PlusSquare className="h-3.5 w-3.5" />
-              <span>Place</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('delete')}
-              title="Delete Mode (Key 2)"
-              className={`flex cursor-pointer items-center gap-1 rounded-lg px-2.5 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                mode === 'delete'
-                  ? 'bg-rose-500 text-white'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-              <span>Delete</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('select')}
-              title="Select blocks for Copy/Duplicate/Rotate (Key 3)"
-              className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                mode === 'select'
-                  ? 'bg-amber-400 text-slate-950'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <MousePointerClick className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Select</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('rotate')}
-              title="Click any placed block to rotate it (Key 4)"
-              className={`flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1.5 text-xs font-bold whitespace-nowrap transition-colors ${
-                mode === 'rotate'
-                  ? 'bg-purple-500 text-white'
-                  : 'text-slate-300 hover:bg-slate-800 hover:text-white'
-              }`}
-            >
-              <RotateCw className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Rotate</span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-1">
-            <button
-              type="button"
-              onClick={handleDuplicate}
-              title="Duplicate selected blocks or entire build (Ctrl+D)"
-              className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-100 whitespace-nowrap hover:border-slate-500 hover:bg-slate-700"
-            >
-              <CopyPlus className="h-3.5 w-3.5 text-sky-300" />
-              <span className="hidden md:inline">Duplicate</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleCopy}
-              title="Copy selected blocks or entire build (Ctrl+C)"
-              className="flex cursor-pointer items-center gap-1 rounded-lg border border-slate-700 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-100 whitespace-nowrap hover:border-slate-500 hover:bg-slate-700"
-            >
-              <Copy className="h-3.5 w-3.5 text-amber-300" />
-              <span className="hidden md:inline">Copy</span>
-            </button>
-            <button
-              type="button"
-              onClick={handlePasteMode}
-              title="Paste clipboard at indicator position (Ctrl+V)"
-              className={`flex cursor-pointer items-center gap-1 rounded-lg border px-2.5 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                mode === 'paste'
-                  ? 'border-emerald-400 bg-emerald-500 text-slate-950'
-                  : 'border-slate-700 bg-slate-800 text-slate-100 hover:border-slate-500 hover:bg-slate-700'
-              }`}
-            >
-              <ClipboardPaste className={`h-3.5 w-3.5 ${mode === 'paste' ? 'text-slate-950' : 'text-emerald-300'}`} />
-              <span className="hidden md:inline">Paste</span>
-              {clipboard.length > 0 && (
-                <span className="font-mono text-[10px] opacity-80 tabular-nums">
-                  ({clipboard.length})
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              onClick={toggleAutoFace}
-              title={
-                autoFace
-                  ? 'Auto-Face ON: Blocks rotate to match your view direction (click to lock)'
-                  : 'Auto-Face OFF: Using manual facing (click to follow camera)'
-              }
-              className={`flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1.5 text-xs font-semibold whitespace-nowrap transition-colors ${
-                autoFace
-                  ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
-                  : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-              }`}
-            >
-              <Compass className={`h-3.5 w-3.5 ${autoFace ? 'text-emerald-300' : 'text-slate-400'}`} />
-              <span className="hidden lg:inline">Auto</span>
-            </button>
-            <button
-              type="button"
-              onClick={handleRotateSelected}
-              title={
-                selectedKeys.length > 0
-                  ? `Rotate ${selectedKeys.length} selected block(s) 90° (R)`
-                  : `Manual rotate facing: ${(
-                      BLOCK_MAP.get(selectedBlockId)?.wallMountable
-                        ? selectedBlockId === 'minecraft:lever' && (manualWall === 'floor' || manualWall === 'ceiling')
-                          ? `${manualWall} ${facing === 'east' || facing === 'west' ? 'E-W' : 'N-S'}`
-                          : manualWall
-                        : (BLOCK_MAP.get(selectedBlockId)?.verticalRotatable ||
-                            selectedBlockId === 'minecraft:hopper') &&
-                          manualVertical !== 'none'
-                        ? manualVertical
-                        : facing
-                    ).toUpperCase()} (R)`
-              }
-              className="flex cursor-pointer items-center gap-1 rounded-lg border border-purple-500/50 bg-purple-500/15 px-2 py-1.5 text-xs font-semibold text-purple-200 whitespace-nowrap hover:bg-purple-500/25"
-            >
-              <RotateCw className="h-3.5 w-3.5 text-purple-300" />
-              <span className="hidden lg:inline capitalize">
-                {selectedKeys.length > 0
-                  ? `Rotate (${selectedKeys.length})`
-                  : autoFace
-                  ? 'Turn'
-                  : BLOCK_MAP.get(selectedBlockId)?.wallMountable
-                  ? selectedBlockId === 'minecraft:lever' && (manualWall === 'floor' || manualWall === 'ceiling')
-                    ? `${manualWall} ${facing === 'east' || facing === 'west' ? 'E-W' : 'N-S'}`
-                    : manualWall
-                  : (BLOCK_MAP.get(selectedBlockId)?.verticalRotatable ||
-                      selectedBlockId === 'minecraft:hopper') &&
-                    manualVertical !== 'none'
-                  ? manualVertical
-                  : facing}
-              </span>
-            </button>
-          </div>
-
-          <div className="flex items-center gap-0.5 border-l border-slate-700 pl-1.5">
-            <button
-              type="button"
-              disabled={history.length === 0}
-              onClick={handleUndo}
-              title="Undo (Ctrl+Z)"
-              aria-label="Undo"
-              className="cursor-pointer rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <Undo2 className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              disabled={future.length === 0}
-              onClick={handleRedo}
-              title="Redo (Ctrl+Y)"
-              aria-label="Redo"
-              className="cursor-pointer rounded-lg p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
-            >
-              <Redo2 className="h-4 w-4" />
-            </button>
-            <button
-              type="button"
-              onClick={handleClear}
-              title="Clear entire grid"
-              aria-label="Clear entire grid"
-              className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
-            >
-              <Trash2 className="h-3.5 w-3.5" />
-            </button>
-          </div>
+      <header className="flex shrink-0 flex-col gap-1.5 border-b border-slate-700/80 bg-[#182338] px-2 py-1.5 sm:px-3 lg:flex-row lg:items-center lg:justify-between lg:gap-2 lg:px-3.5 lg:py-2">
+        {/* Row 1 (mobile/tablet) / Left (desktop): Project controls */}
+        <div className="flex min-w-0 items-center gap-1.5 lg:flex-none">
+          <button
+            type="button"
+            onClick={() => setProjectsOpen(true)}
+            title="Open saved projects"
+            aria-label="Open saved projects"
+            className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 p-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 sm:px-2.5 sm:py-1.5"
+          >
+            <FolderOpen className="h-3.5 w-3.5 text-sky-300" />
+            <span className="hidden sm:inline">Projects</span>
+          </button>
+          <input
+            type="text"
+            value={title}
+            maxLength={60}
+            onChange={(e) => {
+              setTitle(e.target.value);
+              setSaveState('dirty');
+            }}
+            placeholder="Structure name..."
+            aria-label="Project name"
+            className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none lg:w-52 lg:flex-none"
+          />
+          <button
+            type="button"
+            onClick={() => void handleSave()}
+            disabled={saveState === 'saving'}
+            title="Save Project"
+            aria-label="Save Project"
+            className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 p-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-60 sm:px-2.5 sm:py-1.5"
+          >
+            <Save className="h-3.5 w-3.5 text-emerald-400" />
+            <span className="hidden sm:inline">
+              {saveState === 'saving'
+                ? 'Saving...'
+                : saveState === 'saved'
+                ? 'Saved'
+                : 'Save'}
+            </span>
+          </button>
+          <button
+            type="button"
+            onClick={onBackHome}
+            title="Back to Tools"
+            aria-label="Back to Tools"
+            className="shrink-0 cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:hidden"
+          >
+            <LogOut className="h-4 w-4" />
+          </button>
         </div>
 
-        {/* Center + Right: Project name bar + Save + Export .js (visible on all screen sizes) */}
-        <div className="flex w-full min-w-0 items-center justify-between gap-1.5 xl:w-auto xl:flex-1 xl:justify-end xl:gap-2">
-          <div className="flex min-w-0 flex-1 items-center gap-1.5 xl:mx-auto xl:flex-none xl:gap-2">
-            <button
-              type="button"
-              onClick={() => setProjectsOpen(true)}
-              title="Open saved projects"
-              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800/90 px-2 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700 sm:px-2.5"
-            >
-              <FolderOpen className="h-3.5 w-3.5 text-sky-300" />
-              <span className="hidden sm:inline">Projects</span>
-            </button>
-            <input
-              type="text"
-              value={title}
-              maxLength={60}
-              onChange={(e) => {
-                setTitle(e.target.value);
-                setSaveState('dirty');
-              }}
-              placeholder="Structure name..."
-              aria-label="Project name"
-              className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none sm:max-w-[220px] xl:w-40 xl:flex-none"
-            />
-            <button
-              type="button"
-              onClick={() => void handleSave()}
-              disabled={saveState === 'saving'}
-              title="Save Project"
-              className="flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border border-slate-700 bg-slate-800 px-2 py-1.5 text-xs font-semibold text-slate-100 hover:bg-slate-700 disabled:opacity-60 sm:px-2.5"
-            >
-              <Save className="h-3.5 w-3.5 text-emerald-400" />
-              <span className="hidden sm:inline">
-                {saveState === 'saving'
-                  ? 'Saving...'
-                  : saveState === 'saved'
-                  ? 'Saved'
-                  : 'Save'}
-              </span>
-            </button>
+        {/* Row 2 (mobile/tablet) / Right (desktop): History, Orientation & Single Export */}
+        <div className="flex min-w-0 items-center justify-between gap-1.5 lg:justify-end">
+          <div className="flex min-w-0 items-center gap-1.5">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/70 p-0.5">
+              <button
+                type="button"
+                disabled={history.length === 0}
+                onClick={handleUndo}
+                title="Undo (Ctrl+Z)"
+                aria-label="Undo"
+                className="cursor-pointer rounded-md p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Undo2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                disabled={future.length === 0}
+                onClick={handleRedo}
+                title="Redo (Ctrl+Y)"
+                aria-label="Redo"
+                className="cursor-pointer rounded-md p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+              >
+                <Redo2 className="h-3.5 w-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={handleClear}
+                title="Clear entire grid"
+                aria-label="Clear entire grid"
+                className="cursor-pointer rounded-md p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+              </button>
+            </div>
+
+            <div className="flex shrink-0 items-center gap-1">
+              <button
+                type="button"
+                onClick={toggleAutoFace}
+                title={
+                  autoFace
+                    ? 'Auto-Face ON: Blocks rotate to match your view direction (click to lock)'
+                    : 'Auto-Face OFF: Using manual facing (click to follow camera)'
+                }
+                aria-label="Toggle auto-face"
+                className={`flex cursor-pointer items-center gap-1 rounded-lg border p-1.5 text-xs font-semibold whitespace-nowrap transition-colors sm:px-2 sm:py-1.5 ${
+                  autoFace
+                    ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                }`}
+              >
+                <Compass className={`h-3.5 w-3.5 ${autoFace ? 'text-emerald-300' : 'text-slate-400'}`} />
+                <span className="hidden sm:inline">Auto</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleRotateSelected}
+                title={
+                  selectedKeys.length > 0
+                    ? `Rotate ${selectedKeys.length} selected block(s) 90° (R)`
+                    : `Manual rotate facing: ${(
+                        BLOCK_MAP.get(selectedBlockId)?.wallMountable
+                          ? selectedBlockId === 'minecraft:lever' && (manualWall === 'floor' || manualWall === 'ceiling')
+                            ? `${manualWall} ${facing === 'east' || facing === 'west' ? 'E-W' : 'N-S'}`
+                            : manualWall
+                          : (BLOCK_MAP.get(selectedBlockId)?.verticalRotatable ||
+                              selectedBlockId === 'minecraft:hopper') &&
+                            manualVertical !== 'none'
+                          ? manualVertical
+                          : facing
+                      ).toUpperCase()} (R)`
+                }
+                aria-label="Rotate facing or selection"
+                className="flex cursor-pointer items-center gap-1 rounded-lg border border-purple-500/50 bg-purple-500/15 p-1.5 text-xs font-semibold text-purple-200 whitespace-nowrap hover:bg-purple-500/25 sm:px-2 sm:py-1.5"
+              >
+                <RotateCw className="h-3.5 w-3.5 text-purple-300" />
+                <span className="hidden sm:inline capitalize">
+                  {selectedKeys.length > 0
+                    ? `Rotate (${selectedKeys.length})`
+                    : autoFace
+                    ? 'Turn'
+                    : BLOCK_MAP.get(selectedBlockId)?.wallMountable
+                    ? selectedBlockId === 'minecraft:lever' && (manualWall === 'floor' || manualWall === 'ceiling')
+                      ? `${manualWall} ${facing === 'east' || facing === 'west' ? 'E-W' : 'N-S'}`
+                      : manualWall
+                    : (BLOCK_MAP.get(selectedBlockId)?.verticalRotatable ||
+                        selectedBlockId === 'minecraft:hopper') &&
+                      manualVertical !== 'none'
+                    ? manualVertical
+                    : facing}
+                </span>
+              </button>
+            </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5">
+          <div className="flex shrink-0 items-center gap-1 lg:border-l lg:border-slate-700/80 lg:pl-1.5">
             <div
               title="Saved in browser localStorage"
-              className="hidden items-center gap-1.5 rounded-lg px-2 py-1 text-[11px] font-medium text-slate-300 md:flex"
+              className="hidden items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-slate-300 lg:flex"
             >
               <HardDrive className="h-3.5 w-3.5 text-amber-400" />
               <span>Local</span>
@@ -1153,18 +1249,24 @@ export function BuilderWorkspace({
 
             <button
               type="button"
-              onClick={handleExportJs}
-              className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-2.5 py-1.5 font-display text-xs font-bold text-slate-950 shadow-[0_2px_0_#92400e] transition-transform hover:bg-amber-300 active:translate-y-0.5 sm:px-3.5"
+              onClick={handleExport}
+              title={
+                exportFormat === 'mcstructure'
+                  ? 'Export as Minecraft Bedrock .mcstructure'
+                  : 'Export as Minecraft Bedrock Script API .js'
+              }
+              className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 shadow-[0_2px_0_#92400e] transition-transform hover:bg-amber-300 active:translate-y-0.5 sm:px-3.5"
             >
               <Download className="h-3.5 w-3.5" />
-              <span className="whitespace-nowrap">Export .js</span>
+              <span className="whitespace-nowrap">Export</span>
             </button>
 
             <button
               type="button"
               onClick={onBackHome}
               title="Back to Tools"
-              className="cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white"
+              aria-label="Back to Tools"
+              className="hidden cursor-pointer rounded-lg p-1.5 text-slate-400 hover:bg-slate-800 hover:text-white lg:block"
             >
               <LogOut className="h-4 w-4" />
             </button>
@@ -1203,6 +1305,7 @@ export function BuilderWorkspace({
                   showFps={showFps}
                   showGrid={showGrid}
                 />
+                {renderToolRail(false)}
               </div>
 
               <div
@@ -1262,12 +1365,14 @@ export function BuilderWorkspace({
               }}
             >
               <CodePanel
-                code={generatedCode}
+                code={codePreview.code}
+                exportFormat={exportFormat}
+                onExportFormatChange={setExportFormat}
                 scriptMode={scriptMode}
                 onScriptModeChange={handleScriptModeChange}
                 commandName={commandName}
                 onCommandNameChange={handleCommandNameChange}
-                onExportJs={handleExportJs}
+                mcStructureStats={codePreview.mcStructureStats}
                 collapsed={codeCollapsed}
                 onToggleCollapse={handleToggleCodeCollapse}
               />
@@ -1313,6 +1418,7 @@ export function BuilderWorkspace({
                 showFps={showFps}
                 showGrid={showGrid}
               />
+              {renderToolRail(true)}
             </div>
 
             <div
@@ -1341,7 +1447,7 @@ export function BuilderWorkspace({
                 }`}
               >
                 <Download className="h-3.5 w-3.5" />
-                JS Code
+                Code
               </button>
             </div>
 
@@ -1374,12 +1480,14 @@ export function BuilderWorkspace({
                 />
               ) : (
                 <CodePanel
-                  code={generatedCode}
+                  code={codePreview.code}
+                  exportFormat={exportFormat}
+                  onExportFormatChange={setExportFormat}
                   scriptMode={scriptMode}
                   onScriptModeChange={handleScriptModeChange}
                   commandName={commandName}
                   onCommandNameChange={handleCommandNameChange}
-                  onExportJs={handleExportJs}
+                  mcStructureStats={codePreview.mcStructureStats}
                   collapsed={false}
                   onToggleCollapse={handleMobileCodeClose}
                 />

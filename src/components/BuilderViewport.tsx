@@ -60,6 +60,7 @@ const MAX_HEIGHT = 31;
 const _vec3 = new THREE.Vector3();
 const _camDir = new THREE.Vector3();
 const _hitNormal = new THREE.Vector3();
+const _normalMatrix = new THREE.Matrix3();
 const _pointerNdc = new THREE.Vector2();
 
 function detectSoftwareWebGL(): boolean {
@@ -396,7 +397,18 @@ export const BuilderViewport = memo(function BuilderViewport({
     bedHeadPillow.position.set(0, -0.1, -0.26);
     bedHeadPreviewGroup.add(bedHeadWire, bedHeadFill, bedHeadPillow);
 
-    indicatorGroup.add(indicatorWire, indicatorFill, facingArrow, stairPreviewGroup, bedHeadPreviewGroup);
+    const attachFaceGeo = new THREE.PlaneGeometry(0.96, 0.96);
+    const attachFaceMat = new THREE.MeshBasicMaterial({
+      color: '#0ea5e9',
+      transparent: true,
+      opacity: 0.38,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const attachFace = new THREE.Mesh(attachFaceGeo, attachFaceMat);
+    attachFace.visible = false;
+
+    indicatorGroup.add(indicatorWire, indicatorFill, attachFace, facingArrow, stairPreviewGroup, bedHeadPreviewGroup);
     scene.add(indicatorGroup);
 
     const dropGuideGeo = new THREE.BufferGeometry().setFromPoints([
@@ -565,6 +577,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           const [x, y, z] = parseBlockKey(key);
           const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
           blocksGroup.add(obj);
+          obj.updateMatrixWorld(true);
           objectByKey.set(key, obj);
           changed = true;
           if (castsShadowId(rawId)) shadowChanged = true;
@@ -642,6 +655,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           const [x, y, z] = parseBlockKey(key);
           const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
           blocksGroup.add(obj);
+          obj.updateMatrixWorld(true);
           addRaycastEntries(obj);
           objectByKey.set(key, obj);
           if (castsShadowId(rawId)) shadowChanged = true;
@@ -670,6 +684,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           const [x, y, z] = parseBlockKey(key);
           const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
           blocksGroup.add(obj);
+          obj.updateMatrixWorld(true);
           objectByKey.set(key, obj);
           changed = true;
           shadowChanged = true;
@@ -684,9 +699,12 @@ export const BuilderViewport = memo(function BuilderViewport({
         renderer.shadowMap.needsUpdate = true;
       }
       if (changed) {
+        refreshHoverAfterSync?.();
         requestRender();
       }
     }
+
+    let refreshHoverAfterSync: (() => void) | null = null;
 
     function syncSelection() {
       while (selectionGroup.children.length > 0) {
@@ -965,11 +983,12 @@ export const BuilderViewport = memo(function BuilderViewport({
       const effFacing = getEffectiveFacing();
 
       if (hit.object !== groundPlate) {
-        const { x, y, z, blockKey } = hit.object.userData as {
+        const { x, y, z, blockKey, isTall } = hit.object.userData as {
           x: number;
           y: number;
           z: number;
           blockKey: string;
+          isTall?: boolean;
         };
         if (curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
           const [bx, by, bz] = parseBlockKey(blockKey);
@@ -980,9 +999,16 @@ export const BuilderViewport = memo(function BuilderViewport({
           };
         }
         if (hit.face) {
-          _hitNormal.copy(hit.face.normal).round();
+          // Convert hit face normal from object-local space to world space so rotated cubes
+          // (sideways logs, pistons, observers, dispensers, furnaces, etc.) always stack cleanly
+          // on their true top/side world face instead of using local rotated axes.
+          _normalMatrix.getNormalMatrix(hit.object.matrixWorld);
+          _hitNormal.copy(hit.face.normal).applyMatrix3(_normalMatrix).normalize().round();
+          const baseY = isTall
+            ? Math.max(y, Math.floor(hit.point.y - _hitNormal.y * 0.01))
+            : y;
           const nx = x + _hitNormal.x;
-          const ny = y + _hitNormal.y;
+          const ny = baseY + _hitNormal.y;
           const nz = z + _hitNormal.z;
           if (nx < -GRID_HALF || nx >= GRID_HALF || nz < -GRID_HALF || nz >= GRID_HALF || ny < 0 || ny > MAX_HEIGHT) {
             return null;
@@ -992,7 +1018,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           if (_hitNormal.y < -0.5) {
             half = 'top';
           } else if (Math.abs(_hitNormal.y) < 0.5) {
-            const localY = hit.point.y - y;
+            const localY = hit.point.y - baseY;
             if (localY >= 0.5) half = 'top';
           }
           const vertical = getEffectiveVertical(_hitNormal.y);
@@ -1053,12 +1079,26 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
       const [x, y, z] = target.coord;
       const key = makeBlockKey(x, y, z);
-      const sig = `${key}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${propsRef.current.mode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}`;
+      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${propsRef.current.mode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}`;
       if (sig === lastHoverSig) return;
       lastHoverSig = sig;
 
       indicatorGroup.position.set(x, y + 0.5, z);
       indicatorGroup.visible = true;
+
+      if (propsRef.current.mode === 'place') {
+        const [hnx, hny, hnz] = target.ctx.normal;
+        attachFace.visible = true;
+        attachFace.position.set(-hnx * 0.495, -hny * 0.495, -hnz * 0.495);
+        if (hny > 0.5) attachFace.rotation.set(-Math.PI / 2, 0, 0);
+        else if (hny < -0.5) attachFace.rotation.set(Math.PI / 2, 0, 0);
+        else if (hnx > 0.5) attachFace.rotation.set(0, Math.PI / 2, 0);
+        else if (hnx < -0.5) attachFace.rotation.set(0, -Math.PI / 2, 0);
+        else if (hnz > 0.5) attachFace.rotation.set(0, 0, 0);
+        else attachFace.rotation.set(0, Math.PI, 0);
+      } else {
+        attachFace.visible = false;
+      }
 
       lastHalf = target.ctx.half;
       lastVertical = target.ctx.vertical;
@@ -1102,6 +1142,9 @@ export const BuilderViewport = memo(function BuilderViewport({
     let lastHoverTime = 0;
     let lastPointerX = -999;
     let lastPointerY = -999;
+    let lastClientX = 0;
+    let lastClientY = 0;
+    let pointerInsideCanvas = false;
 
     const onPointerDown = (e: PointerEvent) => {
       activePointers.add(e.pointerId);
@@ -1115,10 +1158,16 @@ export const BuilderViewport = memo(function BuilderViewport({
       downX = e.clientX;
       downY = e.clientY;
       downButton = e.button;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+      pointerInsideCanvas = e.pointerType !== 'touch';
     };
 
     const onPointerMove = (e: PointerEvent) => {
       if (e.pointerType === 'touch' || activePointers.size > 1 || e.buttons !== 0 || camTransition !== null) return;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+      pointerInsideCanvas = true;
       if (Math.abs(e.clientX - lastPointerX) < 2 && Math.abs(e.clientY - lastPointerY) < 2) return;
       const now = performance.now();
       if (now - lastHoverTime < 36) return;
@@ -1143,6 +1192,9 @@ export const BuilderViewport = memo(function BuilderViewport({
       pointerActive = false;
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
       if (dist > 7) return;
+      lastClientX = e.clientX;
+      lastClientY = e.clientY;
+      if (e.pointerType !== 'touch') pointerInsideCanvas = true;
 
       const {
         mode: curMode,
@@ -1187,7 +1239,16 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
     };
 
-    const onPointerLeave = () => applyHover(null);
+    refreshHoverAfterSync = () => {
+      if (!pointerInsideCanvas || activePointers.size > 0 || camTransition !== null) return;
+      lastHoverSig = '';
+      applyHover(computeTargetCoord(lastClientX, lastClientY));
+    };
+
+    const onPointerLeave = () => {
+      pointerInsideCanvas = false;
+      applyHover(null);
+    };
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
     const onContextLost = (e: Event) => {
       e.preventDefault();
@@ -1280,6 +1341,8 @@ export const BuilderViewport = memo(function BuilderViewport({
       indicatorLineMat.dispose();
       indicatorFillGeo.dispose();
       indicatorFillMat.dispose();
+      attachFaceGeo.dispose();
+      attachFaceMat.dispose();
       arrowGeo.dispose();
       arrowMat.dispose();
       stairPrevSlabGeo.dispose();
