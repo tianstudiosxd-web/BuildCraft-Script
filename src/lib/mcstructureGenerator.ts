@@ -83,11 +83,13 @@ function parseSpecToBedrock(rawSpec: string): {
   const wallMatch = rawSpec.match(/wall=(floor|ceiling|north|east|south|west)/);
   const halfMatch = rawSpec.match(/half=(bottom|top)/);
   const axisMatch = rawSpec.match(/axis=(x|y|z)/);
+  const openMatch = rawSpec.match(/open=(true|false)/);
 
   const facing = facingMatch ? facingMatch[1] : 'north';
   const wall = wallMatch ? wallMatch[1] : 'floor';
   const half = halfMatch ? halfMatch[1] : 'bottom';
   const axis = axisMatch ? axisMatch[1] : null;
+  const open = openMatch ? openMatch[1] === 'true' : false;
 
   if (rawBaseId === 'minecraft:tripwire') {
     return {
@@ -215,6 +217,7 @@ function parseSpecToBedrock(rawSpec: string): {
         states: {
           direction: nbtInt(DIR_MAP[facing] ?? 3),
           upside_down_bit: nbtByte(half === 'top'),
+          open_bit: nbtByte(open),
         },
         version: BEDROCK_BLOCK_VERSION,
       },

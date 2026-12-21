@@ -246,10 +246,12 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   const wallMatch = spec.match(/wall=(floor|ceiling|north|east|south|west)/);
   const halfMatch = spec.match(/half=(bottom|top)/);
   const axisMatch = spec.match(/axis=(x|y|z)/);
+  const openMatch = spec.match(/open=(true|false)/);
   const facing = facingMatch ? facingMatch[1] : "north";
   const wall = wallMatch ? wallMatch[1] : "floor";
   const half = halfMatch ? halfMatch[1] : "bottom";
   const axis = axisMatch ? axisMatch[1] : null;
+  const open = openMatch ? openMatch[1] === "true" : false;
 
   const dirMap = { north: 3, south: 2, west: 1, east: 0 };
   const doorDirMap = { east: 0, south: 1, west: 2, north: 3 };
@@ -316,6 +318,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       block.setPermutation(BlockPermutation.resolve(baseId, {
         direction: dirMap[facing] ?? 3,
         upside_down_bit: half === "top",
+        open_bit: open,
       }));
       return;
     }

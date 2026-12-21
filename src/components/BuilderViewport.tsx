@@ -11,6 +11,8 @@ import {
   facingToRotationY,
   getBlockConnectMap,
   isAxisRotatableId,
+  isChestBlockId,
+  isTrapdoorBlockId,
   parseBlockSpec,
   updateBlockConnectForKeys,
   type BlockAxis,
@@ -49,6 +51,7 @@ interface BuilderViewportProps {
   onToggleSelect: (key: string) => void;
   onRotateBlock: (key: string) => void;
   onPasteAt: (x: number, y: number, z: number) => void;
+  onInteractBlock?: (blockKey: string, undoPlacedKey?: string | null) => void;
   onHoverCoordChange?: (coord: [number, number, number] | null) => void;
   showFps: boolean;
   showGrid: boolean;
@@ -93,6 +96,7 @@ export const BuilderViewport = memo(function BuilderViewport({
   onToggleSelect,
   onRotateBlock,
   onPasteAt,
+  onInteractBlock,
   onHoverCoordChange,
   showFps,
   showGrid,
@@ -121,6 +125,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     onToggleSelect,
     onRotateBlock,
     onPasteAt,
+    onInteractBlock,
     onHoverCoordChange,
     showGrid,
   });
@@ -139,6 +144,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     onToggleSelect,
     onRotateBlock,
     onPasteAt,
+    onInteractBlock,
     onHoverCoordChange,
     showGrid,
   };
@@ -1184,6 +1190,10 @@ export const BuilderViewport = memo(function BuilderViewport({
       if (activePointers.size === 0) multiTouchUsed = false;
     };
 
+    let lastTapTime = 0;
+    let lastTapHitKey: string | null = null;
+    let lastTapPlacedKey: string | null = null;
+
     const onPointerUp = (e: PointerEvent) => {
       activePointers.delete(e.pointerId);
       const wasMultiTouch = multiTouchUsed;
@@ -1197,12 +1207,14 @@ export const BuilderViewport = memo(function BuilderViewport({
       if (e.pointerType !== 'touch') pointerInsideCanvas = true;
 
       const {
+        blocks: curBlocks,
         mode: curMode,
         onPlaceBlock: placeFn,
         onDeleteBlock: delFn,
         onToggleSelect: selFn,
         onRotateBlock: rotFn,
         onPasteAt: pasteFn,
+        onInteractBlock: interactFn,
       } = propsRef.current;
 
       if (downButton === 2) {
@@ -1226,16 +1238,60 @@ export const BuilderViewport = memo(function BuilderViewport({
       applyHover(target);
 
       const [x, y, z] = target.coord;
+      const now = performance.now();
+      const rawHitKey = target.hitBlockKey;
+      const rawHitId = rawHitKey ? curBlocks[rawHitKey] : undefined;
+      const isInteractable = Boolean(
+        rawHitId && (isTrapdoorBlockId(rawHitId) || isChestBlockId(rawHitId)),
+      );
+
+      if (
+        interactFn &&
+        isInteractable &&
+        rawHitKey &&
+        curMode !== 'delete' &&
+        lastTapHitKey === rawHitKey &&
+        now - lastTapTime < 360
+      ) {
+        const undoKey = lastTapPlacedKey;
+        lastTapTime = 0;
+        lastTapHitKey = null;
+        lastTapPlacedKey = null;
+        interactFn(rawHitKey, undoKey);
+        return;
+      }
+
       if (curMode === 'place') {
+        const placedKey = makeBlockKey(x, y, z);
+        const existedBefore = Boolean(curBlocks[placedKey]);
+        lastTapTime = now;
+        lastTapHitKey = rawHitKey;
+        lastTapPlacedKey = !existedBefore ? placedKey : null;
         placeFn(x, y, z, target.ctx);
-      } else if (curMode === 'delete' && target.hitBlockKey) {
+      } else if (curMode === 'delete' && rawHitKey) {
+        lastTapTime = 0;
+        lastTapHitKey = null;
+        lastTapPlacedKey = null;
         delFn(x, y, z);
-      } else if (curMode === 'select' && target.hitBlockKey) {
-        selFn(target.hitBlockKey);
-      } else if (curMode === 'rotate' && target.hitBlockKey) {
-        rotFn(target.hitBlockKey);
+      } else if (curMode === 'select' && rawHitKey) {
+        lastTapTime = now;
+        lastTapHitKey = rawHitKey;
+        lastTapPlacedKey = null;
+        selFn(rawHitKey);
+      } else if (curMode === 'rotate' && rawHitKey) {
+        lastTapTime = now;
+        lastTapHitKey = rawHitKey;
+        lastTapPlacedKey = null;
+        rotFn(rawHitKey);
       } else if (curMode === 'paste') {
+        lastTapTime = 0;
+        lastTapHitKey = null;
+        lastTapPlacedKey = null;
         pasteFn(x, y, z);
+      } else {
+        lastTapTime = 0;
+        lastTapHitKey = null;
+        lastTapPlacedKey = null;
       }
     };
 

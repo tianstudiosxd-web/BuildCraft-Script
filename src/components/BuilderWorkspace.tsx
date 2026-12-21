@@ -22,16 +22,21 @@ import { BlockPalette } from './BlockPalette';
 import { CodePanel } from './CodePanel';
 import { CreateNewModal } from './CreateNewModal';
 import { ProjectsModal } from './ProjectsModal';
+import { ChestInventoryModal } from './ChestInventoryModal';
 import {
   BLOCK_MAP,
   facingToBedOffset,
   formatBlockSpec,
+  getChestGroupInfo,
   isAxisRotatableId,
   isBedBlockId,
+  isChestBlockId,
+  isTrapdoorBlockId,
   normalToWallMount,
   parseBlockSpec,
   rotateBlockSpecCW,
   rotateBlockSpecHorizontalCW,
+  toggleTrapdoorOpen,
   type BlockFacing,
   type BlockVertical,
   type BlockWallMount,
@@ -42,6 +47,7 @@ import {
   listLocalProjects,
   saveLocalProject,
   type BuilderProject,
+  type ChestSlotItem,
 } from '../lib/projects';
 import {
   downloadScriptFile,
@@ -107,6 +113,8 @@ export function BuilderWorkspace({
   const [commandName, setCommandName] = useState('my_build');
   const [scriptMode, setScriptMode] = useState<ScriptMode>('compact');
   const [blocks, setBlocks] = useState<Record<string, string>>({});
+  const [chestInventories, setChestInventories] = useState<Record<string, (ChestSlotItem | null)[]>>({});
+  const [activeChestKey, setActiveChestKey] = useState<string | null>(null);
 
   const [history, setHistory] = useState<Record<string, string>[]>([]);
   const [future, setFuture] = useState<Record<string, string>[]>([]);
@@ -551,6 +559,58 @@ export function BuilderWorkspace({
     );
   }, []);
 
+  const handleInteractBlock = useCallback(
+    (blockKey: string, undoPlacedKey?: string | null) => {
+      const current = blocksRef.current[blockKey];
+      if (!current) return;
+
+      if (isTrapdoorBlockId(current)) {
+        const toggled = toggleTrapdoorOpen(current);
+        commitBlocks((prev) => {
+          const next = { ...prev };
+          if (undoPlacedKey && undoPlacedKey !== blockKey) {
+            delete next[undoPlacedKey];
+          }
+          if (next[blockKey]) next[blockKey] = toggled;
+          return next;
+        });
+        const isOpen = parseBlockSpec(toggled).open;
+        showToast(isOpen ? 'Trapdoor opened.' : 'Trapdoor closed.');
+        return;
+      }
+
+      if (isChestBlockId(current)) {
+        if (undoPlacedKey && undoPlacedKey !== blockKey) {
+          commitBlocks((prev) => {
+            if (!(undoPlacedKey in prev)) return prev;
+            const next = { ...prev };
+            delete next[undoPlacedKey];
+            return next;
+          });
+        }
+        setActiveChestKey(blockKey);
+      }
+    },
+    [commitBlocks, showToast],
+  );
+
+  const activeChestInfo = useMemo(() => {
+    if (!activeChestKey) return null;
+    return getChestGroupInfo(blocks, activeChestKey);
+  }, [activeChestKey, blocks]);
+
+  const handleChestItemsChange = useCallback(
+    (nextItems: (ChestSlotItem | null)[]) => {
+      if (!activeChestInfo) return;
+      setChestInventories((prev) => ({
+        ...prev,
+        [activeChestInfo.canonicalKey]: nextItems,
+      }));
+      setSaveState('dirty');
+    },
+    [activeChestInfo],
+  );
+
   const buildClipboardFromKeys = useCallback(
     (keys: string[]): BlockEntry[] => {
       const raw: BlockEntry[] = [];
@@ -716,6 +776,7 @@ export function BuilderWorkspace({
       id: projectId,
       title,
       blocks,
+      chestInventories,
       scriptMode,
       commandName: sanitizeCommandName(commandName),
       updatedAt: Date.now(),
@@ -731,7 +792,7 @@ export function BuilderWorkspace({
       setSaveState('dirty');
       showToast(error instanceof Error ? error.message.slice(0, 80) : 'Failed to save project.');
     }
-  }, [blocks, commandName, projectId, scriptMode, showToast, title]);
+  }, [blocks, chestInventories, commandName, projectId, scriptMode, showToast, title]);
 
   const saveTimerRef = useRef<number | null>(null);
   const saveIdleRef = useRef<number | null>(null);
@@ -824,6 +885,8 @@ export function BuilderWorkspace({
     setTitle(cleanTitle);
     setCommandName(sanitizeCommandName(cleanTitle) || 'my_build');
     setBlocks({});
+    setChestInventories({});
+    setActiveChestKey(null);
     setHistory([]);
     setFuture([]);
     setSelectedKeys([]);
@@ -840,6 +903,8 @@ export function BuilderWorkspace({
     setCommandName(proj.commandName);
     setScriptMode(proj.scriptMode);
     setBlocks(proj.blocks);
+    setChestInventories(proj.chestInventories ?? {});
+    setActiveChestKey(null);
     setHistory([]);
     setFuture([]);
     setSelectedKeys([]);
@@ -860,7 +925,7 @@ export function BuilderWorkspace({
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (startMenuOpen || projectsOpen) return;
+      if (startMenuOpen || projectsOpen || activeChestKey !== null) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
@@ -914,6 +979,7 @@ export function BuilderWorkspace({
     handleRotateSelected,
     projectsOpen,
     startMenuOpen,
+    activeChestKey,
   ]);
 
   const startResize = (
@@ -1301,6 +1367,7 @@ export function BuilderWorkspace({
                   onToggleSelect={handleToggleSelect}
                   onRotateBlock={handleRotateBlock}
                   onPasteAt={handlePasteAt}
+                  onInteractBlock={handleInteractBlock}
                   onHoverCoordChange={handleHoverCoordChange}
                   showFps={showFps}
                   showGrid={showGrid}
@@ -1414,6 +1481,7 @@ export function BuilderWorkspace({
                 onToggleSelect={handleToggleSelect}
                 onRotateBlock={handleRotateBlock}
                 onPasteAt={handlePasteAt}
+                onInteractBlock={handleInteractBlock}
                 onHoverCoordChange={handleHoverCoordChange}
                 showFps={showFps}
                 showGrid={showGrid}
@@ -1532,6 +1600,20 @@ export function BuilderWorkspace({
               }
             : undefined
         }
+      />
+
+      <ChestInventoryModal
+        open={Boolean(activeChestInfo)}
+        chestTitle={activeChestInfo?.chestTitle ?? 'Chest'}
+        chestKind={activeChestInfo?.chestKind ?? 'normal'}
+        slotCount={activeChestInfo?.slots ?? 27}
+        items={
+          activeChestInfo
+            ? chestInventories[activeChestInfo.canonicalKey] ?? []
+            : []
+        }
+        onChangeItems={handleChestItemsChange}
+        onClose={() => setActiveChestKey(null)}
       />
     </div>
   );

@@ -94,6 +94,7 @@ export interface BlockSpec {
   half: BlockHalf;
   vertical: BlockVertical;
   axis: BlockAxis;
+  open?: boolean;
 }
 
 export interface BlockDefinition {
@@ -629,14 +630,15 @@ function normalizeDirectionFlags(def: BlockDefinition): BlockDefinition {
     return next;
   }
 
-  // Wall + floor + ceiling mountable (rods & amethyst crystals)
+  // Wall + floor + ceiling mountable (rods, amethyst crystals, and ALL buttons)
   if (
     s === 'lightning_rod' ||
     s === 'end_rod' ||
     s === 'small_amethyst_bud' ||
     s === 'medium_amethyst_bud' ||
     s === 'large_amethyst_bud' ||
-    s === 'amethyst_cluster'
+    s === 'amethyst_cluster' ||
+    s.endsWith('_button')
   ) {
     next.wallMountable = true;
     next.ceilingMountable = true;
@@ -730,7 +732,7 @@ export function parseBlockSpec(rawId: string): BlockSpec {
       : isHopperId(rawId)
       ? 'down'
       : 'none';
-    return { baseId: rawId, facing: 'north', wall: 'floor', half: 'bottom', vertical: defaultVertical, axis: 'y' };
+    return { baseId: rawId, facing: 'north', wall: 'floor', half: 'bottom', vertical: defaultVertical, axis: 'y', open: false };
   }
   const baseId = rawId.slice(0, bracketIdx);
   const meta = rawId.slice(bracketIdx + 1, rawId.lastIndexOf(']'));
@@ -738,6 +740,7 @@ export function parseBlockSpec(rawId: string): BlockSpec {
   const wallMatch = meta.match(/wall=(floor|ceiling|north|east|south|west)/);
   const halfMatch = meta.match(/half=(bottom|top)/);
   const axisMatch = meta.match(/axis=(x|y|z)/);
+  const openMatch = meta.match(/open=(true|false)/);
 
   const rawFacing = facingMatch ? facingMatch[1] : null;
   const vertical: BlockVertical =
@@ -758,6 +761,7 @@ export function parseBlockSpec(rawId: string): BlockSpec {
     half: (halfMatch ? halfMatch[1] : 'bottom') as BlockHalf,
     vertical,
     axis: (axisMatch ? axisMatch[1] : 'y') as BlockAxis,
+    open: openMatch ? openMatch[1] === 'true' : false,
   };
 }
 
@@ -768,6 +772,7 @@ export function formatBlockSpec(
   half: BlockHalf = 'bottom',
   vertical: BlockVertical = 'none',
   axis: BlockAxis = 'y',
+  open = false,
 ): string {
   const def = BLOCK_MAP.get(baseId);
   if (isAxisRotatableId(baseId)) {
@@ -782,7 +787,7 @@ export function formatBlockSpec(
     if (vertical === 'down') return `${baseId}[facing=down]`;
     return `${baseId}[facing=${facing}]`;
   }
-  if (isLeverId(baseId)) {
+  if (isLeverId(baseId) || def?.shape === 'button') {
     const isEW = facing === 'east' || facing === 'west';
     if (wall === 'floor') {
       return isEW ? `${baseId}[facing=east]` : baseId;
@@ -801,13 +806,33 @@ export function formatBlockSpec(
   if (def?.verticalRotatable && vertical !== 'none') {
     return `${baseId}[facing=${vertical}]`;
   }
-  if ((def?.shape === 'stairs' || def?.shape === 'slab' || def?.shape === 'trapdoor') && half === 'top') {
+  if (def?.shape === 'trapdoor') {
+    const parts: string[] = [];
+    if (facing !== 'north' || half === 'top' || open) {
+      parts.push(`facing=${facing}`);
+    }
+    if (half === 'top') parts.push('half=top');
+    if (open) parts.push('open=true');
+    return parts.length > 0 ? `${baseId}[${parts.join(',')}]` : baseId;
+  }
+  if ((def?.shape === 'stairs' || def?.shape === 'slab') && half === 'top') {
     return `${baseId}[facing=${facing},half=top]`;
   }
   if (def?.rotatable && facing !== 'north') {
     return `${baseId}[facing=${facing}]`;
   }
   return baseId;
+}
+
+export function isTrapdoorBlockId(rawId: string): boolean {
+  const { baseId } = parseBlockSpec(rawId);
+  return BLOCK_MAP.get(baseId)?.shape === 'trapdoor';
+}
+
+export function toggleTrapdoorOpen(rawId: string): string {
+  const spec = parseBlockSpec(rawId);
+  if (BLOCK_MAP.get(spec.baseId)?.shape !== 'trapdoor') return rawId;
+  return formatBlockSpec(spec.baseId, spec.facing, spec.wall, spec.half, spec.vertical, spec.axis, !spec.open);
 }
 
 /**
@@ -823,7 +848,7 @@ export function rotateBlockSpecCW(
   blocks?: Record<string, string>,
   key?: string,
 ): string {
-  const { baseId, facing, wall, half, vertical, axis } = parseBlockSpec(rawId);
+  const { baseId, facing, wall, half, vertical, axis, open } = parseBlockSpec(rawId);
   const def = BLOCK_MAP.get(baseId);
   if (!def) return rawId;
 
@@ -857,7 +882,7 @@ export function rotateBlockSpecCW(
     }
     return formatBlockSpec(baseId, 'north', wall, half, 'down', axis);
   }
-  if (isLeverId(baseId)) {
+  if (isLeverId(baseId) || def.shape === 'button') {
     const isEW = facing === 'east' || facing === 'west';
     if (wall === 'floor') {
       return isEW ? `${baseId}[wall=north]` : `${baseId}[facing=east]`;
@@ -889,9 +914,9 @@ export function rotateBlockSpecCW(
   if (def.shape === 'stairs' || def.shape === 'trapdoor') {
     const idx = FACING_CYCLE.indexOf(facing);
     if (idx < 3) {
-      return formatBlockSpec(baseId, FACING_CYCLE[idx + 1], wall, half);
+      return formatBlockSpec(baseId, FACING_CYCLE[idx + 1], wall, half, vertical, axis, open);
     }
-    return formatBlockSpec(baseId, 'north', wall, half === 'bottom' ? 'top' : 'bottom');
+    return formatBlockSpec(baseId, 'north', wall, half === 'bottom' ? 'top' : 'bottom', vertical, axis, open);
   }
   if (def.verticalRotatable) {
     if (vertical === 'up') return formatBlockSpec(baseId, 'north', wall, 'bottom', 'down');
@@ -917,7 +942,7 @@ export function rotateBlockSpecCW(
  * ideal for rotating an entire copied structure before pasting.
  */
 export function rotateBlockSpecHorizontalCW(rawId: string): string {
-  const { baseId, facing, wall, half, vertical, axis } = parseBlockSpec(rawId);
+  const { baseId, facing, wall, half, vertical, axis, open } = parseBlockSpec(rawId);
   const def = BLOCK_MAP.get(baseId);
   if (!def) return rawId;
 
@@ -940,7 +965,7 @@ export function rotateBlockSpecHorizontalCW(rawId: string): string {
     return formatBlockSpec(baseId, nextFacing, wall, half, 'none', axis);
   }
 
-  if (isLeverId(baseId)) {
+  if (isLeverId(baseId) || def.shape === 'button') {
     const isEW = facing === 'east' || facing === 'west';
     if (wall === 'floor') return isEW ? baseId : `${baseId}[facing=east]`;
     if (wall === 'ceiling') return isEW ? `${baseId}[wall=ceiling]` : `${baseId}[wall=ceiling,facing=east]`;
@@ -963,7 +988,7 @@ export function rotateBlockSpecHorizontalCW(rawId: string): string {
   }
 
   if (def.shape === 'stairs' || def.shape === 'trapdoor') {
-    return formatBlockSpec(baseId, nextFacing, wall, half, vertical, axis);
+    return formatBlockSpec(baseId, nextFacing, wall, half, vertical, axis, open);
   }
 
   if (def.verticalRotatable) {
@@ -1040,15 +1065,25 @@ export function isChestBlockId(rawId: string): boolean {
  * Deterministically pairs adjacent chests that share the exact same facing along their
  * local left/right axis into Minecraft double (large) chests.
  */
+export interface ChestGroupInfo {
+  canonicalKey: string;
+  partnerKey: string | null;
+  isDouble: boolean;
+  slots: 27 | 54;
+  chestKind: 'normal' | 'trapped' | 'copper' | 'ender';
+  chestTitle: string;
+}
+
 export function getChestPartnerMap(blocks: Record<string, string>): Map<string, ChestConnect> {
   const result = new Map<string, ChestConnect>();
-  const chests: Array<{ key: string; x: number; y: number; z: number; facing: BlockFacing }> = [];
+  const chests: Array<{ key: string; baseId: string; x: number; y: number; z: number; facing: BlockFacing }> = [];
 
   for (const [key, rawId] of Object.entries(blocks)) {
     const spec = parseBlockSpec(rawId);
     if (BLOCK_MAP.get(spec.baseId)?.shape !== 'chest') continue;
+    if (spec.baseId === 'minecraft:ender_chest') continue;
     const [x, y, z] = key.split(',').map(Number);
-    chests.push({ key, x: x || 0, y: y || 0, z: z || 0, facing: spec.facing });
+    chests.push({ key, baseId: spec.baseId, x: x || 0, y: y || 0, z: z || 0, facing: spec.facing });
   }
 
   chests.sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x);
@@ -1059,20 +1094,85 @@ export function getChestPartnerMap(blocks: Record<string, string>): Map<string, 
     const [px, pz] = chestLocalPosXOffset(c.facing);
     const posKey = `${c.x + px},${c.y},${c.z + pz}`;
     const posPartner = byKey.get(posKey);
-    if (posPartner && posPartner.facing === c.facing && !result.has(posKey)) {
+    if (posPartner && posPartner.baseId === c.baseId && posPartner.facing === c.facing && !result.has(posKey)) {
       result.set(c.key, 'posX');
       result.set(posKey, 'negX');
       continue;
     }
     const negKey = `${c.x - px},${c.y},${c.z - pz}`;
     const negPartner = byKey.get(negKey);
-    if (negPartner && negPartner.facing === c.facing && !result.has(negKey)) {
+    if (negPartner && negPartner.baseId === c.baseId && negPartner.facing === c.facing && !result.has(negKey)) {
       result.set(c.key, 'negX');
       result.set(negKey, 'posX');
     }
   }
 
   return result;
+}
+
+export function getChestGroupInfo(blocks: Record<string, string>, key: string): ChestGroupInfo | null {
+  const rawId = blocks[key];
+  if (!rawId) return null;
+  const spec = parseBlockSpec(rawId);
+  if (BLOCK_MAP.get(spec.baseId)?.shape !== 'chest') return null;
+
+  const shortId = spec.baseId.replace(/^minecraft:/, '');
+  const chestKind: ChestGroupInfo['chestKind'] =
+    shortId === 'ender_chest'
+      ? 'ender'
+      : shortId === 'copper_chest'
+      ? 'copper'
+      : shortId === 'trapped_chest'
+      ? 'trapped'
+      : 'normal';
+
+  const baseTitle =
+    chestKind === 'ender'
+      ? 'Ender Chest'
+      : chestKind === 'copper'
+      ? 'Copper Chest'
+      : chestKind === 'trapped'
+      ? 'Trapped Chest'
+      : 'Chest';
+
+  if (chestKind === 'ender') {
+    return {
+      canonicalKey: key,
+      partnerKey: null,
+      isDouble: false,
+      slots: 27,
+      chestKind,
+      chestTitle: baseTitle,
+    };
+  }
+
+  const partnerMap = getChestPartnerMap(blocks);
+  const conn = partnerMap.get(key) ?? 'none';
+  if (conn === 'none') {
+    return {
+      canonicalKey: key,
+      partnerKey: null,
+      isDouble: false,
+      slots: 27,
+      chestKind,
+      chestTitle: baseTitle,
+    };
+  }
+
+  const [x, y, z] = key.split(',').map(Number);
+  const [px, pz] = chestLocalPosXOffset(spec.facing);
+  const dir = conn === 'posX' ? 1 : -1;
+  const partnerKey = `${(x || 0) + dir * px},${y || 0},${(z || 0) + dir * pz}`;
+  const canonicalKey = conn === 'posX' ? key : partnerKey;
+
+  return {
+    canonicalKey,
+    partnerKey,
+    isDouble: true,
+    slots: 54,
+    chestKind,
+    chestTitle: `Large ${baseTitle}`,
+  };
 }
 
 export type StairShape = 'straight' | 'inner_left' | 'inner_right' | 'outer_left' | 'outer_right';
@@ -2919,7 +3019,7 @@ const SHARED_DOOR_SLAB_GEO = (() => {
   return g;
 })();
 const SHARED_DOOR_PROXY_GEO = new THREE.BoxGeometry(1, 2, 1);
-const SHARED_BUTTON_GEO = makeScaledBox(0.38, 0.14, 0.26);
+const SHARED_BUTTON_GEO = makeScaledBox(6 / 16, 2 / 16, 4 / 16);
 const SHARED_PLATE_GEO = makeScaledBox(0.88, 0.08, 0.88);
 const SHARED_LEVER_BASE_GEO = new THREE.BoxGeometry(0.38, 0.18, 0.48);
 const SHARED_LEVER_ROD_GEO = new THREE.BoxGeometry(0.12, 0.62, 0.12);
@@ -3028,8 +3128,20 @@ const SHARED_PROXY_MAT = new THREE.MeshBasicMaterial({
   colorWrite: false,
 });
 
-const SHARED_AZALEA_CANOPY_GEO = new THREE.BoxGeometry(1, 0.75, 1);
-const SHARED_AZALEA_STEM_GEO = new THREE.PlaneGeometry(0.75, 0.5);
+// Exact official Minecraft template_azalea.json geometries
+const SHARED_AZALEA_TOP_GEO = new THREE.PlaneGeometry(1, 1);
+const SHARED_AZALEA_SIDE_GEO = (() => {
+  const g = new THREE.PlaneGeometry(1, 11 / 16);
+  // Official UV [0, 0, 16, 11] — top 11px of the 16px azalea_side texture
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  uv.setXY(0, 0, 1);
+  uv.setXY(1, 1, 1);
+  uv.setXY(2, 0, 5 / 16);
+  uv.setXY(3, 1, 5 / 16);
+  uv.needsUpdate = true;
+  return g;
+})();
+const SHARED_AZALEA_STEM_GEO = new THREE.PlaneGeometry(Math.SQRT2 * 0.99, 15.9 / 16);
 const SHARED_GROUND_OVERLAY_GEO = new THREE.PlaneGeometry(1, 1);
 const SHARED_REDSTONE_SIDE_GEO = (() => {
   const g = new THREE.PlaneGeometry(1, 0.5);
@@ -3845,7 +3957,7 @@ export function buildBlockObject(
       : connectOrChest;
   const chestConnect = connect.chest;
 
-  const { baseId, facing, wall, half, vertical, axis } = parseBlockSpec(rawId);
+  const { baseId, facing, wall, half, vertical, axis, open } = parseBlockSpec(rawId);
   const def = BLOCK_MAP.get(baseId) ?? BLOCK_CATALOG[0];
   const shape = def.shape ?? 'cube';
 
@@ -4114,28 +4226,37 @@ export function buildBlockObject(
     visual.add(torchPivot);
   } else if (shape === 'button') {
     const btnMat = getBlockMaterial(baseId, maxAnisotropy);
+    const btnPivot = new THREE.Group();
     const btn = new THREE.Mesh(SHARED_BUTTON_GEO, btnMat);
     btn.castShadow = castShadow;
+    btn.receiveShadow = castShadow;
+    btnPivot.add(btn);
+
+    const isEW = facing === 'east' || facing === 'west';
+    const inset = 0.5 - 1 / 16; // Exact 2px thick button resting flush against the surface
     if (wall === 'floor') {
-      btn.position.set(0, -0.43, 0);
+      btnPivot.position.set(0, -inset, 0);
+      if (isEW) btnPivot.rotation.y = Math.PI / 2;
     } else if (wall === 'ceiling') {
-      btn.position.set(0, 0.43, 0);
+      btnPivot.position.set(0, inset, 0);
+      btn.rotation.x = Math.PI;
+      if (isEW) btnPivot.rotation.y = Math.PI / 2;
     } else if (wall === 'east') {
-      btn.position.set(-0.43, 0, 0);
-      btn.rotation.z = -Math.PI / 2;
-      btn.rotation.y = Math.PI / 2;
+      btnPivot.position.set(-inset, 0, 0);
+      btnPivot.rotation.y = Math.PI / 2;
+      btn.rotation.x = Math.PI / 2;
     } else if (wall === 'west') {
-      btn.position.set(0.43, 0, 0);
-      btn.rotation.z = Math.PI / 2;
-      btn.rotation.y = Math.PI / 2;
+      btnPivot.position.set(inset, 0, 0);
+      btnPivot.rotation.y = -Math.PI / 2;
+      btn.rotation.x = Math.PI / 2;
     } else if (wall === 'south') {
-      btn.position.set(0, 0, -0.43);
+      btnPivot.position.set(0, 0, -inset);
       btn.rotation.x = Math.PI / 2;
     } else if (wall === 'north') {
-      btn.position.set(0, 0, 0.43);
+      btnPivot.position.set(0, 0, inset);
       btn.rotation.x = -Math.PI / 2;
     }
-    visual.add(btn);
+    visual.add(btnPivot);
   } else if (shape === 'pressure_plate') {
     const mat = getBlockMaterial(baseId, maxAnisotropy);
     const plate = new THREE.Mesh(SHARED_PLATE_GEO, mat);
@@ -4695,7 +4816,13 @@ export function buildBlockObject(
     visual.rotation.y = facingToRotationY(facing);
     const mat = getBlockMaterial(baseId, maxAnisotropy);
     const panel = new THREE.Mesh(SHARED_TRAPDOOR_GEO, mat);
-    panel.position.set(0, half === 'top' ? 0.5 - 3 / 32 : -0.5 + 3 / 32, 0);
+    if (open) {
+      // Exact official Minecraft template_orientable_trapdoor_open.json: vertical against +Z hinge edge
+      panel.rotation.x = Math.PI / 2;
+      panel.position.set(0, 0, 0.5 - 3 / 32);
+    } else {
+      panel.position.set(0, half === 'top' ? 0.5 - 3 / 32 : -0.5 + 3 / 32, 0);
+    }
     panel.castShadow = castShadow;
     panel.receiveShadow = castShadow;
     visual.add(panel);
@@ -4813,21 +4940,59 @@ export function buildBlockObject(
   } else if (shape === 'cross') {
     const shortId = baseId.replace(/^minecraft:/, '');
     if (shortId === 'azalea' || shortId === 'flowering_azalea') {
-      // Authentic Minecraft azalea bush: top bushy canopy + cutout stem underneath
-      const sideMat = getNamedCutoutMaterial(shortId === 'flowering_azalea' ? 'flowering_azalea_side' : 'azalea_side', maxAnisotropy);
-      const topMat = getNamedCutoutMaterial(shortId === 'flowering_azalea' ? 'flowering_azalea_top' : 'azalea_top', maxAnisotropy);
+      // Exact official Minecraft template_azalea.json: open canopy lid + 4 hanging 11px side skirts + crossed inner stem
+      const sideMat = getNamedCutoutMaterial(
+        shortId === 'flowering_azalea' ? 'flowering_azalea_side' : 'azalea_side',
+        maxAnisotropy,
+      );
+      const topMat = getNamedCutoutMaterial(
+        shortId === 'flowering_azalea' ? 'flowering_azalea_top' : 'azalea_top',
+        maxAnisotropy,
+      );
       const stemMat = getNamedCutoutMaterial('azalea_plant', maxAnisotropy);
-      const canopy = new THREE.Mesh(SHARED_AZALEA_CANOPY_GEO, [sideMat, sideMat, topMat, topMat, sideMat, sideMat]);
-      canopy.position.set(0, 0.125, 0);
-      canopy.castShadow = castShadow;
-      canopy.receiveShadow = castShadow;
+
+      const topPlane = new THREE.Mesh(SHARED_AZALEA_TOP_GEO, topMat);
+      topPlane.rotation.x = -Math.PI / 2;
+      topPlane.position.set(0, 0.5, 0);
+      topPlane.castShadow = castShadow;
+      topPlane.receiveShadow = castShadow;
+
+      const sideY = -0.5 + (5 + 16) / 32; // y = 5..16 px
+      const sideEdge = 0.5 - 0.001;
+      const sideN = new THREE.Mesh(SHARED_AZALEA_SIDE_GEO, sideMat);
+      sideN.position.set(0, sideY, -sideEdge);
+      sideN.castShadow = castShadow;
+      sideN.receiveShadow = castShadow;
+
+      const sideS = new THREE.Mesh(SHARED_AZALEA_SIDE_GEO, sideMat);
+      sideS.position.set(0, sideY, sideEdge);
+      sideS.rotation.y = Math.PI;
+      sideS.castShadow = castShadow;
+      sideS.receiveShadow = castShadow;
+
+      const sideW = new THREE.Mesh(SHARED_AZALEA_SIDE_GEO, sideMat);
+      sideW.position.set(-sideEdge, sideY, 0);
+      sideW.rotation.y = Math.PI / 2;
+      sideW.castShadow = castShadow;
+      sideW.receiveShadow = castShadow;
+
+      const sideE = new THREE.Mesh(SHARED_AZALEA_SIDE_GEO, sideMat);
+      sideE.position.set(sideEdge, sideY, 0);
+      sideE.rotation.y = -Math.PI / 2;
+      sideE.castShadow = castShadow;
+      sideE.receiveShadow = castShadow;
+
       const s1 = new THREE.Mesh(SHARED_AZALEA_STEM_GEO, stemMat);
-      s1.position.set(0, -0.25, 0);
+      s1.position.set(0, -0.5 + 15.9 / 32, 0);
       s1.rotation.y = Math.PI / 4;
+      s1.castShadow = castShadow;
+
       const s2 = new THREE.Mesh(SHARED_AZALEA_STEM_GEO, stemMat);
-      s2.position.set(0, -0.25, 0);
+      s2.position.set(0, -0.5 + 15.9 / 32, 0);
       s2.rotation.y = -Math.PI / 4;
-      visual.add(canopy, s1, s2);
+      s2.castShadow = castShadow;
+
+      visual.add(topPlane, sideN, sideS, sideW, sideE, s1, s2);
     } else if (shortId === 'fire' || shortId === 'soul_fire') {
       const mat = getNamedCutoutMaterial(shortId === 'soul_fire' ? 'soul_fire_0' : 'fire_0', maxAnisotropy, {
         emissive: true,

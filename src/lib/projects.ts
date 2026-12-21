@@ -1,9 +1,17 @@
 import { sanitizeCommandName, type ScriptMode } from './scriptGenerator';
 
+export interface ChestSlotItem {
+  id: string;
+  count: number;
+  name?: string;
+  icon?: string;
+}
+
 export interface BuilderProject {
   id: string;
   title: string;
   blocks: Record<string, string>;
+  chestInventories?: Record<string, (ChestSlotItem | null)[]>;
   scriptMode: ScriptMode;
   commandName: string;
   updatedAt: number;
