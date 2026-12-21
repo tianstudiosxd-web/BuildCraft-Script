@@ -2031,18 +2031,27 @@ function getThreeNamedTexture(texName: string, maxAnisotropy = 4): THREE.CanvasT
 function getNamedCutoutMaterial(
   texName: string,
   maxAnisotropy = 4,
-  options?: { emissive?: boolean; emissiveColor?: string; emissiveIntensity?: number; polygonOffset?: boolean },
+  options?: {
+    emissive?: boolean;
+    emissiveColor?: string;
+    emissiveIntensity?: number;
+    polygonOffset?: boolean;
+    roughness?: number;
+    metalness?: number;
+  },
 ): THREE.MeshStandardMaterial {
-  const cacheKey = `${texName}|${options?.emissive ? options.emissiveColor ?? 'w' : '0'}|${options?.polygonOffset ? '1' : '0'}`;
+  const roughness = options?.roughness ?? (options?.emissive ? 0.35 : 0.85);
+  const metalness = options?.metalness ?? 0;
+  const cacheKey = `${texName}|${options?.emissive ? options.emissiveColor ?? 'w' : '0'}|${options?.polygonOffset ? '1' : '0'}|${roughness}|${metalness}`;
   const cached = cutoutNamedMatCache.get(cacheKey);
   if (cached) return cached;
 
   const map = getThreeNamedTexture(texName, maxAnisotropy);
   const mat = new THREE.MeshStandardMaterial({
     map,
-    roughness: options?.emissive ? 0.35 : 0.85,
-    metalness: 0,
-    envMapIntensity: 0.15,
+    roughness,
+    metalness,
+    envMapIntensity: metalness > 0.4 ? 0.6 : 0.15,
     alphaTest: 0.5,
     transparent: false,
     depthWrite: true,
@@ -2210,6 +2219,7 @@ function isCutoutBlockDef(def: BlockDefinition): boolean {
     id === 'minecraft:fire' ||
     id === 'minecraft:brewing_stand' ||
     id.includes('spawner') ||
+    id.includes('vault') ||
     id.includes('coral') ||
     id.includes('vine') ||
     id.includes('pink_petals') ||
@@ -2509,7 +2519,6 @@ const SHARED_ANVIL_MID_GEO = new THREE.BoxGeometry(0.46, 0.34, 0.58);
 const SHARED_ANVIL_TOP_GEO = new THREE.BoxGeometry(0.68, 0.38, 0.96);
 const SHARED_POT_GEO = new THREE.BoxGeometry(0.4, 0.4, 0.4);
 const SHARED_CACTUS_GEO = new THREE.BoxGeometry(0.875, 1, 0.875);
-const SHARED_CAKE_GEO = new THREE.BoxGeometry(0.88, 0.5, 0.88);
 const SHARED_BANNER_POLE_GEO = new THREE.BoxGeometry(0.1, 1.5, 0.1);
 const SHARED_BANNER_CLOTH_GEO = new THREE.BoxGeometry(0.84, 1.24, 0.08);
 const SHARED_SIGN_POST_GEO = new THREE.BoxGeometry(0.12, 0.62, 0.12);
@@ -2655,8 +2664,17 @@ const SHARED_STONECUTTER_SAW_GEO = (() => {
   setPlaneUV(g, 1, 9, 15, 16);
   return g;
 })();
+const SHARED_CAKE_GEO = makeUVBox(14, 8, 14, {
+  px: [1, 8, 15, 16], nx: [1, 8, 15, 16],
+  py: [1, 1, 15, 15], ny: [1, 1, 15, 15],
+  pz: [1, 8, 15, 16], nz: [1, 8, 15, 16],
+});
 const SHARED_GRINDSTONE_LEG_GEO = new THREE.BoxGeometry(2 / 16, 7 / 16, 4 / 16);
-const SHARED_GRINDSTONE_BRACKET_GEO = new THREE.BoxGeometry(2 / 16, 6 / 16, 6 / 16);
+const SHARED_GRINDSTONE_BRACKET_GEO = makeUVBox(2, 6, 6, {
+  px: [0, 0, 6, 6], nx: [0, 0, 6, 6],
+  py: [0, 0, 2, 6], ny: [0, 0, 2, 6],
+  pz: [0, 0, 2, 6], nz: [0, 0, 2, 6],
+});
 const SHARED_GRINDSTONE_WHEEL_GEO = makeUVBox(8, 12, 12, {
   px: [0, 0, 12, 12], nx: [0, 0, 12, 12],
   py: [0, 0, 8, 12], ny: [0, 0, 8, 12],
@@ -2837,8 +2855,16 @@ const SHARED_TURTLE_EGG_GEO = makeUVBox(4, 7, 4, {
   py: [0, 0, 4, 4], ny: [0, 0, 4, 4],
   pz: [1, 4, 5, 11], nz: [1, 4, 5, 11],
 });
-const SHARED_SNIFFER_EGG_GEO = new THREE.BoxGeometry(14 / 16, 1, 12 / 16);
-const SHARED_CONDUIT_GEO = new THREE.BoxGeometry(6 / 16, 6 / 16, 6 / 16);
+const SHARED_SNIFFER_EGG_GEO = makeUVBox(14, 16, 12, {
+  px: [0, 0, 12, 16], nx: [0, 0, 12, 16],
+  py: [0, 0, 14, 12], ny: [0, 0, 14, 12],
+  pz: [0, 0, 14, 16], nz: [0, 0, 14, 16],
+});
+const SHARED_CONDUIT_GEO = makeUVBox(6, 6, 6, {
+  px: [2, 2, 14, 14], nx: [2, 2, 14, 14],
+  py: [2, 2, 14, 14], ny: [2, 2, 14, 14],
+  pz: [2, 2, 14, 14], nz: [2, 2, 14, 14],
+});
 const SHARED_DRAGON_EGG_SPECS: Array<{
   y: number;
   geo: THREE.BoxGeometry;
@@ -3012,7 +3038,9 @@ const SHARED_POT_WALL_NS_GEO = makeUVBox(4, 6, 1, {
 const SHARED_POT_DIRT_GEO = makeUVBox(4, 4, 4, {
   py: [6, 6, 10, 10], ny: [6, 12, 10, 16],
 });
-const SHARED_CACTUS_TB_GEO = new THREE.BoxGeometry(16 / 16, 16 / 16, 16 / 16);
+const SHARED_CACTUS_TB_GEO = makeUVBox(14, 16, 14, {
+  py: [1, 1, 15, 15], ny: [1, 1, 15, 15],
+});
 const SHARED_CACTUS_NS_GEO = new THREE.PlaneGeometry(1, 1);
 const SHARED_ANVIL_V_BASE_GEO = (() => {
   const g = makeUVBox(12, 4, 12, { pz: [2, 12, 14, 16], nz: [2, 12, 14, 16] });
@@ -3813,7 +3841,8 @@ export function buildBlockObject(
       base.position.set(0, -0.25, 0);
       base.castShadow = castShadow;
       base.receiveShadow = castShadow;
-      const rim = new THREE.Mesh(SHARED_SCULK_SHRIEKER_RIM_GEO, [sideM, sideM, rimTopM, innerM, sideM, sideM]);
+      const rimSideM = getNamedCutoutMaterial('sculk_shrieker_side', maxAnisotropy);
+      const rim = new THREE.Mesh(SHARED_SCULK_SHRIEKER_RIM_GEO, [rimSideM, rimSideM, rimTopM, innerM, rimSideM, rimSideM]);
       rim.position.set(0, 3.5 / 16, 0);
       rim.castShadow = castShadow;
       visual.add(base, rim);
@@ -4336,7 +4365,7 @@ export function buildBlockObject(
     } else {
       const sideM = getNamedOpaqueMaterial('cauldron_side', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
       const topM = getNamedOpaqueMaterial('cauldron_top', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
-      const botM = getNamedOpaqueMaterial('cauldron_bottom', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
+      const botM = getNamedCutoutMaterial('cauldron_bottom', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
       const inM = getNamedOpaqueMaterial('cauldron_inner', maxAnisotropy, { roughness: 0.55, metalness: 0.6 });
       const base = new THREE.Mesh(SHARED_CAULDRON_FLOOR_GEO, [sideM, sideM, inM, botM, sideM, sideM]);
       base.position.set(0, -0.5 + 3.5 / 16, 0);
