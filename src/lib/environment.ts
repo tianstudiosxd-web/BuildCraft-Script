@@ -8,67 +8,6 @@ export interface MinecraftEnvironment {
 }
 
 /**
- * Generates a seamless 16x16 pixel-art Minecraft-style water texture
- * with smooth horizontal wave streaks and soft specular crests.
- */
-function createMinecraftWaterTexture(maxAnisotropy: number): THREE.CanvasTexture {
-  const size = 16;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  const palette = [
-    '#2257c7', // deep trough
-    '#2b67de', // mid base
-    '#3477ee', // wave body
-    '#498df8', // crest
-    '#66a7ff', // sparkle highlight
-  ];
-
-  // Deterministic tiled wave pattern inspired by classic Minecraft water
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const a = (x / size) * Math.PI * 2;
-      const b = (y / size) * Math.PI * 2;
-      const w1 = Math.sin(a * 1 + Math.sin(b) * 0.9 + b * 1);
-      const w2 = Math.cos(a * 2 - b * 2 + 0.6);
-      const ripple = Math.sin(b * 3 + Math.cos(a) * 0.7);
-      const v = w1 * 0.48 + w2 * 0.3 + ripple * 0.22;
-
-      let idx = 1;
-      if (v < -0.52) idx = 0;
-      else if (v < 0.08) idx = 1;
-      else if (v < 0.48) idx = 2;
-      else if (v < 0.74) idx = 3;
-      else idx = 4;
-
-      ctx.fillStyle = palette[idx];
-      ctx.fillRect(x, y, 1, 1);
-    }
-  }
-
-  // Subtle horizontal wave-edge accents typical of Minecraft water blocks
-  ctx.fillStyle = '#5a9eff';
-  ctx.fillRect(2, 3, 4, 1);
-  ctx.fillRect(10, 11, 5, 1);
-  ctx.fillStyle = '#73b3ff';
-  ctx.fillRect(3, 3, 2, 1);
-  ctx.fillRect(12, 11, 2, 1);
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.anisotropy = maxAnisotropy;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-/**
  * Generates a vertical Minecraft daytime sky dome gradient texture.
  */
 function createMinecraftSkyTexture(): THREE.CanvasTexture {
@@ -78,13 +17,13 @@ function createMinecraftSkyTexture(): THREE.CanvasTexture {
   const ctx = canvas.getContext('2d')!;
 
   const grad = ctx.createLinearGradient(0, 0, 0, 256);
-  grad.addColorStop(0.0, '#4c86ff');  // zenith
-  grad.addColorStop(0.28, '#6ca1ff'); // upper sky
-  grad.addColorStop(0.45, '#92beff'); // mid sky
-  grad.addColorStop(0.51, '#b8d7ff'); // horizon glow (matches scene.fog)
-  grad.addColorStop(0.56, '#b8d7ff'); // sea horizon band
-  grad.addColorStop(0.72, '#8db8ee'); // lower fade
-  grad.addColorStop(1.0, '#2a5ec4');  // nadir ocean tint
+  grad.addColorStop(0.0, '#4476c9');  // zenith
+  grad.addColorStop(0.28, '#5f91dc'); // upper sky
+  grad.addColorStop(0.45, '#80ace4'); // mid sky
+  grad.addColorStop(0.51, '#9fc4eb'); // horizon glow (matches scene.fog)
+  grad.addColorStop(0.56, '#9fc4eb'); // sea horizon band
+  grad.addColorStop(0.72, '#78a1cf'); // lower fade
+  grad.addColorStop(1.0, '#234c9b');  // nadir ocean tint
 
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, 16, 256);
@@ -110,18 +49,18 @@ function createMinecraftSunTexture(): THREE.CanvasTexture {
 
   ctx.clearRect(0, 0, size, size);
 
-  // Soft translucent golden outer glow
-  ctx.fillStyle = 'rgba(255, 232, 130, 0.22)';
+  // Soft subtle golden outer glow
+  ctx.fillStyle = 'rgba(255, 232, 145, 0.14)';
   ctx.fillRect(0, 0, 16, 16);
-  ctx.fillStyle = 'rgba(255, 238, 155, 0.45)';
+  ctx.fillStyle = 'rgba(255, 238, 165, 0.30)';
   ctx.fillRect(2, 2, 12, 12);
 
-  // Crisp Minecraft square sun body
-  ctx.fillStyle = '#ffe994';
+  // Crisp Minecraft square sun body (gentle luminance to prevent glare)
+  ctx.fillStyle = '#fae193';
   ctx.fillRect(4, 4, 8, 8);
-  ctx.fillStyle = '#fff9d6';
+  ctx.fillStyle = '#fbf0c6';
   ctx.fillRect(5, 5, 6, 6);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = '#fff9e6';
   ctx.fillRect(6, 6, 4, 4);
 
   const texture = new THREE.CanvasTexture(canvas);
@@ -167,54 +106,6 @@ function hashCloud(n: number): number {
 }
 
 /**
- * Generates a calm, balanced 16x16 pixel-art Minecraft grass-top texture calibrated
- * for top-down readability under ACESFilmicToneMapping (prevents neon saturation spike
- * and high-frequency moire shimmer when viewed from straight overhead).
- */
-function createCalmGrassTopTexture(
-  repeatX: number,
-  repeatY: number,
-  maxAnisotropy: number,
-): THREE.CanvasTexture {
-  const size = 16;
-  const canvas = document.createElement('canvas');
-  canvas.width = size;
-  canvas.height = size;
-  const ctx = canvas.getContext('2d')!;
-
-  const palette = ['#61864b', '#668c4f', '#6b9254', '#709759', '#759d5e'];
-  ctx.fillStyle = palette[2];
-  ctx.fillRect(0, 0, size, size);
-
-  // Deterministic organic Minecraft grass pixel speckles (gentle low-contrast range)
-  for (let y = 0; y < size; y++) {
-    for (let x = 0; x < size; x++) {
-      const h = hashCloud(x * 13.7 + y * 29.3 + 4.1);
-      let idx = 2;
-      if (h < 0.14) idx = 0;
-      else if (h < 0.36) idx = 1;
-      else if (h < 0.68) idx = 2;
-      else if (h < 0.88) idx = 3;
-      else idx = 4;
-      ctx.fillStyle = palette[idx];
-      ctx.fillRect(x, y, 1, 1);
-    }
-  }
-
-  const texture = new THREE.CanvasTexture(canvas);
-  texture.colorSpace = THREE.SRGBColorSpace;
-  texture.wrapS = THREE.RepeatWrapping;
-  texture.wrapT = THREE.RepeatWrapping;
-  texture.repeat.set(repeatX, repeatY);
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
-  texture.generateMipmaps = true;
-  texture.anisotropy = maxAnisotropy;
-  texture.needsUpdate = true;
-  return texture;
-}
-
-/**
  * Creates the full Minecraft environment surrounding the 3D builder:
  * 1. Grass-block build island aligned pixel-for-pixel with the 32x32 build grid
  * 2. Seamless surrounding Minecraft water ocean extending to the horizon fog
@@ -240,8 +131,8 @@ export function createMinecraftEnvironment(
   const seabedY = -0.99;
   const oceanHalf = 240;
 
-  // ── 1. Grass Block Build Island (zero coplanar hidden faces, zero specular glare) ──
-  const grassTopTex = createCalmGrassTopTexture(groundSize, groundSize, maxAnisotropy);
+  // ── 1. Grass Block Build Island (real Minecraft textures, zero coplanar hidden faces, zero glare) ──
+  const grassTopTex = createTiledTexture('grass_top', groundSize, groundSize, maxAnisotropy);
   const grassSideTex = createTiledTexture('grass_side', groundSize, 1, maxAnisotropy);
   grassSideTex.wrapT = THREE.ClampToEdgeWrapping;
   const dirtTex = createTiledTexture('dirt', groundSize, groundSize, maxAnisotropy);
@@ -250,13 +141,15 @@ export function createMinecraftEnvironment(
   // MeshLambertMaterial is purely diffuse (view-independent): prevents overhead brightness/saturation shift
   const groundTopMat = new THREE.MeshLambertMaterial({
     map: grassTopTex,
-    color: '#d4dbd0',
+    color: '#b8c4b0',
   });
   const grassSideMat = new THREE.MeshLambertMaterial({
     map: grassSideTex,
+    color: '#d8ded4',
   });
   const dirtMat = new THREE.MeshLambertMaterial({
     map: dirtTex,
+    color: '#d8d8d8',
   });
   disposables.push(groundTopMat, grassSideMat, dirtMat);
 
@@ -295,7 +188,7 @@ export function createMinecraftEnvironment(
   disposables.push(bottomGeo);
 
   // ── 2. Surrounding Minecraft Water Ocean & Seabed ──
-  const waterTex = createMinecraftWaterTexture(maxAnisotropy);
+  const waterTex = createTiledTexture('ex_sp_water', 1, 1, maxAnisotropy);
   disposables.push(waterTex);
 
   const oceanMinX = centerX - oceanHalf;
@@ -303,15 +196,15 @@ export function createMinecraftEnvironment(
   const oceanMinZ = centerZ - oceanHalf;
   const oceanMaxZ = centerZ + oceanHalf;
 
-  // Lambert matte water keeps consistent Minecraft blue from both side and top-down angles
+  // Lambert matte water keeps consistent calm Minecraft blue from both side and top-down angles
   const waterMat = new THREE.MeshLambertMaterial({
     map: waterTex,
-    color: '#d8e8ff',
+    color: '#c4daf7',
     transparent: true,
-    opacity: 0.9,
+    opacity: 0.86,
   });
   const seabedMat = new THREE.MeshBasicMaterial({
-    color: '#193d7d',
+    color: '#193b75',
   });
   disposables.push(waterMat, seabedMat);
 
@@ -373,13 +266,10 @@ export function createMinecraftEnvironment(
   // Authentic flat 3D Minecraft blocky clouds (single InstancedMesh draw call)
   const cloudCount = 52;
   const cloudGeo = new THREE.BoxGeometry(1, 1, 1);
-  const cloudMat = new THREE.MeshStandardMaterial({
-    color: '#ffffff',
-    roughness: 1,
-    metalness: 0,
-    envMapIntensity: 0.1,
+  const cloudMat = new THREE.MeshLambertMaterial({
+    color: '#e4ecf5',
     transparent: true,
-    opacity: 0.88,
+    opacity: 0.78,
   });
   const clouds = new THREE.InstancedMesh(cloudGeo, cloudMat, cloudCount);
   const dummy = new THREE.Object3D();

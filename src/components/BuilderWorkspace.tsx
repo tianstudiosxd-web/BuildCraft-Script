@@ -25,6 +25,7 @@ import { ProjectsModal } from './ProjectsModal';
 import {
   facingToBedOffset,
   formatBlockSpec,
+  isAxisRotatableId,
   isBedBlockId,
   normalToWallMount,
   parseBlockSpec,
@@ -223,7 +224,7 @@ export function BuilderWorkspace({
         }
       }
 
-      const spec = formatBlockSpec(selectedBlockId, usedFacing, wall, ctx.half, usedVertical);
+      const spec = formatBlockSpec(selectedBlockId, usedFacing, wall, ctx.half, usedVertical, ctx.axis);
       commitBlocks((prev) => {
         if (prev[key] === spec) return prev;
         return { ...prev, [key]: spec };
@@ -262,7 +263,9 @@ export function BuilderWorkspace({
         return { ...prev, [key]: rotated };
       });
       const spec = parseBlockSpec(rotated);
-      if (spec.wall !== 'floor') {
+      if (isAxisRotatableId(rotated)) {
+        showToast(`Rotated axis: ${spec.axis.toUpperCase()}`);
+      } else if (spec.wall !== 'floor') {
         showToast(`Rotated mount: ${spec.wall.toUpperCase()}`);
       } else if (spec.vertical !== 'none') {
         showToast(`Rotated direction: ${spec.vertical.toUpperCase()}`);

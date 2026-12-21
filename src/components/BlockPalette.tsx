@@ -5,9 +5,11 @@ import {
   BLOCK_CATEGORIES,
   BLOCK_MAP,
   getBlockThumbnail,
+  isAxisRotatableId,
   type BlockCategory,
   type BlockFacing,
 } from '../lib/blocks';
+import { subscribeRealTextureUpdates } from '../lib/mcRealTextures';
 
 interface OreToggleProps {
   label: string;
@@ -73,6 +75,57 @@ interface BlockPaletteProps {
   onHeaderHeightChange?: (height: number) => void;
 }
 
+const ROW_HEIGHT = 74;
+const ROW_GAP = 6;
+const OVERSCAN_ROWS = 3;
+
+function getGridColsForWidth(viewportWidth: number): number {
+  if (viewportWidth >= 1280) return 9;
+  if (viewportWidth >= 1024) return 7;
+  if (viewportWidth >= 768) return 8;
+  if (viewportWidth >= 640) return 6;
+  return 4;
+}
+
+const BlockTile = memo(function BlockTile({
+  id,
+  name,
+  isSelected,
+  rev,
+  onSelect,
+}: {
+  id: string;
+  name: string;
+  isSelected: boolean;
+  rev: number;
+  onSelect: (blockId: string) => void;
+}) {
+  const src = useMemo(() => {
+    void rev;
+    return getBlockThumbnail(id);
+  }, [id, rev]);
+
+  return (
+    <button
+      type="button"
+      onClick={() => onSelect(id)}
+      title={`${name} (${id})`}
+      className={`flex h-[68px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border p-1.5 text-center ${
+        isSelected
+          ? 'border-sky-400 bg-sky-500/20 text-white'
+          : 'border-slate-700/70 bg-slate-800/55 text-slate-300 hover:border-slate-500 hover:bg-slate-800'
+      }`}
+    >
+      {src ? (
+        <img src={src} alt={name} className="pixelated h-9 w-9 shrink-0" decoding="async" draggable={false} />
+      ) : (
+        <span aria-hidden="true" className="h-9 w-9 shrink-0 rounded-sm bg-slate-700/40" />
+      )}
+      <span className="w-full truncate text-[10px] leading-tight font-medium">{name}</span>
+    </button>
+  );
+});
+
 export const BlockPalette = memo(function BlockPalette({
   selectedBlockId,
   facing,
@@ -89,8 +142,14 @@ export const BlockPalette = memo(function BlockPalette({
   onHeaderHeightChange,
 }: BlockPaletteProps) {
   const headerRef = useRef<HTMLDivElement>(null);
+  const scrollRef = useRef<HTMLDivElement>(null);
   const [activeCategory, setActiveCategory] = useState<BlockCategory>('All');
   const [query, setQuery] = useState('');
+  const [cols, setCols] = useState<number>(() =>
+    typeof window !== 'undefined' ? getGridColsForWidth(window.innerWidth) : 7,
+  );
+  const [viewportH, setViewportH] = useState(260);
+  const [scrollTop, setScrollTop] = useState(0);
 
   useEffect(() => {
     const el = headerRef.current;
@@ -105,52 +164,72 @@ export const BlockPalette = memo(function BlockPalette({
     return () => ro.disconnect();
   }, [onHeaderHeightChange]);
 
-  const [thumbnails, setThumbnails] = useState<Map<string, string>>(() => {
-    const map = new Map<string, string>();
-    const initial = Math.min(BLOCK_CATALOG.length, 16);
-    for (let i = 0; i < initial; i++) {
-      const b = BLOCK_CATALOG[i];
-      map.set(b.id, getBlockThumbnail(b.id));
-    }
-    return map;
-  });
-
+  // Measure scroll container height and responsive column count with a single ResizeObserver
   useEffect(() => {
-    if (thumbnails.size >= BLOCK_CATALOG.length) return;
-    let cancelled = false;
-    let index = 16;
-    let timerId = 0;
-
-    const loadBatch = () => {
-      if (cancelled) return;
-      const next = new Map<string, string>();
-      let added = 0;
-      while (index < BLOCK_CATALOG.length && added < 20) {
-        const id = BLOCK_CATALOG[index++].id;
-        if (!thumbnails.has(id)) {
-          next.set(id, getBlockThumbnail(id));
-          added++;
-        }
-      }
-      if (next.size > 0) {
-        setThumbnails((prev) => {
-          const merged = new Map(prev);
-          next.forEach((v, k) => merged.set(k, v));
-          return merged;
-        });
-      }
-      if (index < BLOCK_CATALOG.length) {
-        timerId = window.setTimeout(loadBatch, 16);
-      }
+    const el = scrollRef.current;
+    if (!el) return;
+    const measure = () => {
+      setViewportH(el.clientHeight || 260);
+      setCols(getGridColsForWidth(window.innerWidth));
     };
-
-    timerId = window.setTimeout(loadBatch, 16);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure, { passive: true });
     return () => {
-      cancelled = true;
-      window.clearTimeout(timerId);
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
+
+  // Reset scroll position when switching category or search query
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el) el.scrollTop = 0;
+    setScrollTop(0);
+  }, [activeCategory, query]);
+
+  // Passive scroll listener throttled via requestAnimationFrame for locked 60-120fps scrolling
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (!el) return;
+    let rafId = 0;
+    const onScroll = () => {
+      if (rafId) return;
+      rafId = requestAnimationFrame(() => {
+        rafId = 0;
+        setScrollTop(el.scrollTop);
+      });
+    };
+    el.addEventListener('scroll', onScroll, { passive: true });
+    return () => {
+      el.removeEventListener('scroll', onScroll);
+      if (rafId) cancelAnimationFrame(rafId);
+    };
+  }, []);
+
+  const [texRev, setTexRev] = useState(0);
+
+  // Throttled texture update subscription (max once per 150ms) prevents burst re-render stutter
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const unsub = subscribeRealTextureUpdates(() => {
+      if (timerId !== null) return;
+      timerId = setTimeout(() => {
+        timerId = null;
+        setTexRev((r) => r + 1);
+      }, 150);
+    });
+    return () => {
+      unsub();
+      if (timerId !== null) clearTimeout(timerId);
+    };
+  }, []);
+
+  const activeThumb = useMemo(() => {
+    void texRev;
+    return getBlockThumbnail(selectedBlockId);
+  }, [selectedBlockId, texRev]);
 
   const filtered = useMemo(() => {
     const rawQ = query.trim().toLowerCase();
@@ -198,6 +277,23 @@ export const BlockPalette = memo(function BlockPalette({
     return scored.map((item) => item.block);
   }, [activeCategory, query]);
 
+  const totalRows = Math.ceil(filtered.length / cols);
+  const totalHeight = Math.max(0, totalRows * ROW_HEIGHT - (totalRows > 0 ? ROW_GAP : 0));
+  const startRow = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS);
+  const endRow = Math.min(
+    totalRows,
+    Math.ceil((scrollTop + viewportH) / ROW_HEIGHT) + OVERSCAN_ROWS,
+  );
+
+  const visibleRows: Array<{ rowIndex: number; items: typeof filtered }> = [];
+  for (let r = startRow; r < endRow; r++) {
+    const startIdx = r * cols;
+    visibleRows.push({
+      rowIndex: r,
+      items: filtered.slice(startIdx, startIdx + cols),
+    });
+  }
+
   const activeBlock = BLOCK_MAP.get(selectedBlockId);
 
   return (
@@ -225,18 +321,14 @@ export const BlockPalette = memo(function BlockPalette({
             </button>
             {activeBlock && (
               <div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-300">
-                {thumbnails.has(activeBlock.id) ? (
+                {activeThumb ? (
                   <img
-                    src={thumbnails.get(activeBlock.id)}
+                    src={activeThumb}
                     alt={activeBlock.name}
                     className="pixelated h-5 w-5 shrink-0"
                   />
                 ) : (
-                  <span
-                    aria-hidden="true"
-                    className="h-5 w-5 shrink-0 rounded-sm border border-white/10"
-                    style={{ backgroundColor: activeBlock.accentColor }}
-                  />
+                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-sm bg-slate-700/50" />
                 )}
                 <span className="truncate font-semibold text-white">{activeBlock.name}</span>
                 <span className="hidden text-slate-500 lg:inline">·</span>
@@ -252,7 +344,7 @@ export const BlockPalette = memo(function BlockPalette({
             )}
           </div>
 
-          {activeBlock?.rotatable && (
+          {activeBlock && (activeBlock.rotatable || isAxisRotatableId(activeBlock.id)) && (
             <div className="flex shrink-0 items-center gap-1">
               <button
                 type="button"
@@ -358,46 +450,34 @@ export const BlockPalette = memo(function BlockPalette({
           </span>
         </div>
 
-        <div className="studio-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
+        <div ref={scrollRef} className="studio-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
           {filtered.length === 0 ? (
             <div className="flex h-full items-center justify-center text-xs text-slate-400">
               No blocks match "{query}".
             </div>
           ) : (
-            <div className="grid grid-cols-4 gap-1.5 sm:grid-cols-6 md:grid-cols-8 lg:grid-cols-7 xl:grid-cols-9">
-              {filtered.map((block) => {
-                const isSelected = block.id === selectedBlockId;
-                return (
-                  <button
-                    key={block.id}
-                    type="button"
-                    onClick={() => onSelectBlock(block.id)}
-                    title={`${block.name} (${block.id})`}
-                    className={`group flex min-h-[68px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border p-1.5 text-center transition-colors ${
-                      isSelected
-                        ? 'border-sky-400 bg-sky-500/20 text-white'
-                        : 'border-slate-700/70 bg-slate-800/55 text-slate-300 hover:border-slate-500 hover:bg-slate-800'
-                    }`}
-                  >
-                    {thumbnails.has(block.id) ? (
-                      <img
-                        src={thumbnails.get(block.id)}
-                        alt={block.name}
-                        className="pixelated h-9 w-9 shrink-0 transition-transform duration-150 group-hover:scale-110"
-                      />
-                    ) : (
-                      <span
-                        aria-hidden="true"
-                        className="h-9 w-9 shrink-0 rounded-md border border-white/10"
-                        style={{ backgroundColor: block.accentColor }}
-                      />
-                    )}
-                    <span className="w-full truncate text-[10px] leading-tight font-medium">
-                      {block.name}
-                    </span>
-                  </button>
-                );
-              })}
+            <div className="relative w-full" style={{ height: `${totalHeight}px` }}>
+              {visibleRows.map(({ rowIndex, items }) => (
+                <div
+                  key={rowIndex}
+                  className="absolute right-0 left-0 grid gap-1.5"
+                  style={{
+                    top: `${rowIndex * ROW_HEIGHT}px`,
+                    gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                  }}
+                >
+                  {items.map((block) => (
+                    <BlockTile
+                      key={block.id}
+                      id={block.id}
+                      name={block.name}
+                      isSelected={block.id === selectedBlockId}
+                      rev={texRev}
+                      onSelect={onSelectBlock}
+                    />
+                  ))}
+                </div>
+              ))}
             </div>
           )}
         </div>

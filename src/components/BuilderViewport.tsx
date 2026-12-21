@@ -9,12 +9,15 @@ import {
   cameraDirToFacing,
   facingToBedOffset,
   facingToRotationY,
-  getChestPartnerMap,
+  getBlockConnectMap,
+  isAxisRotatableId,
   parseBlockSpec,
+  type BlockAxis,
   type BlockFacing,
   type BlockHalf,
   type BlockVertical,
 } from '../lib/blocks';
+import { subscribeRealTextureUpdates } from '../lib/mcRealTextures';
 import { makeBlockKey, parseBlockKey, type BlockEntry } from '../lib/scriptGenerator';
 import { createMinecraftEnvironment } from '../lib/environment';
 
@@ -25,6 +28,7 @@ export interface PlacementContext {
   facing: BlockFacing;
   half: BlockHalf;
   vertical: BlockVertical;
+  axis: BlockAxis;
 }
 
 interface BuilderViewportProps {
@@ -162,7 +166,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 1.05;
+    renderer.toneMappingExposure = 0.88;
     const maxDpr = window.innerWidth < 1024 ? 1.5 : 2;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr));
     renderer.shadowMap.enabled = !isSoftwareGl;
@@ -179,7 +183,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
     const scene = new THREE.Scene();
-    const skyHorizonColor = new THREE.Color('#b8d7ff');
+    const skyHorizonColor = new THREE.Color('#9fc4eb');
     scene.background = skyHorizonColor;
     scene.fog = new THREE.Fog(skyHorizonColor, 68, 225);
 
@@ -191,12 +195,13 @@ export const BuilderViewport = memo(function BuilderViewport({
     const pmremGenerator = new THREE.PMREMGenerator(renderer);
     const envTex = pmremGenerator.fromScene(new RoomEnvironment(), 0.04).texture;
     scene.environment = envTex;
+    scene.environmentIntensity = 0.28;
     pmremGenerator.dispose();
 
-    const hemiLight = new THREE.HemisphereLight('#eef8ff', '#8ea085', 1.15);
+    const hemiLight = new THREE.HemisphereLight('#cfe3f7', '#5e6d56', 0.62);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#fff2d6', 1.85);
+    const keyLight = new THREE.DirectionalLight('#fff2db', 1.05);
     keyLight.position.set(18, 28, 16);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
@@ -211,7 +216,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#a8d8ff', 0.65);
+    const rimLight = new THREE.DirectionalLight('#9bc0eb', 0.28);
     rimLight.position.set(-16, 14, -18);
     scene.add(rimLight);
 
@@ -452,14 +457,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     function syncBlocks() {
       const targetBlocks = propsRef.current.blocks;
-      let hasChest = false;
-      for (const rawId of Object.values(targetBlocks)) {
-        if (rawId.includes('chest')) {
-          hasChest = true;
-          break;
-        }
-      }
-      const chestConnectMap = hasChest ? getChestPartnerMap(targetBlocks) : new Map<string, 'none' | 'posX' | 'negX'>();
+      const connectMap = getBlockConnectMap(targetBlocks);
       let changed = false;
 
       for (const [key, obj] of objectByKey.entries()) {
@@ -471,15 +469,16 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
 
       for (const [key, rawId] of Object.entries(targetBlocks)) {
-        const connect = chestConnectMap.get(key) ?? 'none';
+        const connect = connectMap.get(key);
+        const connectKey = connect ? connect.key : 'none|straight|0000|1';
         const existing = objectByKey.get(key);
         if (existing) {
-          if (existing.userData.blockId === rawId && existing.userData.chestConnect === connect) continue;
+          if (existing.userData.blockId === rawId && existing.userData.connectKey === connectKey) continue;
           blocksGroup.remove(existing);
           objectByKey.delete(key);
         }
         const [x, y, z] = parseBlockKey(key);
-        const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect);
+        const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
         blocksGroup.add(obj);
         objectByKey.set(key, obj);
         changed = true;
@@ -542,6 +541,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     let lastHalf: BlockHalf = 'bottom';
     let lastVertical: BlockVertical = 'none';
+    let lastAxis: BlockAxis = 'y';
     let lastLabelKey = '';
 
     function getCameraFacing(): BlockFacing {
@@ -562,14 +562,33 @@ export const BuilderViewport = memo(function BuilderViewport({
       return 'none';
     }
 
-    function updateIndicatorStyle(halfOverride?: BlockHalf, verticalOverride?: BlockVertical) {
+    function getEffectiveAxis(nx: number, nz: number): BlockAxis {
+      if (!isAxisRotatableId(propsRef.current.selectedBlockId)) return 'y';
+      if (propsRef.current.autoFace) {
+        if (Math.abs(nx) > 0.5) return 'x';
+        if (Math.abs(nz) > 0.5) return 'z';
+        return 'y';
+      }
+      const f = propsRef.current.facing;
+      if (f === 'east' || f === 'west') return 'x';
+      if (f === 'south') return 'z';
+      return 'y';
+    }
+
+    function updateIndicatorStyle(
+      halfOverride?: BlockHalf,
+      verticalOverride?: BlockVertical,
+      axisOverride?: BlockAxis,
+    ) {
       const m = propsRef.current.mode;
       const def = BLOCK_MAP.get(propsRef.current.selectedBlockId);
       const isStair = def?.shape === 'stairs';
+      const isAxis = isAxisRotatableId(propsRef.current.selectedBlockId);
       const curFacing = getEffectiveFacing();
       const curHalf: BlockHalf = m === 'place' && isStair ? (halfOverride ?? lastHalf) : 'bottom';
       const curVertical: BlockVertical =
         m === 'place' && def?.verticalRotatable ? (verticalOverride ?? lastVertical) : 'none';
+      const curAxis: BlockAxis = m === 'place' && isAxis ? (axisOverride ?? lastAxis) : 'y';
 
       const isBed = def?.shape === 'bed';
       facingArrow.visible = m === 'place';
@@ -582,7 +601,18 @@ export const BuilderViewport = memo(function BuilderViewport({
         bedHeadPreviewGroup.rotation.y = facingToRotationY(curFacing);
       }
 
-      if (curVertical === 'up') {
+      if (isAxis && m === 'place') {
+        if (curAxis === 'x') {
+          facingArrow.rotation.set(0, -Math.PI / 2, 0);
+          facingArrow.position.set(0.36, 0, 0);
+        } else if (curAxis === 'z') {
+          facingArrow.rotation.set(0, Math.PI, 0);
+          facingArrow.position.set(0, 0, 0.36);
+        } else {
+          facingArrow.rotation.set(Math.PI / 2, 0, 0);
+          facingArrow.position.set(0, 0.36, 0);
+        }
+      } else if (curVertical === 'up') {
         facingArrow.rotation.set(Math.PI / 2, 0, 0);
         facingArrow.position.set(0, 0.36, 0);
       } else if (curVertical === 'down') {
@@ -607,12 +637,13 @@ export const BuilderViewport = memo(function BuilderViewport({
         stairPrevMat.color.set(isTop ? '#fbbf24' : '#38bdf8');
       }
 
-      const nextLabel =
-        curVertical !== 'none'
-          ? curVertical.toUpperCase()
-          : isStair && curHalf === 'top'
-          ? `${curFacing.toUpperCase()} · TOP`
-          : curFacing.toUpperCase();
+      const nextLabel = isAxis
+        ? `AXIS ${curAxis.toUpperCase()}`
+        : curVertical !== 'none'
+        ? curVertical.toUpperCase()
+        : isStair && curHalf === 'top'
+        ? `${curFacing.toUpperCase()} · TOP`
+        : curFacing.toUpperCase();
       if (nextLabel !== lastLabelKey) {
         lastLabelKey = nextLabel;
         orientLabelRef.current = nextLabel;
@@ -712,7 +743,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           return {
             coord: [bx, by, bz],
             hitBlockKey: blockKey,
-            ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none' },
+            ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none', axis: 'y' },
           };
         }
         if (hit.face) {
@@ -732,6 +763,7 @@ export const BuilderViewport = memo(function BuilderViewport({
             if (localY >= 0.5) half = 'top';
           }
           const vertical = getEffectiveVertical(_hitNormal.y);
+          const axis = getEffectiveAxis(_hitNormal.x, _hitNormal.z);
           return {
             coord: [nx, ny, nz],
             hitBlockKey: blockKey,
@@ -740,6 +772,7 @@ export const BuilderViewport = memo(function BuilderViewport({
               facing: effFacing,
               half,
               vertical,
+              axis,
             },
           };
         }
@@ -762,6 +795,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           facing: effFacing,
           half: 'bottom',
           vertical: getEffectiveVertical(1),
+          axis: getEffectiveAxis(0, 0),
         },
       };
     }
@@ -788,7 +822,8 @@ export const BuilderViewport = memo(function BuilderViewport({
 
       lastHalf = target.ctx.half;
       lastVertical = target.ctx.vertical;
-      updateIndicatorStyle(target.ctx.half, target.ctx.vertical);
+      lastAxis = target.ctx.axis;
+      updateIndicatorStyle(target.ctx.half, target.ctx.vertical, target.ctx.axis);
 
       if (propsRef.current.mode === 'paste' && propsRef.current.clipboard.length > 0) {
         pasteGhostGroup.position.set(x, y, z);
@@ -946,6 +981,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     });
     resizeObserver.observe(container);
 
+    const unsubscribeTex = subscribeRealTextureUpdates(() => {
+      requestRender();
+    });
+
     rebuildRaycastList();
     syncBlocks();
     syncSelection();
@@ -957,6 +996,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     requestRender();
 
     return () => {
+      unsubscribeTex();
       cancelAnimationFrame(frameRafId);
       cancelAnimationFrame(resizeRafId);
       window.clearTimeout(frameTimeoutId);
@@ -1070,7 +1110,7 @@ export const BuilderViewport = memo(function BuilderViewport({
   }
 
   return (
-    <div className="relative h-full w-full overflow-hidden bg-[#c8e8fb] select-none">
+    <div className="relative h-full w-full overflow-hidden bg-[#9fc4eb] select-none">
       <div ref={mountRef} className="h-full w-full cursor-crosshair" />
 
       {contextLost && (

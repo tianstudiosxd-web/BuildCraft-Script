@@ -245,9 +245,11 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   const facingMatch = spec.match(/facing=(north|east|south|west|up|down)/);
   const wallMatch = spec.match(/wall=(floor|ceiling|north|east|south|west)/);
   const halfMatch = spec.match(/half=(bottom|top)/);
+  const axisMatch = spec.match(/axis=(x|y|z)/);
   const facing = facingMatch ? facingMatch[1] : "north";
   const wall = wallMatch ? wallMatch[1] : "floor";
   const half = halfMatch ? halfMatch[1] : "bottom";
+  const axis = axisMatch ? axisMatch[1] : null;
 
   const dirMap = { north: 3, south: 2, west: 1, east: 0 };
   const doorDirMap = { east: 0, south: 1, west: 2, north: 3 };
@@ -303,6 +305,21 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       return;
     }
 
+    if (baseId.endsWith("_slab")) {
+      block.setPermutation(BlockPermutation.resolve(baseId, {
+        "minecraft:vertical_half": half === "top" ? "top" : "bottom",
+      }));
+      return;
+    }
+
+    if (baseId.endsWith("_trapdoor")) {
+      block.setPermutation(BlockPermutation.resolve(baseId, {
+        direction: dirMap[facing] ?? 3,
+        upside_down_bit: half === "top",
+      }));
+      return;
+    }
+
     if (baseId === "minecraft:lever") {
       const leverMap = { floor: "up_north_south", ceiling: "down_north_south", north: "north", south: "south", east: "east", west: "west" };
       block.setPermutation(BlockPermutation.resolve(baseId, { lever_direction: leverMap[wall] ?? "up_north_south" }));
@@ -321,6 +338,11 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
     if (baseId === "minecraft:observer") {
       block.setPermutation(BlockPermutation.resolve(baseId, { "minecraft:facing_direction": facing }));
+      return;
+    }
+
+    if (axis) {
+      block.setPermutation(BlockPermutation.resolve(baseId, { pillar_axis: axis }));
       return;
     }
 
