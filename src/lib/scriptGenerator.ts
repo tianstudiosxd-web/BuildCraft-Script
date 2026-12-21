@@ -371,6 +371,11 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       return;
     }
 
+    if (baseId === "minecraft:tripwire") {
+      dimension.setBlockType(location, "minecraft:trip_wire");
+      return;
+    }
+
     if (baseId === "minecraft:cocoa" || baseId === "minecraft:end_portal_frame") {
       block.setPermutation(BlockPermutation.resolve(baseId, { direction: dirMap[facing] ?? 3 }));
       return;

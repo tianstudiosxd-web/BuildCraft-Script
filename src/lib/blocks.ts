@@ -424,6 +424,7 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:redstone_torch', name: 'Redstone Torch', category: 'Redstone', shape: 'torch', wallMountable: true, redstoneTorch: true, emissive: true, emissiveColor: '#ff2b1c', topPattern: 'redstone_block', sidePattern: 'redstone_block', accentColor: '#ff3b2e', roughness: 0.7 },
   { id: 'minecraft:lever', name: 'Lever', category: 'Redstone', shape: 'lever', wallMountable: true, ceilingMountable: true, topPattern: 'cobblestone', sidePattern: 'cobblestone', accentColor: '#7a7a7a', roughness: 0.85 },
   { id: 'minecraft:redstone_wire', name: 'Redstone Dust', category: 'Redstone', shape: 'redstone_wire', topPattern: 'redstone_block', sidePattern: 'redstone_block', accentColor: '#d91a0d', roughness: 0.75 },
+  { id: 'minecraft:tripwire', name: 'String', category: 'Redstone', shape: 'redstone_wire', rotatable: true, topPattern: 'iron_block', sidePattern: 'iron_block', accentColor: '#e2e6ed', roughness: 0.75 },
   { id: 'minecraft:unpowered_repeater', name: 'Repeater', category: 'Redstone', shape: 'repeater', rotatable: true, topPattern: 'smooth_stone', sidePattern: 'smooth_stone', accentColor: '#a6a6a6', roughness: 0.78 },
   { id: 'minecraft:unpowered_comparator', name: 'Comparator', category: 'Redstone', shape: 'comparator', rotatable: true, topPattern: 'smooth_stone', sidePattern: 'smooth_stone', accentColor: '#a6a6a6', roughness: 0.78 },
   { id: 'minecraft:piston', name: 'Piston', category: 'Redstone', rotatable: true, verticalRotatable: true, topPattern: 'piston_side', sidePattern: 'piston_side', frontPattern: 'piston_top', bottomPattern: 'piston_side', accentColor: '#b08f5a', roughness: 0.84 },
@@ -816,10 +817,30 @@ export function formatBlockSpec(
  * Stairs cycle upright N->E->S->W then upside-down N->E->S->W.
  * Vertical cubes cycle N->E->S->W->UP->DOWN.
  */
-export function rotateBlockSpecCW(rawId: string): string {
+export function rotateBlockSpecCW(
+  rawId: string,
+  blocks?: Record<string, string>,
+  key?: string,
+): string {
   const { baseId, facing, wall, half, vertical, axis } = parseBlockSpec(rawId);
   const def = BLOCK_MAP.get(baseId);
   if (!def) return rawId;
+
+  if (baseId === 'minecraft:tripwire') {
+    if (axis === 'x') return `${baseId}[axis=z]`;
+    if (axis === 'z') return `${baseId}[axis=x]`;
+    let isCurrentlyEW = facing === 'east' || facing === 'west';
+    if (blocks && key) {
+      const conn = computeSingleConnectState(blocks, null, key, rawId);
+      if (conn) {
+        const ewOnly = (conn.e || conn.w) && !conn.n && !conn.s;
+        const nsOnly = (conn.n || conn.s) && !conn.e && !conn.w;
+        if (ewOnly) isCurrentlyEW = true;
+        else if (nsOnly) isCurrentlyEW = false;
+      }
+    }
+    return isCurrentlyEW ? `${baseId}[axis=z]` : `${baseId}[axis=x]`;
+  }
 
   if (isAxisRotatableId(baseId)) {
     const nextAxis = AXIS_CYCLE[(AXIS_CYCLE.indexOf(axis) + 1) % 3];
@@ -977,6 +998,18 @@ export function getChestPartnerMap(blocks: Record<string, string>): Map<string, 
 
 export type StairShape = 'straight' | 'inner_left' | 'inner_right' | 'outer_left' | 'outer_right';
 
+export type RailShape =
+  | 'north_south'
+  | 'east_west'
+  | 'ascending_north'
+  | 'ascending_south'
+  | 'ascending_east'
+  | 'ascending_west'
+  | 'south_east'
+  | 'south_west'
+  | 'north_west'
+  | 'north_east';
+
 export interface ConnectState {
   chest: ChestConnect;
   stair: StairShape;
@@ -989,6 +1022,8 @@ export interface ConnectState {
   upE?: boolean;
   upS?: boolean;
   upW?: boolean;
+  railShape?: RailShape;
+  hookAttached?: boolean;
   key: string;
 }
 
@@ -1301,6 +1336,131 @@ function computeSingleConnectState(
       upS,
       upW,
       key: `none|straight|${n ? 1 : 0}${e ? 1 : 0}${s ? 1 : 0}${w ? 1 : 0}|u${upN ? 1 : 0}${upE ? 1 : 0}${upS ? 1 : 0}${upW ? 1 : 0}`,
+    };
+  }
+
+  if (sp.baseId === 'minecraft:tripwire') {
+    const [x, y, z] = key.split(',').map(Number);
+    const ix = x || 0;
+    const iy = y || 0;
+    const iz = z || 0;
+    const canTripConnect = (dx: number, dz: number, expectedHookWall: BlockWallMount): boolean => {
+      const raw = blocks[`${ix + dx},${iy},${iz + dz}`];
+      if (!raw) return false;
+      const nsp = parseBlockSpec(raw);
+      if (nsp.baseId === 'minecraft:tripwire') {
+        if (dx === 0 && nsp.axis === 'x') return false;
+        if (dz === 0 && nsp.axis === 'z') return false;
+        return true;
+      }
+      if (nsp.baseId === 'minecraft:tripwire_hook') {
+        return nsp.wall === expectedHookWall || nsp.wall === 'floor' || nsp.wall === 'ceiling';
+      }
+      return false;
+    };
+    const n = sp.axis !== 'x' && canTripConnect(0, -1, 'south');
+    const e = sp.axis !== 'z' && canTripConnect(1, 0, 'west');
+    const s = sp.axis !== 'x' && canTripConnect(0, 1, 'north');
+    const w = sp.axis !== 'z' && canTripConnect(-1, 0, 'east');
+    return {
+      ...DEFAULT_CONNECT,
+      n,
+      e,
+      s,
+      w,
+      wallPost: false,
+      key: `trip|${sp.axis}|${n ? 1 : 0}${e ? 1 : 0}${s ? 1 : 0}${w ? 1 : 0}`,
+    };
+  }
+
+  if (sp.baseId === 'minecraft:tripwire_hook') {
+    const [x, y, z] = key.split(',').map(Number);
+    const ix = x || 0;
+    const iy = y || 0;
+    const iz = z || 0;
+    let dx = 0;
+    let dz = -1;
+    if (sp.wall === 'south') { dx = 0; dz = 1; }
+    else if (sp.wall === 'east') { dx = 1; dz = 0; }
+    else if (sp.wall === 'west') { dx = -1; dz = 0; }
+    else if (sp.wall === 'floor' || sp.wall === 'ceiling') {
+      [dx, dz] = dirVec(sp.facing);
+    }
+    const frontRaw = blocks[`${ix + dx},${iy},${iz + dz}`];
+    let hookAttached = false;
+    if (frontRaw) {
+      const fsp = parseBlockSpec(frontRaw);
+      if (fsp.baseId === 'minecraft:tripwire') {
+        hookAttached = fsp.axis === 'y' || (dx !== 0 ? fsp.axis === 'x' : fsp.axis === 'z');
+      }
+    }
+    return {
+      ...DEFAULT_CONNECT,
+      hookAttached,
+      wallPost: false,
+      key: `hook|${hookAttached ? 1 : 0}`,
+    };
+  }
+
+  if (shape === 'rail') {
+    const [x, y, z] = key.split(',').map(Number);
+    const ix = x || 0;
+    const iy = y || 0;
+    const iz = z || 0;
+    const selfAboveSolid = isOpaqueSolidForConnect(blocks[`${ix},${iy + 1},${iz}`]);
+    const isRailAt = (rx: number, ry: number, rz: number): boolean => {
+      const raw = blocks[`${rx},${ry},${rz}`];
+      if (!raw) return false;
+      return BLOCK_MAP.get(parseBlockSpec(raw).baseId)?.shape === 'rail';
+    };
+    const checkRailSide = (dx: number, dz: number): { conn: boolean; up: boolean } => {
+      if (isRailAt(ix + dx, iy, iz + dz)) return { conn: true, up: false };
+      const sideSolid = isOpaqueSolidForConnect(blocks[`${ix + dx},${iy},${iz + dz}`]);
+      if (sideSolid) {
+        if (!selfAboveSolid && isRailAt(ix + dx, iy + 1, iz + dz)) {
+          return { conn: true, up: true };
+        }
+        return { conn: false, up: false };
+      }
+      if (isRailAt(ix + dx, iy - 1, iz + dz)) return { conn: true, up: false };
+      return { conn: false, up: false };
+    };
+    const rN = checkRailSide(0, -1);
+    const rE = checkRailSide(1, 0);
+    const rS = checkRailSide(0, 1);
+    const rW = checkRailSide(-1, 0);
+    const canCurve = sp.baseId === 'minecraft:rail';
+
+    let railShape: RailShape;
+    if (rN.up) railShape = 'ascending_north';
+    else if (rS.up) railShape = 'ascending_south';
+    else if (rE.up) railShape = 'ascending_east';
+    else if (rW.up) railShape = 'ascending_west';
+    else if (canCurve && rS.conn && rE.conn && !rN.conn && !rW.conn) railShape = 'south_east';
+    else if (canCurve && rS.conn && rW.conn && !rN.conn && !rE.conn) railShape = 'south_west';
+    else if (canCurve && rN.conn && rW.conn && !rS.conn && !rE.conn) railShape = 'north_west';
+    else if (canCurve && rN.conn && rE.conn && !rS.conn && !rW.conn) railShape = 'north_east';
+    else if (canCurve && rS.conn && rE.conn) railShape = 'south_east';
+    else if (canCurve && rS.conn && rW.conn) railShape = 'south_west';
+    else if (canCurve && rN.conn && rW.conn) railShape = 'north_west';
+    else if (canCurve && rN.conn && rE.conn) railShape = 'north_east';
+    else if ((rE.conn || rW.conn) && !(rN.conn || rS.conn)) railShape = 'east_west';
+    else if (rN.conn || rS.conn) railShape = 'north_south';
+    else railShape = sp.facing === 'east' || sp.facing === 'west' ? 'east_west' : 'north_south';
+
+    return {
+      ...DEFAULT_CONNECT,
+      n: rN.conn,
+      e: rE.conn,
+      s: rS.conn,
+      w: rW.conn,
+      upN: rN.up,
+      upE: rE.up,
+      upS: rS.up,
+      upW: rW.up,
+      railShape,
+      wallPost: false,
+      key: `rail|${railShape}`,
     };
   }
 
@@ -2693,6 +2853,7 @@ const SHARED_PANE_POST_GEO = makeScaledBox(0.125, 1, 0.125);
 const SHARED_PANE_ARM_Z_GEO = makeScaledBox(0.125, 1, 0.4375);
 const SHARED_PANE_ARM_X_GEO = makeScaledBox(0.4375, 1, 0.125);
 const SHARED_RAIL_GEO = new THREE.PlaneGeometry(1, 1);
+const SHARED_RAIL_SLOPE_GEO = new THREE.PlaneGeometry(1, Math.SQRT2);
 const SHARED_CROSS_GEO = new THREE.PlaneGeometry(0.96, 0.96);
 const SHARED_FENCE_POST_GEO = makeScaledBox(0.25, 1, 0.25);
 const SHARED_FENCE_ARM_Z_GEO = makeScaledBox(0.125, 0.1875, 0.375);
@@ -3309,6 +3470,100 @@ const SHARED_VANILLA_LEVER_ROD_GEO = makeUVBox(2, 10, 2, {
   py: [7, 6, 9, 8], ny: [7, 6, 9, 8],
   pz: [7, 6, 9, 16], nz: [7, 6, 9, 16],
 });
+// Official Minecraft 26.3 tripwire_hook.json exact UV geometries
+const SHARED_HOOK_BACK_GEO = makeUVBox(4, 8, 2, {
+  px: [14, 7, 16, 15], nx: [0, 7, 2, 15],
+  py: [6, 0, 10, 2], ny: [6, 14, 10, 16],
+  pz: [6, 7, 10, 15], nz: [6, 7, 10, 15],
+});
+const SHARED_HOOK_PEG_GEO = makeUVBox(1.4, 1.6, 4, {
+  px: [9, 9, 14, 11], nx: [2, 9, 7, 11],
+  py: [7, 2, 9, 7], ny: [7, 9, 9, 14],
+  pz: [7, 9, 9, 11], nz: [7, 9, 9, 11],
+});
+const SHARED_HOOK_RING_GEO = makeUVBox(3.6, 0.8, 3.6, {
+  px: [5, 3, 11, 4], nx: [5, 8, 11, 9],
+  py: [5, 3, 11, 9], ny: [5, 3, 11, 9],
+  pz: [5, 8, 11, 9], nz: [5, 3, 11, 4],
+});
+const makeRotatedTripwireUV = (geo: THREE.PlaneGeometry, xEnd: number, yStart: number, yEnd: number) => {
+  // Rotated 90 deg matching vanilla tripwire_ns.json / tripwire_attached_n.json
+  // PNG x runs along the wire length (local Y -> world Z); PNG y spans across wire width (local X)
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const u0 = 0;
+  const u1 = xEnd / 16;
+  const vTop = 1 - yStart / 16;
+  const vBot = 1 - yEnd / 16;
+  uv.setXY(0, u0, vTop);
+  uv.setXY(1, u0, vBot);
+  uv.setXY(2, u1, vTop);
+  uv.setXY(3, u1, vBot);
+  uv.needsUpdate = true;
+  return geo;
+};
+const SHARED_TRIPWIRE_FULL_GEO = makeRotatedTripwireUV(new THREE.PlaneGeometry(0.9 / 16, 1), 16, 4, 6);
+const SHARED_TRIPWIRE_HALF_GEO = makeRotatedTripwireUV(new THREE.PlaneGeometry(0.9 / 16, 0.5), 8, 4, 6);
+const SHARED_TRIPWIRE_HOOK_CORD_GEO = makeRotatedTripwireUV(new THREE.PlaneGeometry(0.85 / 16, 0.45), 7, 6, 8);
+let cachedTripwireMat: THREE.MeshStandardMaterial | null = null;
+function getTripwireMaterial(maxAnisotropy: number): THREE.MeshStandardMaterial {
+  if (cachedTripwireMat) return cachedTripwireMat;
+  const map = getThreeNamedTexture('tripwire', maxAnisotropy);
+  map.magFilter = THREE.NearestFilter;
+  map.minFilter = THREE.NearestFilter;
+  map.generateMipmaps = false;
+  map.needsUpdate = true;
+  cachedTripwireMat = new THREE.MeshStandardMaterial({
+    map,
+    color: '#e8edf2',
+    roughness: 0.85,
+    metalness: 0,
+    envMapIntensity: 0.08,
+    alphaTest: 0.08,
+    transparent: true,
+    depthWrite: false,
+    side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
+  });
+  return cachedTripwireMat;
+}
+// Official Minecraft 26.3 dried_ghast.json (10x10x10 body + 6 floor tentacles)
+const SHARED_DRIED_GHAST_BODY_GEO = makeUVBox(10, 10, 10, {
+  px: [0, 0, 10, 10], nx: [0, 0, 10, 10],
+  py: [0, 0, 10, 10], ny: [0, 0, 10, 10],
+  pz: [0, 0, 10, 10], nz: [0, 0, 10, 10],
+});
+const SHARED_DG_LT1_GEO = makeUVBox(3, 1, 2, {
+  px: [0, 1.5, 1, 2], nx: [2.5, 1.5, 3.5, 2],
+  py: [1.5, 0, 2.5, 1.5], ny: [2.5, 0, 3.5, 1.5],
+  pz: [3.5, 1.5, 5, 2], nz: [1, 1.5, 2.5, 2],
+});
+const SHARED_DG_LT2_GEO = makeUVBox(3, 1, 2, {
+  px: [0, 3.5, 1, 4], nx: [2.5, 3.5, 3.5, 4],
+  py: [1.5, 2, 2.5, 3.5], ny: [2.5, 2, 3.5, 3.5],
+  pz: [3.5, 3.5, 5, 4], nz: [1, 3.5, 2.5, 4],
+});
+const SHARED_DG_RT1_GEO = makeUVBox(3, 1, 2, {
+  px: [2.5, 7.5, 3.5, 8], nx: [0, 7.5, 1, 8],
+  py: [1.5, 6, 2.5, 7.5], ny: [2.5, 6, 3.5, 7.5],
+  pz: [3.5, 7.5, 5, 8], nz: [1, 7.5, 2.5, 8],
+});
+const SHARED_DG_RT2_GEO = makeUVBox(3, 1, 2, {
+  px: [2.5, 5.5, 3.5, 6], nx: [0, 5.5, 1, 6],
+  py: [1.5, 4, 2.5, 5.5], ny: [2.5, 4, 3.5, 5.5],
+  pz: [3.5, 5.5, 5, 6], nz: [1, 5.5, 2.5, 6],
+});
+const SHARED_DG_BT1_GEO = makeUVBox(2, 1, 3, {
+  px: [6, 1, 7.5, 1.5], nx: [8.5, 1, 10, 1.5],
+  py: [6, 0, 7.5, 1], ny: [7.5, 0, 9, 1],
+  pz: [7.5, 1, 8.5, 1.5], nz: [5, 1, 6, 1.5],
+});
+const SHARED_DG_BT2_GEO = makeUVBox(2, 1, 3, {
+  px: [6, 2.5, 7.5, 3], nx: [8.5, 2.5, 10, 3],
+  py: [6, 1.5, 7.5, 2.5], ny: [7.5, 1.5, 9, 2.5],
+  pz: [7.5, 2.5, 8.5, 3], nz: [5, 2.5, 6, 3],
+});
 const SHARED_VANILLA_END_ROD_BASE_GEO = makeUVBox(4, 1, 4, {
   px: [2, 6, 6, 7], nx: [2, 6, 6, 7],
   py: [2, 2, 6, 6], ny: [2, 2, 6, 6],
@@ -3804,55 +4059,150 @@ export function buildBlockObject(
     plate.receiveShadow = castShadow;
     visual.add(plate);
   } else if (shape === 'lever') {
-    const cobbleMat = getNamedOpaqueMaterial('cobblestone', maxAnisotropy);
-    const leverMat = getNamedCutoutMaterial('lever', maxAnisotropy);
-    const mount = new THREE.Group();
-    const base = new THREE.Mesh(SHARED_VANILLA_LEVER_BASE_GEO, cobbleMat);
-    base.position.set(0, 1.5 / 16, 0);
-    base.castShadow = castShadow;
-    const pivot = new THREE.Group();
-    pivot.position.set(0, 1 / 16, 0);
-    pivot.rotation.x = Math.PI / 4;
-    const rod = new THREE.Mesh(SHARED_VANILLA_LEVER_ROD_GEO, leverMat);
-    rod.position.set(0, 5 / 16, 0);
-    rod.castShadow = castShadow;
-    pivot.add(rod);
-    mount.add(base, pivot);
+    if (baseId === 'minecraft:tripwire_hook') {
+      const woodMat = getNamedOpaqueMaterial('oak_planks', maxAnisotropy);
+      const hookMat = getNamedCutoutMaterial('tripwire_hook', maxAnisotropy, {
+        roughness: 0.42,
+        metalness: 0.65,
+      });
+      const attached = Boolean(connect.hookAttached);
+      const mount = new THREE.Group();
 
-    if (wall === 'floor') {
-      mount.position.set(0, -0.5, 0);
-      if (isLeverId(baseId)) {
+      // Back plate flush against +Z (+0.5); hook points forward toward -Z (north)
+      const backPlate = new THREE.Mesh(SHARED_HOOK_BACK_GEO, woodMat);
+      backPlate.position.set(0, -3 / 16, 7 / 16);
+      backPlate.castShadow = castShadow;
+      backPlate.receiveShadow = castShadow;
+      mount.add(backPlate);
+
+      const pegPivot = new THREE.Group();
+      pegPivot.position.set(0, -2 / 16, 6 / 16);
+      pegPivot.rotation.x = attached ? 0 : Math.PI / 4;
+      const peg = new THREE.Mesh(SHARED_HOOK_PEG_GEO, woodMat);
+      peg.position.set(0, 0, -2 / 16);
+      peg.castShadow = castShadow;
+      pegPivot.add(peg);
+      mount.add(pegPivot);
+
+      const ringPivot = new THREE.Group();
+      ringPivot.position.set(0, attached ? -3.8 / 16 : -2 / 16, attached ? -1.3 / 16 : -2.8 / 16);
+      ringPivot.rotation.x = attached ? -Math.PI / 8 : -Math.PI / 4;
+      const ring = new THREE.Mesh(SHARED_HOOK_RING_GEO, hookMat);
+      ring.position.set(0, 0, attached ? 1.8 / 16 : 4.5 / 16);
+      ring.castShadow = castShadow;
+      ringPivot.add(ring);
+      mount.add(ringPivot);
+
+      if (attached) {
+        const wireMat = getTripwireMaterial(maxAnisotropy);
+        const cord = new THREE.Mesh(SHARED_TRIPWIRE_HOOK_CORD_GEO, wireMat);
+        cord.rotation.x = -Math.PI / 2 - Math.PI / 8;
+        cord.position.set(0, -0.5 + 2.7 / 16, -4.6 / 16);
+        mount.add(cord);
+      }
+
+      if (wall === 'east') {
+        mount.rotation.y = -Math.PI / 2;
+      } else if (wall === 'west') {
+        mount.rotation.y = Math.PI / 2;
+      } else if (wall === 'south') {
+        mount.rotation.y = Math.PI;
+      } else if (wall === 'north') {
+        mount.rotation.y = 0;
+      } else {
         mount.rotation.y = facingToRotationY(facing);
       }
-    } else if (wall === 'ceiling') {
-      mount.position.set(0, 0.5, 0);
-      if (isLeverId(baseId)) {
-        mount.rotation.order = 'YXZ';
-        mount.rotation.set(Math.PI, facingToRotationY(facing), 0);
-      } else {
-        mount.rotation.x = Math.PI;
+      visual.add(mount);
+    } else {
+      const cobbleMat = getNamedOpaqueMaterial('cobblestone', maxAnisotropy);
+      const leverMat = getNamedCutoutMaterial('lever', maxAnisotropy);
+      const mount = new THREE.Group();
+      const base = new THREE.Mesh(SHARED_VANILLA_LEVER_BASE_GEO, cobbleMat);
+      base.position.set(0, 1.5 / 16, 0);
+      base.castShadow = castShadow;
+      const pivot = new THREE.Group();
+      pivot.position.set(0, 1 / 16, 0);
+      pivot.rotation.x = Math.PI / 4;
+      const rod = new THREE.Mesh(SHARED_VANILLA_LEVER_ROD_GEO, leverMat);
+      rod.position.set(0, 5 / 16, 0);
+      rod.castShadow = castShadow;
+      pivot.add(rod);
+      mount.add(base, pivot);
+
+      if (wall === 'floor') {
+        mount.position.set(0, -0.5, 0);
+        if (isLeverId(baseId)) {
+          mount.rotation.y = facingToRotationY(facing);
+        }
+      } else if (wall === 'ceiling') {
+        mount.position.set(0, 0.5, 0);
+        if (isLeverId(baseId)) {
+          mount.rotation.order = 'YXZ';
+          mount.rotation.set(Math.PI, facingToRotationY(facing), 0);
+        } else {
+          mount.rotation.x = Math.PI;
+        }
+      } else if (wall === 'east') {
+        mount.position.set(-0.5, 0, 0);
+        mount.rotation.z = -Math.PI / 2;
+      } else if (wall === 'west') {
+        mount.position.set(0.5, 0, 0);
+        mount.rotation.z = Math.PI / 2;
+      } else if (wall === 'south') {
+        mount.position.set(0, 0, -0.5);
+        mount.rotation.x = Math.PI / 2;
+      } else if (wall === 'north') {
+        mount.position.set(0, 0, 0.5);
+        mount.rotation.x = -Math.PI / 2;
       }
-    } else if (wall === 'east') {
-      mount.position.set(-0.5, 0, 0);
-      mount.rotation.z = -Math.PI / 2;
-    } else if (wall === 'west') {
-      mount.position.set(0.5, 0, 0);
-      mount.rotation.z = Math.PI / 2;
-    } else if (wall === 'south') {
-      mount.position.set(0, 0, -0.5);
-      mount.rotation.x = Math.PI / 2;
-    } else if (wall === 'north') {
-      mount.position.set(0, 0, 0.5);
-      mount.rotation.x = -Math.PI / 2;
+      visual.add(mount);
     }
-    visual.add(mount);
   } else if (shape === 'redstone_wire') {
     if (baseId === 'minecraft:tripwire') {
-      const mat = getBlockMaterial(baseId, maxAnisotropy);
-      const plane = new THREE.Mesh(SHARED_GROUND_OVERLAY_GEO, mat);
-      plane.rotation.x = -Math.PI / 2;
-      plane.position.set(0, -0.49, 0);
-      visual.add(plane);
+      const wireMat = getTripwireMaterial(maxAnisotropy);
+      const yWire = -0.5 + 1.5 / 16;
+      const n = connect.n;
+      const e = connect.e;
+      const s = connect.s;
+      const w = connect.w;
+      const count = (n ? 1 : 0) + (e ? 1 : 0) + (s ? 1 : 0) + (w ? 1 : 0);
+      const nsOnly = (n || s) && !e && !w;
+      const ewOnly = (e || w) && !n && !s;
+      const addFull = (rotY: number) => {
+        const wrap = new THREE.Group();
+        wrap.rotation.y = rotY;
+        const plane = new THREE.Mesh(SHARED_TRIPWIRE_FULL_GEO, wireMat);
+        plane.rotation.x = -Math.PI / 2;
+        plane.position.set(0, yWire, 0);
+        wrap.add(plane);
+        visual.add(wrap);
+      };
+      if (axis === 'x') {
+        addFull(Math.PI / 2);
+      } else if (axis === 'z') {
+        addFull(0);
+      } else if (nsOnly) {
+        addFull(0);
+      } else if (ewOnly) {
+        addFull(Math.PI / 2);
+      } else if (count === 0) {
+        // Isolated String follows player/manual facing rotation (N-S or E-W)
+        addFull(facing === 'east' || facing === 'west' ? Math.PI / 2 : 0);
+      } else {
+        const addWireArm = (rotY: number) => {
+          const arm = new THREE.Group();
+          arm.rotation.y = rotY;
+          const seg = new THREE.Mesh(SHARED_TRIPWIRE_HALF_GEO, wireMat);
+          seg.rotation.x = -Math.PI / 2;
+          seg.position.set(0, yWire, -0.25);
+          arm.add(seg);
+          visual.add(arm);
+        };
+        if (n) addWireArm(0);
+        if (e) addWireArm(-Math.PI / 2);
+        if (s) addWireArm(Math.PI);
+        if (w) addWireArm(Math.PI / 2);
+      }
     } else {
       const dotMat = getNamedCutoutMaterial('redstone_dust_dot', maxAnisotropy, {
         emissive: true,
@@ -4333,12 +4683,49 @@ export function buildBlockObject(
       }
     }
   } else if (shape === 'rail') {
-    visual.rotation.y = facingToRotationY(facing);
-    const mat = getBlockMaterial(baseId, maxAnisotropy);
-    const rail = new THREE.Mesh(SHARED_RAIL_GEO, mat);
-    rail.rotation.x = -Math.PI / 2;
-    rail.position.set(0, -0.48, 0);
-    visual.add(rail);
+    const railShape: RailShape =
+      connect.railShape ?? (facing === 'east' || facing === 'west' ? 'east_west' : 'north_south');
+    const isSlope =
+      railShape === 'ascending_north' ||
+      railShape === 'ascending_south' ||
+      railShape === 'ascending_east' ||
+      railShape === 'ascending_west';
+    const isCurve =
+      railShape === 'south_east' ||
+      railShape === 'south_west' ||
+      railShape === 'north_west' ||
+      railShape === 'north_east';
+
+    const baseMat = getBlockMaterial(baseId, maxAnisotropy);
+    const pivot = new THREE.Group();
+    if (isSlope) {
+      const plane = new THREE.Mesh(SHARED_RAIL_SLOPE_GEO, baseMat);
+      plane.rotation.x = -Math.PI / 4;
+      plane.position.set(0, 0.02, 0);
+      pivot.add(plane);
+      if (railShape === 'ascending_west') pivot.rotation.y = Math.PI / 2;
+      else if (railShape === 'ascending_south') pivot.rotation.y = Math.PI;
+      else if (railShape === 'ascending_east') pivot.rotation.y = -Math.PI / 2;
+    } else if (isCurve) {
+      const curveMat = getNamedCutoutMaterial('rail_corner', maxAnisotropy, {
+        polygonOffset: true,
+        roughness: 0.5,
+      });
+      const plane = new THREE.Mesh(SHARED_RAIL_GEO, curveMat);
+      plane.rotation.x = -Math.PI / 2;
+      plane.position.set(0, -0.48, 0);
+      pivot.add(plane);
+      if (railShape === 'north_east') pivot.rotation.y = Math.PI / 2;
+      else if (railShape === 'north_west') pivot.rotation.y = Math.PI;
+      else if (railShape === 'south_west') pivot.rotation.y = -Math.PI / 2;
+    } else {
+      const plane = new THREE.Mesh(SHARED_RAIL_GEO, baseMat);
+      plane.rotation.x = -Math.PI / 2;
+      plane.position.set(0, -0.48, 0);
+      pivot.add(plane);
+      if (railShape === 'east_west') pivot.rotation.y = Math.PI / 2;
+    }
+    visual.add(pivot);
   } else if (shape === 'cross') {
     const shortId = baseId.replace(/^minecraft:/, '');
     if (shortId === 'azalea' || shortId === 'flowering_azalea') {
@@ -5075,11 +5462,33 @@ export function buildBlockObject(
       head.castShadow = castShadow;
       visual.add(torso, head, aL, aR, rod);
     } else if (baseId === 'minecraft:dried_ghast') {
-      const mat = getBlockMaterial(baseId, maxAnisotropy);
-      const ghast = new THREE.Mesh(SHARED_UNIT_GEO, mat);
-      ghast.castShadow = castShadow;
-      ghast.receiveShadow = castShadow;
-      visual.add(ghast);
+      const eastM = getNamedOpaqueMaterial('dried_ghast_hydration_0_east', maxAnisotropy, { roughness: 0.88 });
+      const westM = getNamedOpaqueMaterial('dried_ghast_hydration_0_west', maxAnisotropy, { roughness: 0.88 });
+      const topM = getNamedOpaqueMaterial('dried_ghast_hydration_0_top', maxAnisotropy, { roughness: 0.88 });
+      const botM = getNamedOpaqueMaterial('dried_ghast_hydration_0_bottom', maxAnisotropy, { roughness: 0.88 });
+      const southM = getNamedOpaqueMaterial('dried_ghast_hydration_0_south', maxAnisotropy, { roughness: 0.88 });
+      const northM = getNamedOpaqueMaterial('dried_ghast_hydration_0_north', maxAnisotropy, { roughness: 0.88 });
+      const tentM = getNamedCutoutMaterial('dried_ghast_hydration_0_tentacles', maxAnisotropy, { roughness: 0.88 });
+
+      const body = new THREE.Mesh(SHARED_DRIED_GHAST_BODY_GEO, [eastM, westM, topM, botM, southM, northM]);
+      body.position.set(0, -0.5 + 5 / 16, 0);
+      body.castShadow = castShadow;
+      body.receiveShadow = castShadow;
+      visual.add(body);
+
+      const addTent = (geo: THREE.BufferGeometry, px: number, pz: number) => {
+        const t = new THREE.Mesh(geo, tentM);
+        t.position.set(px / 16, -0.5 + 0.5 / 16, pz / 16);
+        t.castShadow = castShadow;
+        t.receiveShadow = castShadow;
+        visual.add(t);
+      };
+      addTent(SHARED_DG_LT1_GEO, -6.5, -2);
+      addTent(SHARED_DG_LT2_GEO, -6.5, 2);
+      addTent(SHARED_DG_RT1_GEO, 6.5, -2);
+      addTent(SHARED_DG_RT2_GEO, 6.5, 2);
+      addTent(SHARED_DG_BT1_GEO, -2, 6.5);
+      addTent(SHARED_DG_BT2_GEO, 2, 6.5);
     } else {
       const mat = getBlockMaterial(baseId, maxAnisotropy);
       const h = new THREE.Mesh(SHARED_HEAD_GEO, mat);
@@ -5251,6 +5660,15 @@ function getBespokeThumbNamedDeps(baseId: string, def: BlockDefinition, shortId:
   if (shortId === 'big_dripleaf') return ['big_dripleaf_top', 'big_dripleaf_side', 'big_dripleaf_tip', 'big_dripleaf_stem'];
   if (shortId === 'small_dripleaf') return ['small_dripleaf_top', 'small_dripleaf_stem_top'];
   if (shortId === 'lever') return ['cobblestone', 'lever'];
+  if (shortId === 'tripwire_hook') return ['oak_planks', 'tripwire_hook'];
+  if (shortId === 'dried_ghast') {
+    return [
+      'dried_ghast_hydration_0_north', 'dried_ghast_hydration_0_south',
+      'dried_ghast_hydration_0_east', 'dried_ghast_hydration_0_west',
+      'dried_ghast_hydration_0_top', 'dried_ghast_hydration_0_bottom',
+      'dried_ghast_hydration_0_tentacles',
+    ];
+  }
   if (shape === 'repeater') return ['smooth_stone', shortId === 'powered_repeater' ? 'repeater_on' : 'repeater'];
   if (shape === 'comparator') return ['smooth_stone', shortId === 'powered_comparator' ? 'comparator_on' : 'comparator'];
   if (shape === 'bed') {
@@ -5376,7 +5794,6 @@ function shouldUse3DThumb(baseId: string, def: BlockDefinition, shortId: string)
     shortId === 'structure_void' ||
     shortId === 'light_block' ||
     shortId === 'brewing_stand' ||
-    shortId === 'tripwire_hook' ||
     shortId === 'tripwire' ||
     shortId === 'bamboo' ||
     shortId === 'sea_pickle' ||
@@ -5390,6 +5807,7 @@ function shouldUse3DThumb(baseId: string, def: BlockDefinition, shortId: string)
     shortId !== 'dragon_egg' &&
     shortId !== 'turtle_egg' &&
     shortId !== 'sniffer_egg' &&
+    shortId !== 'dried_ghast' &&
     shortId !== 'conduit' &&
     shortId !== 'cocoa' &&
     !shortId.includes('copper_golem_statue')
@@ -5435,6 +5853,10 @@ function renderBlockThumb3D(baseId: string, def: BlockDefinition, shortId: strin
       w: true,
       wallPost: true,
     });
+  } else if (shortId === 'tripwire_hook') {
+    obj = buildBlockObject(`${baseId}[wall=south]`, '__thumb__', 0, 0, 0, 4, false);
+  } else if (shortId === 'dried_ghast') {
+    obj = buildBlockObject(`${baseId}[facing=south]`, '__thumb__', 0, 0, 0, 4, false);
   } else {
     obj = buildBlockObject(baseId, '__thumb__', 0, 0, 0, 4, false);
   }
@@ -5479,7 +5901,7 @@ function renderBlockThumb3D(baseId: string, def: BlockDefinition, shortId: strin
     } else if (shape === 'slab' || shape === 'carpet' || shape === 'trapdoor' || shape === 'repeater' || shape === 'comparator' || shortId === 'snow_layer') {
       _thumbCenter.y = Math.min(0, _thumbCenter.y + 0.08);
       half = 0.88;
-    } else if (shape === 'chest' || shape === 'fence_gate' || shape === 'anvil' || shape === 'hopper' || shape === 'cauldron' || shape === 'cactus' || shape === 'cake' || shortId === 'bell' || shortId === 'lectern' || shortId === 'grindstone' || shortId === 'composter' || shortId === 'dragon_egg' || shortId === 'sniffer_egg' || shortId === 'big_dripleaf' || shortId === 'azalea' || shortId === 'flowering_azalea' || shortId.includes('copper_golem_statue') || isShelfBlockId(baseId)) {
+    } else if (shape === 'chest' || shape === 'fence_gate' || shape === 'anvil' || shape === 'hopper' || shape === 'cauldron' || shape === 'cactus' || shape === 'cake' || shortId === 'bell' || shortId === 'lectern' || shortId === 'grindstone' || shortId === 'composter' || shortId === 'dragon_egg' || shortId === 'sniffer_egg' || shortId === 'dried_ghast' || shortId === 'big_dripleaf' || shortId === 'azalea' || shortId === 'flowering_azalea' || shortId.includes('copper_golem_statue') || isShelfBlockId(baseId)) {
       _thumbCenter.set(0, _thumbCenter.y * 0.35, isShelfBlockId(baseId) ? _thumbCenter.z : 0);
       half = 0.88;
     } else {
@@ -5517,11 +5939,12 @@ export function getBlockThumbnail(rawId: string): string | null {
   const realFaces = getBlockRealFaces(baseId);
   const pottedPlantTex = getPottedPlantTex(baseId);
 
-  // Official Minecraft 26.3 item icons for technical blocks (barrier, structure_void, light_block)
+  // Official Minecraft 26.3 item icons for technical blocks & tripwire string
   const itemIconMap: Record<string, string> = {
     barrier: 'barrier.png',
     structure_void: 'structure_void.png',
     light_block: 'light_15.png',
+    tripwire: 'string.png',
   };
   const itemIconFile = itemIconMap[shortId];
   if (itemIconFile) {

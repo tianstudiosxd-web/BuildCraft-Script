@@ -376,7 +376,7 @@ export function BuilderWorkspace({
     (key: string) => {
       const current = blocks[key];
       if (!current) return;
-      const rotated = rotateBlockSpecCW(current);
+      const rotated = rotateBlockSpecCW(current, blocks, key);
       if (rotated === current) {
         showToast('This block cannot be rotated.');
         return;
@@ -404,6 +404,9 @@ export function BuilderWorkspace({
       const spec = parseBlockSpec(rotated);
       if (isAxisRotatableId(rotated)) {
         showToast(`Rotated axis: ${spec.axis.toUpperCase()}`);
+      } else if (spec.baseId === 'minecraft:tripwire') {
+        const orient = spec.axis === 'x' || spec.facing === 'east' || spec.facing === 'west' ? 'E-W' : 'N-S';
+        showToast(`Rotated string: ${orient}`);
       } else if (spec.baseId === 'minecraft:lever' && (spec.wall === 'floor' || spec.wall === 'ceiling')) {
         const orient = spec.facing === 'east' || spec.facing === 'west' ? 'E-W' : 'N-S';
         showToast(`Rotated lever: ${spec.wall.toUpperCase()} (${orient})`);
