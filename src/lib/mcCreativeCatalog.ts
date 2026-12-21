@@ -1,4 +1,5 @@
 import rawItems from './mcCreativeData.json';
+import { isJavaOnlyId, toBedrockItemShortId } from './bedrockIds';
 
 export type CreativeCategoryId =
   | 'building'
@@ -28,7 +29,8 @@ export interface CreativeTabDef {
   label: string;
   row: 'top' | 'bottom';
   slotIndex: number; // 0..5 for top, 0..4 for bottom
-  iconUrl: string;
+  iconUrl?: string;
+  blockThumbId?: string;
 }
 
 const MC_26_4_TEX = 'https://assets.mcasset.cloud/26.4/assets/minecraft/textures/';
@@ -80,28 +82,28 @@ export const CREATIVE_TABS: CreativeTabDef[] = [
     label: 'Building Blocks',
     row: 'top',
     slotIndex: 0,
-    iconUrl: `${MC_26_4_TEX}block/bricks.png`,
+    blockThumbId: 'minecraft:brick_block',
   },
   {
     id: 'colored',
     label: 'Colored Blocks',
     row: 'top',
     slotIndex: 1,
-    iconUrl: `${MC_26_4_TEX}block/cyan_wool.png`,
+    blockThumbId: 'minecraft:cyan_wool',
   },
   {
     id: 'natural',
     label: 'Natural Blocks',
     row: 'top',
     slotIndex: 2,
-    iconUrl: `${MC_26_4_TEX}block/grass_block_side.png`,
+    blockThumbId: 'minecraft:grass_block',
   },
   {
     id: 'functional',
     label: 'Functional Blocks',
     row: 'top',
     slotIndex: 3,
-    iconUrl: `${MC_26_4_TEX}block/oak_planks.png`,
+    blockThumbId: 'minecraft:crafting_table',
   },
   {
     id: 'redstone',
@@ -156,8 +158,9 @@ export const CREATIVE_TABS: CreativeTabDef[] = [
 
 type RawTuple = [string, string, Exclude<CreativeCategoryId, 'search'>, string, number];
 
-export const CREATIVE_ITEMS: CreativeItem[] = (rawItems as RawTuple[]).map(
-  ([id, name, category, iconCode, maxStack]) => ({
+export const CREATIVE_ITEMS: CreativeItem[] = (rawItems as RawTuple[])
+  .filter(([id]) => !isJavaOnlyId(id))
+  .map(([id, name, category, iconCode, maxStack]) => ({
     id,
     name,
     category,
@@ -165,8 +168,7 @@ export const CREATIVE_ITEMS: CreativeItem[] = (rawItems as RawTuple[]).map(
     iconUrl: getCreativeIconUrl(iconCode),
     maxStack: maxStack || 64,
     tint: getCreativeIconTint(iconCode),
-  }),
-);
+  }));
 
 export const CREATIVE_ITEM_MAP = new Map<string, CreativeItem>(
   CREATIVE_ITEMS.map((item) => [item.id, item]),
@@ -191,5 +193,5 @@ for (const item of CREATIVE_ITEMS) {
 
 export function getCreativeItemById(rawId: string): CreativeItem | undefined {
   const shortId = rawId.replace(/^minecraft:/, '');
-  return CREATIVE_ITEM_MAP.get(shortId);
+  return CREATIVE_ITEM_MAP.get(shortId) ?? CREATIVE_ITEM_MAP.get(toBedrockItemShortId(shortId));
 }

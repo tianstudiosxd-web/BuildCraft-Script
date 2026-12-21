@@ -15,6 +15,13 @@ import {
   type CreativeCategoryId,
   type CreativeItem,
 } from '../lib/mcCreativeCatalog';
+import { getBlockThumbnail, subscribeThumbReady } from '../lib/blocks';
+import { subscribeRealTextureUpdates } from '../lib/mcRealTextures';
+import { toBedrockItemShortId } from '../lib/bedrockIds';
+import {
+  resolveCreativeIcon,
+  subscribeCreativeIconUpdates,
+} from '../lib/creativeBlockIcon';
 import type { ChestSlotItem } from '../lib/projects';
 
 interface ChestInventoryModalProps {
@@ -37,6 +44,7 @@ interface HeldItem {
   id: string;
   name: string;
   icon: string;
+  iconCode: string;
   count: number;
   maxStack: number;
   tint?: string;
@@ -58,22 +66,66 @@ function getTabSprite(row: 'top' | 'bottom', slotIndex: number, active: boolean,
 function normalizeItems(items: (ChestSlotItem | null)[], slotCount: 27 | 54): (ChestSlotItem | null)[] {
   const out = new Array<ChestSlotItem | null>(slotCount).fill(null);
   for (let i = 0; i < slotCount; i++) {
-    out[i] = items[i] ?? null;
+    const raw = items[i];
+    if (!raw) {
+      out[i] = null;
+      continue;
+    }
+    const cleanId = raw.id.replace(/^minecraft:/, '');
+    const meta = getCreativeItemById(cleanId);
+    const bedrockId = meta?.id ?? toBedrockItemShortId(cleanId);
+    out[i] = bedrockId === raw.id ? raw : { ...raw, id: bedrockId };
   }
   return out;
 }
 
 function ItemSprite({
+  id,
+  iconCode,
   src,
   alt,
   tint,
   className,
 }: {
+  id?: string;
+  iconCode?: string;
   src: string;
   alt: string;
   tint?: string;
   className?: string;
 }) {
+  const iconState = id
+    ? resolveCreativeIcon({
+        id,
+        iconCode: iconCode ?? '',
+        iconUrl: src,
+        tint,
+      })
+    : { kind: 'sprite' as const };
+
+  if (iconState.kind === 'block3d') {
+    return (
+      <span className={`relative inline-flex items-center justify-center ${className ?? 'h-8 w-8'}`}>
+        <img
+          src={iconState.src}
+          alt={alt}
+          draggable={false}
+          style={PIXEL_STYLE}
+          className="h-full w-full object-contain select-none"
+        />
+      </span>
+    );
+  }
+
+  if (iconState.kind === 'loading') {
+    return (
+      <span
+        aria-hidden="true"
+        className={`relative inline-flex items-center justify-center ${className ?? 'h-8 w-8'}`}
+      />
+    );
+  }
+
   return (
     <span className={`relative inline-flex items-center justify-center ${className ?? 'h-8 w-8'}`}>
       <img
@@ -118,8 +170,32 @@ export function ChestInventoryModal({
   const [cursorPos, setCursorPos] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
   const [hoveredTip, setHoveredTip] = useState<TooltipInfo | null>(null);
   const [selectedChestSlot, setSelectedChestSlot] = useState<number | null>(null);
+  const [, setRenderRev] = useState(0);
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingThumbRef = useRef(false);
+  const lastDestroyHeldAtRef = useRef<number>(0);
+
+  // Re-render when 3D WebGL block thumbnails or real textures finish loading
+  useEffect(() => {
+    if (!open) return;
+    let timer: ReturnType<typeof setTimeout> | null = null;
+    const bump = () => {
+      if (timer !== null) return;
+      timer = setTimeout(() => {
+        timer = null;
+        setRenderRev((r) => r + 1);
+      }, 80);
+    };
+    const unsubTex = subscribeRealTextureUpdates(bump);
+    const unsubThumb = subscribeThumbReady(bump);
+    const unsubCreative = subscribeCreativeIconUpdates(bump);
+    return () => {
+      if (timer !== null) clearTimeout(timer);
+      unsubTex();
+      unsubThumb();
+      unsubCreative();
+    };
+  }, [open]);
 
   const normalized = useMemo(() => normalizeItems(items, slotCount), [items, slotCount]);
   const occupiedCount = useMemo(() => normalized.filter(Boolean).length, [normalized]);
@@ -254,10 +330,52 @@ export function ChestInventoryModal({
       id: item.id,
       name: item.name,
       icon: item.iconUrl,
+      iconCode: item.iconCode,
       count: e.button === 2 ? 1 : item.maxStack,
       maxStack: item.maxStack,
       tint: item.tint,
     });
+  };
+
+  const handleDestroySlotClick = (e: ReactMouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (held) {
+      lastDestroyHeldAtRef.current = Date.now();
+      if (held.count > 1) {
+        setHeld({ ...held, count: held.count - 1 });
+      } else {
+        setHeld(null);
+      }
+      return;
+    }
+    if (selectedChestSlot !== null) {
+      const slot = normalized[selectedChestSlot];
+      if (slot) {
+        const next = [...normalized];
+        if (slot.count > 1) {
+          next[selectedChestSlot] = { ...slot, count: slot.count - 1 };
+        } else {
+          next[selectedChestSlot] = null;
+        }
+        onChangeItems(next);
+      }
+    }
+  };
+
+  const handleDestroySlotDoubleClick = (e: ReactMouseEvent) => {
+    e.preventDefault();
+    e.stopPropagation();
+    if (held) {
+      lastDestroyHeldAtRef.current = Date.now();
+      setHeld(null);
+      return;
+    }
+    // Avoid wiping the chest if this double-click just finished deleting a held stack of 1
+    if (Date.now() - lastDestroyHeldAtRef.current < 450) {
+      return;
+    }
+    handleClearChest();
   };
 
   const handleChestSlotAction = (e: ReactMouseEvent, idx: number, isRightClick: boolean) => {
@@ -301,6 +419,7 @@ export function ChestInventoryModal({
         id: current.id,
         name: current.name ?? meta?.name ?? current.id,
         icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
+        iconCode: meta?.iconCode ?? '',
         count: current.count,
         maxStack: meta?.maxStack ?? 64,
         tint: meta?.tint,
@@ -322,6 +441,7 @@ export function ChestInventoryModal({
         id: current.id,
         name: current.name ?? meta?.name ?? current.id,
         icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
+        iconCode: meta?.iconCode ?? '',
         count: pick,
         maxStack,
         tint: meta?.tint,
@@ -336,6 +456,7 @@ export function ChestInventoryModal({
       id: current.id,
       name: current.name ?? meta?.name ?? current.id,
       icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
+      iconCode: meta?.iconCode ?? '',
       count: current.count,
       maxStack,
       tint: meta?.tint,
@@ -419,13 +540,23 @@ export function ChestInventoryModal({
                     ...PIXEL_STYLE,
                   }}
                 >
-                  <img
-                    src={tab.iconUrl}
-                    alt={tab.label}
-                    draggable={false}
-                    style={PIXEL_STYLE}
-                    className={`h-7 w-7 object-contain ${isActive ? '-translate-y-[1px]' : 'translate-y-[2px]'}`}
-                  />
+                  {(() => {
+                    const tabSrc = tab.blockThumbId ? getBlockThumbnail(tab.blockThumbId) : tab.iconUrl;
+                    return tabSrc ? (
+                      <img
+                        src={tabSrc}
+                        alt={tab.label}
+                        draggable={false}
+                        style={PIXEL_STYLE}
+                        className={`h-7 w-7 object-contain ${isActive ? '-translate-y-[1px]' : 'translate-y-[2px]'}`}
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className={`h-7 w-7 ${isActive ? '-translate-y-[1px]' : 'translate-y-[2px]'}`}
+                      />
+                    );
+                  })()}
                 </button>
               );
             })}
@@ -515,10 +646,12 @@ export function ChestInventoryModal({
                       {item && (
                         <>
                           <ItemSprite
+                            id={item.id}
+                            iconCode={item.iconCode}
                             src={item.iconUrl}
                             alt={item.name}
                             tint={item.tint}
-                            className="h-[78%] w-[78%]"
+                            className="h-[84%] w-[84%]"
                           />
                           <span className="pointer-events-none absolute inset-[2px] hidden bg-white/40 group-hover:block" />
                         </>
@@ -557,12 +690,51 @@ export function ChestInventoryModal({
               </div>
             </div>
 
-            {/* Subtle footer info matching creative tab */}
-            <div className="mt-1.5 flex items-center justify-between font-mono text-[10px] font-bold text-[#404040]">
-              <span>
+            {/* Footer: item count + authentic Minecraft Java Destroy Item (X) slot */}
+            <div className="mt-1.5 flex items-center justify-between gap-2">
+              <span className="font-mono text-[10px] font-bold text-[#404040]">
                 {filteredItems.length} / {CREATIVE_ITEMS.length} items
               </span>
-              <span>Click: pick • Shift: quick add</span>
+              <button
+                type="button"
+                aria-label="Destroy Item"
+                onClick={handleDestroySlotClick}
+                onDoubleClick={handleDestroySlotDoubleClick}
+                onContextMenu={(e) => {
+                  e.preventDefault();
+                  handleDestroySlotClick(e);
+                }}
+                onMouseEnter={() =>
+                  setHoveredTip({
+                    name: 'Destroy Item',
+                    id: 'tab:destroy',
+                    maxStack: 0,
+                  })
+                }
+                onMouseLeave={() => setHoveredTip(null)}
+                className="group relative flex h-[30px] w-[30px] shrink-0 cursor-pointer items-center justify-center"
+                style={{
+                  backgroundImage: `url(${MC_UI}/slot.png)`,
+                  backgroundSize: '100% 100%',
+                  ...PIXEL_STYLE,
+                }}
+              >
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-[2px] bg-[#b91c1c]/65 group-hover:bg-[#dc2626]/80"
+                />
+                <svg
+                  viewBox="0 0 12 12"
+                  className="pointer-events-none relative z-10 h-[16px] w-[16px]"
+                  style={{ shapeRendering: 'crispEdges' }}
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M1 1h2v2h2v2h2V3h2V1h2v2H9v2H7v2h2v2h2v2H9V9H7V7H5v2H3v2H1V9h2V7h2V5H3V3H1z"
+                    fill="#ffffff"
+                  />
+                </svg>
+              </button>
             </div>
           </div>
 
@@ -589,13 +761,23 @@ export function ChestInventoryModal({
                     ...PIXEL_STYLE,
                   }}
                 >
-                  <img
-                    src={tab.iconUrl}
-                    alt={tab.label}
-                    draggable={false}
-                    style={PIXEL_STYLE}
-                    className={`h-7 w-7 object-contain ${isActive ? 'translate-y-[1px]' : '-translate-y-[2px]'}`}
-                  />
+                  {(() => {
+                    const tabSrc = tab.blockThumbId ? getBlockThumbnail(tab.blockThumbId) : tab.iconUrl;
+                    return tabSrc ? (
+                      <img
+                        src={tabSrc}
+                        alt={tab.label}
+                        draggable={false}
+                        style={PIXEL_STYLE}
+                        className={`h-7 w-7 object-contain ${isActive ? 'translate-y-[1px]' : '-translate-y-[2px]'}`}
+                      />
+                    ) : (
+                      <span
+                        aria-hidden="true"
+                        className={`h-7 w-7 ${isActive ? 'translate-y-[1px]' : '-translate-y-[2px]'}`}
+                      />
+                    );
+                  })()}
                 </button>
               );
             })}
@@ -692,10 +874,12 @@ export function ChestInventoryModal({
                   {slot && (
                     <>
                       <ItemSprite
+                        id={slot.id}
+                        iconCode={meta?.iconCode}
                         src={slot.icon ?? meta?.iconUrl ?? FALLBACK_ICON}
                         alt={slot.name ?? slot.id}
                         tint={meta?.tint}
-                        className="h-[78%] w-[78%]"
+                        className="h-[84%] w-[84%]"
                       />
                       {slot.count > 1 && (
                         <span
@@ -711,11 +895,6 @@ export function ChestInventoryModal({
                 </button>
               );
             })}
-          </div>
-
-          <div className="mt-2 flex items-center justify-between font-mono text-[10px] font-bold text-[#404040]">
-            <span>{slotCount === 54 ? 'Large Chest (9×6)' : 'Single Chest (9×3)'}</span>
-            <span>R-Click: 1/split • Scroll: qty</span>
           </div>
         </div>
       </div>
@@ -750,7 +929,14 @@ export function ChestInventoryModal({
           className="pointer-events-none fixed z-[80] flex h-[38px] w-[38px] -translate-x-1/2 -translate-y-1/2 items-center justify-center"
           style={{ left: cursorPos.x, top: cursorPos.y }}
         >
-          <ItemSprite src={held.icon} alt={held.name} tint={held.tint} className="h-[34px] w-[34px]" />
+          <ItemSprite
+            id={held.id}
+            iconCode={held.iconCode}
+            src={held.icon}
+            alt={held.name}
+            tint={held.tint}
+            className="h-[36px] w-[36px]"
+          />
           {held.count > 1 && (
             <span
               className="absolute right-[1px] bottom-[1px] font-mono text-[12px] leading-none font-bold text-white tabular-nums"

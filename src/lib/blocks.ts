@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { drawExtraRecipe } from './extraTextureEngine';
 import { buildExtraBlocksCatalog, EXTRA_TEXTURE_RECIPES } from './extraBlocksCatalog';
+import { toBedrockBlockId } from './bedrockIds';
 import {
   ensureNamedRealTex,
   ensureRealDoorLoaded,
@@ -336,7 +337,7 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:mossy_stone_bricks', name: 'Mossy Bricks', category: 'Stone', topPattern: 'mossy_stone_bricks', sidePattern: 'mossy_stone_bricks', accentColor: '#737969', roughness: 0.88 },
   { id: 'minecraft:cracked_stone_bricks', name: 'Cracked Bricks', category: 'Stone', topPattern: 'cracked_stone_bricks', sidePattern: 'cracked_stone_bricks', accentColor: '#747474', roughness: 0.92 },
   { id: 'minecraft:smooth_stone', name: 'Smooth Stone', category: 'Stone', topPattern: 'smooth_stone', sidePattern: 'smooth_stone', accentColor: '#9f9f9f', roughness: 0.72 },
-  { id: 'minecraft:bricks', name: 'Bricks', category: 'Stone', topPattern: 'bricks', sidePattern: 'bricks', accentColor: '#966153', roughness: 0.88 },
+  { id: 'minecraft:brick_block', name: 'Bricks', category: 'Stone', topPattern: 'bricks', sidePattern: 'bricks', accentColor: '#966153', roughness: 0.88 },
   { id: 'minecraft:mud_bricks', name: 'Mud Bricks', category: 'Stone', topPattern: 'mud_bricks', sidePattern: 'mud_bricks', accentColor: '#8d6c53', roughness: 0.9 },
   { id: 'minecraft:sandstone', name: 'Sandstone', category: 'Stone', topPattern: 'sandstone_top', sidePattern: 'sandstone_side', bottomPattern: 'sandstone_top', accentColor: '#d9d0a0', roughness: 0.86 },
   { id: 'minecraft:red_sandstone', name: 'Red Sandstone', category: 'Stone', topPattern: 'ex_smooth_red_sandstone', sidePattern: 'red_sandstone_side', accentColor: '#b76024', roughness: 0.86 },
@@ -351,7 +352,7 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:deepslate_tiles', name: 'Deepslate Tiles', category: 'Stone', topPattern: 'deepslate_tiles', sidePattern: 'deepslate_tiles', accentColor: '#37373c', roughness: 0.86 },
   { id: 'minecraft:quartz_block', name: 'Quartz Block', category: 'Stone', topPattern: 'ex_smooth_quartz', sidePattern: 'quartz_block', bottomPattern: 'ex_smooth_quartz', accentColor: '#ebe6df', roughness: 0.5 },
   { id: 'minecraft:quartz_pillar', name: 'Quartz Pillar', category: 'Stone', topPattern: 'ex_smooth_quartz', sidePattern: 'quartz_pillar_side', bottomPattern: 'ex_smooth_quartz', accentColor: '#e9e4dc', roughness: 0.5 },
-  { id: 'minecraft:terracotta', name: 'Terracotta', category: 'Stone', topPattern: 'terracotta', sidePattern: 'terracotta', accentColor: '#985e43', roughness: 0.9 },
+  { id: 'minecraft:hardened_clay', name: 'Terracotta', category: 'Stone', topPattern: 'terracotta', sidePattern: 'terracotta', accentColor: '#985e43', roughness: 0.9 },
   { id: 'minecraft:bedrock', name: 'Bedrock', category: 'Stone', topPattern: 'bedrock', sidePattern: 'bedrock', accentColor: '#565656', roughness: 0.95 },
 
   // ALL 47 MINECRAFT STAIRS
@@ -425,7 +426,7 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:redstone_torch', name: 'Redstone Torch', category: 'Redstone', shape: 'torch', wallMountable: true, redstoneTorch: true, emissive: true, emissiveColor: '#ff2b1c', topPattern: 'redstone_block', sidePattern: 'redstone_block', accentColor: '#ff3b2e', roughness: 0.7 },
   { id: 'minecraft:lever', name: 'Lever', category: 'Redstone', shape: 'lever', wallMountable: true, ceilingMountable: true, topPattern: 'cobblestone', sidePattern: 'cobblestone', accentColor: '#7a7a7a', roughness: 0.85 },
   { id: 'minecraft:redstone_wire', name: 'Redstone Dust', category: 'Redstone', shape: 'redstone_wire', topPattern: 'redstone_block', sidePattern: 'redstone_block', accentColor: '#d91a0d', roughness: 0.75 },
-  { id: 'minecraft:tripwire', name: 'String', category: 'Redstone', shape: 'redstone_wire', rotatable: true, topPattern: 'iron_block', sidePattern: 'iron_block', accentColor: '#e2e6ed', roughness: 0.75 },
+  { id: 'minecraft:trip_wire', name: 'String', category: 'Redstone', shape: 'redstone_wire', rotatable: true, topPattern: 'iron_block', sidePattern: 'iron_block', accentColor: '#e2e6ed', roughness: 0.75 },
   { id: 'minecraft:unpowered_repeater', name: 'Repeater', category: 'Redstone', shape: 'repeater', rotatable: true, topPattern: 'smooth_stone', sidePattern: 'smooth_stone', accentColor: '#a6a6a6', roughness: 0.78 },
   { id: 'minecraft:unpowered_comparator', name: 'Comparator', category: 'Redstone', shape: 'comparator', rotatable: true, topPattern: 'smooth_stone', sidePattern: 'smooth_stone', accentColor: '#a6a6a6', roughness: 0.78 },
   { id: 'minecraft:piston', name: 'Piston', category: 'Redstone', rotatable: true, verticalRotatable: true, topPattern: 'piston_side', sidePattern: 'piston_side', frontPattern: 'piston_top', bottomPattern: 'piston_side', accentColor: '#b08f5a', roughness: 0.84 },
@@ -537,15 +538,15 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:obsidian', name: 'Obsidian', category: 'Nether & End', topPattern: 'obsidian', sidePattern: 'obsidian', accentColor: '#1b142c', roughness: 0.48, metalness: 0.2 },
   { id: 'minecraft:crying_obsidian', name: 'Crying Obsidian', category: 'Nether & End', topPattern: 'crying_obsidian', sidePattern: 'crying_obsidian', emissive: true, emissiveColor: '#6d1cc9', accentColor: '#381563', roughness: 0.48 },
   { id: 'minecraft:netherrack', name: 'Netherrack', category: 'Nether & End', topPattern: 'netherrack', sidePattern: 'netherrack', accentColor: '#622625', roughness: 0.94 },
-  { id: 'minecraft:nether_bricks', name: 'Nether Bricks', category: 'Nether & End', topPattern: 'nether_bricks', sidePattern: 'nether_bricks', accentColor: '#2d161b', roughness: 0.88 },
-  { id: 'minecraft:red_nether_bricks', name: 'Red Nether Bricks', category: 'Nether & End', topPattern: 'red_nether_bricks', sidePattern: 'red_nether_bricks', accentColor: '#480709', roughness: 0.88 },
+  { id: 'minecraft:nether_brick', name: 'Nether Bricks', category: 'Nether & End', topPattern: 'nether_bricks', sidePattern: 'nether_bricks', accentColor: '#2d161b', roughness: 0.88 },
+  { id: 'minecraft:red_nether_brick', name: 'Red Nether Bricks', category: 'Nether & End', topPattern: 'red_nether_bricks', sidePattern: 'red_nether_bricks', accentColor: '#480709', roughness: 0.88 },
   { id: 'minecraft:blackstone', name: 'Blackstone', category: 'Nether & End', topPattern: 'blackstone', sidePattern: 'blackstone', accentColor: '#2a242c', roughness: 0.9 },
   { id: 'minecraft:polished_blackstone', name: 'Polished Blackstone', category: 'Nether & End', topPattern: 'polished_blackstone', sidePattern: 'polished_blackstone', accentColor: '#353139', roughness: 0.65 },
   { id: 'minecraft:soul_sand', name: 'Soul Sand', category: 'Nether & End', topPattern: 'soul_sand', sidePattern: 'soul_sand', accentColor: '#4f3b30', roughness: 0.96 },
   { id: 'minecraft:crimson_planks', name: 'Crimson Planks', category: 'Nether & End', topPattern: 'crimson_planks', sidePattern: 'crimson_planks', accentColor: '#663146', roughness: 0.84 },
   { id: 'minecraft:warped_planks', name: 'Warped Planks', category: 'Nether & End', topPattern: 'warped_planks', sidePattern: 'warped_planks', accentColor: '#2b6863', roughness: 0.84 },
   { id: 'minecraft:end_stone', name: 'End Stone', category: 'Nether & End', topPattern: 'end_stone', sidePattern: 'end_stone', accentColor: '#dddfb0', roughness: 0.92 },
-  { id: 'minecraft:end_stone_bricks', name: 'End Bricks', category: 'Nether & End', topPattern: 'end_stone_bricks', sidePattern: 'end_stone_bricks', accentColor: '#d9dca9', roughness: 0.86 },
+  { id: 'minecraft:end_bricks', name: 'End Bricks', category: 'Nether & End', topPattern: 'end_stone_bricks', sidePattern: 'end_stone_bricks', accentColor: '#d9dca9', roughness: 0.86 },
   { id: 'minecraft:purpur_block', name: 'Purpur Block', category: 'Nether & End', topPattern: 'purpur_block', sidePattern: 'purpur_block', accentColor: '#aa7eaa', roughness: 0.78 },
   { id: 'minecraft:prismarine', name: 'Prismarine', category: 'Nether & End', topPattern: 'prismarine', sidePattern: 'prismarine', accentColor: '#639c97', roughness: 0.78 },
   { id: 'minecraft:prismarine_bricks', name: 'Prismarine Bricks', category: 'Nether & End', topPattern: 'prismarine_bricks', sidePattern: 'prismarine_bricks', accentColor: '#63ab9e', roughness: 0.72 },
@@ -680,6 +681,7 @@ function normalizeDirectionFlags(def: BlockDefinition): BlockDefinition {
     s === 'powered_repeater' ||
     s === 'powered_comparator' ||
     s.startsWith('shelf_') ||
+    (s.endsWith('_shelf') && s !== 'chiseled_bookshelf') ||
     s.includes('copper_golem_statue') ||
     s === 'decorated_pot' ||
     s === 'dried_ghast' ||
@@ -727,14 +729,15 @@ export function isAxisRotatableId(rawId: string): boolean {
 export function parseBlockSpec(rawId: string): BlockSpec {
   const bracketIdx = rawId.indexOf('[');
   if (bracketIdx === -1) {
-    const defaultVertical: BlockVertical = isTopFrontVerticalId(rawId)
+    const baseId = toBedrockBlockId(rawId);
+    const defaultVertical: BlockVertical = isTopFrontVerticalId(baseId)
       ? 'up'
-      : isHopperId(rawId)
+      : isHopperId(baseId)
       ? 'down'
       : 'none';
-    return { baseId: rawId, facing: 'north', wall: 'floor', half: 'bottom', vertical: defaultVertical, axis: 'y', open: false };
+    return { baseId, facing: 'north', wall: 'floor', half: 'bottom', vertical: defaultVertical, axis: 'y', open: false };
   }
-  const baseId = rawId.slice(0, bracketIdx);
+  const baseId = toBedrockBlockId(rawId.slice(0, bracketIdx));
   const meta = rawId.slice(bracketIdx + 1, rawId.lastIndexOf(']'));
   const facingMatch = meta.match(/facing=(north|east|south|west|up|down)/);
   const wallMatch = meta.match(/wall=(floor|ceiling|north|east|south|west)/);
@@ -852,7 +855,7 @@ export function rotateBlockSpecCW(
   const def = BLOCK_MAP.get(baseId);
   if (!def) return rawId;
 
-  if (baseId === 'minecraft:tripwire') {
+  if (baseId === 'minecraft:trip_wire') {
     if (axis === 'x') return `${baseId}[axis=z]`;
     if (axis === 'z') return `${baseId}[axis=x]`;
     let isCurrentlyEW = facing === 'east' || facing === 'west';
@@ -946,7 +949,7 @@ export function rotateBlockSpecHorizontalCW(rawId: string): string {
   const def = BLOCK_MAP.get(baseId);
   if (!def) return rawId;
 
-  if (baseId === 'minecraft:tripwire') {
+  if (baseId === 'minecraft:trip_wire') {
     if (axis === 'x') return `${baseId}[axis=z]`;
     if (axis === 'z') return `${baseId}[axis=x]`;
     return rawId;
@@ -1369,6 +1372,7 @@ const REDSTONE_CONNECT_IDS = new Set<string>([
   'minecraft:piston',
   'minecraft:sticky_piston',
   'minecraft:redstone_lamp',
+  'minecraft:noteblock',
   'minecraft:note_block',
   'minecraft:dropper',
   'minecraft:dispenser',
@@ -1518,7 +1522,7 @@ function computeSingleConnectState(
     };
   }
 
-  if (sp.baseId === 'minecraft:tripwire') {
+  if (sp.baseId === 'minecraft:trip_wire') {
     const [x, y, z] = key.split(',').map(Number);
     const ix = x || 0;
     const iy = y || 0;
@@ -1527,7 +1531,7 @@ function computeSingleConnectState(
       const raw = blocks[`${ix + dx},${iy},${iz + dz}`];
       if (!raw) return false;
       const nsp = parseBlockSpec(raw);
-      if (nsp.baseId === 'minecraft:tripwire') {
+      if (nsp.baseId === 'minecraft:trip_wire') {
         if (dx === 0 && nsp.axis === 'x') return false;
         if (dz === 0 && nsp.axis === 'z') return false;
         return true;
@@ -1572,7 +1576,7 @@ function computeSingleConnectState(
     let hookAttached = false;
     if (frontRaw) {
       const fsp = parseBlockSpec(frontRaw);
-      if (fsp.baseId === 'minecraft:tripwire') {
+      if (fsp.baseId === 'minecraft:trip_wire') {
         hookAttached = fsp.axis === 'y' || (dx !== 0 ? fsp.axis === 'x' : fsp.axis === 'z');
       }
     }
@@ -2684,6 +2688,7 @@ function isFlatGroundOverlayId(baseId: string): boolean {
     s === 'pink_petals' ||
     s === 'sculk_vein' ||
     s === 'pale_moss_carpet' ||
+    s === 'trip_wire' ||
     s === 'tripwire' ||
     s === 'waterlily' ||
     s === 'lily_pad' ||
@@ -2694,7 +2699,8 @@ function isFlatGroundOverlayId(baseId: string): boolean {
 }
 
 function isShelfBlockId(baseId: string): boolean {
-  return baseId.replace(/^minecraft:/, '').startsWith('shelf_');
+  const s = baseId.replace(/^minecraft:/, '');
+  return s.startsWith('shelf_') || (s.endsWith('_shelf') && s !== 'chiseled_bookshelf');
 }
 
 function isCutoutBlockDef(def: BlockDefinition): boolean {
@@ -2732,6 +2738,7 @@ function isCutoutBlockDef(def: BlockDefinition): boolean {
     id.includes('cobweb') ||
     id === 'minecraft:web' ||
     id.includes('sugar_cane') ||
+    id === 'minecraft:reeds' ||
     id.includes('kelp') ||
     id.includes('seagrass') ||
     id.includes('dripstone') ||
@@ -3964,6 +3971,7 @@ export function buildBlockObject(
   const shortBaseId = baseId.replace(/^minecraft:/, '');
   const isCustomCube =
     shortBaseId === 'stonecutter' ||
+    shortBaseId === 'grass_path' ||
     shortBaseId === 'dirt_path' ||
     shortBaseId === 'farmland' ||
     shortBaseId === 'farmland_wet' ||
@@ -4063,12 +4071,12 @@ export function buildBlockObject(
       const saw = new THREE.Mesh(SHARED_STONECUTTER_SAW_GEO, sawM);
       saw.position.set(0, -0.5 + 12.5 / 16, 0);
       visual.add(base, saw);
-    } else if (shortBaseId === 'dirt_path' || shortBaseId === 'farmland' || shortBaseId === 'farmland_wet') {
-      const sideM = shortBaseId === 'dirt_path'
+    } else if (shortBaseId === 'grass_path' || shortBaseId === 'dirt_path' || shortBaseId === 'farmland' || shortBaseId === 'farmland_wet') {
+      const sideM = shortBaseId === 'grass_path' || shortBaseId === 'dirt_path'
         ? getNamedCutoutMaterial('dirt_path_side', maxAnisotropy)
         : getNamedOpaqueMaterial('dirt', maxAnisotropy);
       const topM = getNamedOpaqueMaterial(
-        shortBaseId === 'dirt_path' ? 'dirt_path_top' : shortBaseId === 'farmland_wet' ? 'farmland_moist' : 'farmland',
+        shortBaseId === 'grass_path' || shortBaseId === 'dirt_path' ? 'dirt_path_top' : shortBaseId === 'farmland_wet' ? 'farmland_moist' : 'farmland',
         maxAnisotropy,
       );
       const botM = getNamedOpaqueMaterial('dirt', maxAnisotropy);
@@ -4363,7 +4371,7 @@ export function buildBlockObject(
       visual.add(mount);
     }
   } else if (shape === 'redstone_wire') {
-    if (baseId === 'minecraft:tripwire') {
+    if (baseId === 'minecraft:trip_wire') {
       const wireMat = getTripwireMaterial(maxAnisotropy);
       const yWire = -0.5 + 1.5 / 16;
       const n = connect.n;
@@ -4763,7 +4771,9 @@ export function buildBlockObject(
     } else if (isShelfBlockId(baseId)) {
       // Authentic vertical wall-mounted recessed wooden shelf (template_shelf_body + template_shelf_unpowered)
       visual.rotation.y = facingToRotationY(facing);
-      const wood = shortBaseId.replace(/^shelf_/, '');
+      const wood = shortBaseId.startsWith('shelf_')
+        ? shortBaseId.slice(6)
+        : shortBaseId.replace(/_shelf$/, '');
       const shelfMat = getNamedOpaqueMaterial(`${wood}_shelf`, maxAnisotropy);
       const body = new THREE.Mesh(SHARED_SHELF_BODY_GEO, shelfMat);
       body.position.set(0, 0, -0.5 + 1.5 / 16);
@@ -5856,11 +5866,14 @@ function getThumbRendererState(): ThumbRendererState | null {
 
 function getBespokeThumbNamedDeps(baseId: string, def: BlockDefinition, shortId: string): string[] {
   const shape = def.shape ?? 'cube';
-  if (isShelfBlockId(baseId)) return [`${shortId.replace(/^shelf_/, '')}_shelf`];
+  if (isShelfBlockId(baseId)) {
+    const wood = shortId.startsWith('shelf_') ? shortId.slice(6) : shortId.replace(/_shelf$/, '');
+    return [`${wood}_shelf`];
+  }
   if (shortId === 'stonecutter' || shortId === 'stonecutter_block') {
     return ['stonecutter_side', 'stonecutter_top', 'stonecutter_bottom', 'stonecutter_saw'];
   }
-  if (shortId === 'dirt_path') return ['dirt_path_side', 'dirt_path_top', 'dirt'];
+  if (shortId === 'grass_path' || shortId === 'dirt_path') return ['dirt_path_side', 'dirt_path_top', 'dirt'];
   if (shortId === 'farmland') return ['farmland', 'dirt'];
   if (shortId === 'farmland_wet') return ['farmland_moist', 'dirt'];
   if (shortId === 'enchanting_table') return ['enchanting_table_side', 'enchanting_table_top', 'enchanting_table_bottom'];
@@ -6010,6 +6023,7 @@ function shouldUse3DThumb(baseId: string, def: BlockDefinition, shortId: string)
   if (
     shape === 'cube' &&
     shortId !== 'stonecutter' &&
+    shortId !== 'grass_path' &&
     shortId !== 'dirt_path' &&
     shortId !== 'farmland' &&
     shortId !== 'farmland_wet' &&
@@ -6043,6 +6057,7 @@ function shouldUse3DThumb(baseId: string, def: BlockDefinition, shortId: string)
     shortId === 'structure_void' ||
     shortId === 'light_block' ||
     shortId === 'brewing_stand' ||
+    shortId === 'trip_wire' ||
     shortId === 'tripwire' ||
     shortId === 'bamboo' ||
     shortId === 'sea_pickle' ||
@@ -6193,6 +6208,7 @@ export function getBlockThumbnail(rawId: string): string | null {
     barrier: 'barrier.png',
     structure_void: 'structure_void.png',
     light_block: 'light_15.png',
+    trip_wire: 'string.png',
     tripwire: 'string.png',
   };
   const itemIconFile = itemIconMap[shortId];
@@ -6479,6 +6495,7 @@ export function getBlockThumbnail(rawId: string): string | null {
       shape === 'redstone_wire' ||
       shortId === 'brewing_stand' ||
       shortId === 'tripwire_hook' ||
+      shortId === 'trip_wire' ||
       shortId === 'tripwire' ||
       shortId === 'conduit' ||
       isFlatGroundOverlayId(baseId);

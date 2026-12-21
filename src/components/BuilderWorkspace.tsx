@@ -430,7 +430,7 @@ export function BuilderWorkspace({
       const spec = parseBlockSpec(rotated);
       if (isAxisRotatableId(rotated)) {
         showToast(`Rotated axis: ${spec.axis.toUpperCase()}`);
-      } else if (spec.baseId === 'minecraft:tripwire') {
+      } else if (spec.baseId === 'minecraft:trip_wire') {
         const orient = spec.axis === 'x' || spec.facing === 'east' || spec.facing === 'west' ? 'E-W' : 'N-S';
         showToast(`Rotated string: ${orient}`);
       } else if (spec.baseId === 'minecraft:lever' && (spec.wall === 'floor' || spec.wall === 'ceiling')) {

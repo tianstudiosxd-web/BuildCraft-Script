@@ -744,6 +744,7 @@ const DYNAMIC_BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {};
 // Signs & hanging signs use their own authentic *_planks.png because textures/block/*_sign.png is a 32x32 UV sheet.
 for (const wood of WOOD_TYPES) {
   DYNAMIC_BLOCK_REAL_TEX_MAP[`shelf_${wood}`] = { side: `${wood}_shelf`, top: `${wood}_planks`, bottom: `${wood}_planks` };
+  DYNAMIC_BLOCK_REAL_TEX_MAP[`${wood}_shelf`] = { side: `${wood}_shelf`, top: `${wood}_planks`, bottom: `${wood}_planks` };
   DYNAMIC_BLOCK_REAL_TEX_MAP[`${wood}_sign`] = { side: `${wood}_planks`, top: `${wood}_planks`, bottom: `${wood}_planks` };
   DYNAMIC_BLOCK_REAL_TEX_MAP[`${wood}_wall_sign`] = { side: `${wood}_planks`, top: `${wood}_planks`, bottom: `${wood}_planks` };
   DYNAMIC_BLOCK_REAL_TEX_MAP[`${wood}_hanging_sign`] = { side: `${wood}_planks`, top: `${wood}_planks`, bottom: `${wood}_planks` };
@@ -1006,12 +1007,25 @@ export const BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {
   brewing_stand: { side: 'brewing_stand', top: 'brewing_stand_base' },
   tripwire_hook: { side: 'tripwire_hook', top: 'tripwire_hook' },
   tripwire: { side: 'tripwire', top: 'tripwire' },
+  trip_wire: { side: 'tripwire', top: 'tripwire' },
   lever: { side: 'lever', top: 'lever' },
   repeater: { side: 'repeater', top: 'repeater' },
   comparator: { side: 'comparator', top: 'comparator' },
   hopper: { side: 'hopper_outside', top: 'hopper_top', bottom: 'hopper_outside' },
-  test_instance_block: { side: 'test_instance_block', top: 'test_instance_block', bottom: 'test_instance_block' },
-  test_block: { side: 'test_block_start', top: 'test_block_start', bottom: 'test_block_start' },
+  // Canonical Bedrock Edition ID texture mappings
+  brick_block: { side: 'bricks', top: 'bricks', bottom: 'bricks' },
+  nether_brick: { side: 'nether_bricks', top: 'nether_bricks', bottom: 'nether_bricks' },
+  red_nether_brick: { side: 'red_nether_bricks', top: 'red_nether_bricks', bottom: 'red_nether_bricks' },
+  end_bricks: { side: 'end_stone_bricks', top: 'end_stone_bricks', bottom: 'end_stone_bricks' },
+  hardened_clay: { side: 'terracotta', top: 'terracotta', bottom: 'terracotta' },
+  grass_path: { side: 'dirt_path_side', top: 'dirt_path_top', bottom: 'dirt' },
+  deadbush: { side: 'dead_bush', top: 'dead_bush' },
+  reeds: { side: 'sugar_cane', top: 'sugar_cane' },
+  wooden_door: { side: 'oak_door_top', top: 'oak_door_top' },
+  trapdoor: { side: 'oak_trapdoor', top: 'oak_trapdoor' },
+  wooden_button: { side: 'oak_planks', top: 'oak_planks' },
+  wooden_pressure_plate: { side: 'oak_planks', top: 'oak_planks' },
+  silver_glazed_terracotta: { side: 'light_gray_glazed_terracotta', top: 'light_gray_glazed_terracotta', bottom: 'light_gray_glazed_terracotta' },
   bamboo: { side: 'bamboo_stalk', top: 'bamboo_stalk' },
   bamboo_sapling: { side: 'bamboo_stage0', top: 'bamboo_stage0' },
   bamboo_fence: { side: 'bamboo_fence', top: 'bamboo_fence' },

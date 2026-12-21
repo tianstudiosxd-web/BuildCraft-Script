@@ -1,3 +1,5 @@
+import { toBedrockBlockId } from './bedrockIds';
+
 export type ScriptMode = 'compact' | 'detailed';
 
 export interface BlockEntry {
@@ -19,7 +21,7 @@ export function parseBlockKey(key: string): [number, number, number] {
 export function entriesFromMap(blocks: Record<string, string>): BlockEntry[] {
   return Object.entries(blocks).map(([key, blockId]) => {
     const [x, y, z] = parseBlockKey(key);
-    return { x, y, z, blockId };
+    return { x, y, z, blockId: toBedrockBlockId(blockId) };
   });
 }
 
@@ -375,7 +377,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       return;
     }
 
-    if (baseId === "minecraft:tripwire") {
+    if (baseId === "minecraft:trip_wire" || baseId === "minecraft:tripwire") {
       dimension.setBlockType(location, "minecraft:trip_wire");
       return;
     }

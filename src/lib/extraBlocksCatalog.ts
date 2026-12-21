@@ -125,7 +125,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     add({ id: `minecraft:${d.id}_concrete`, name: `${d.name} Concrete`, category: 'Colored', topPattern: concKey, sidePattern: concKey, accentColor: d.concrete, roughness: 0.78 });
     add({ id: `minecraft:${d.id}_concrete_powder`, name: `${d.name} Concrete Powder`, category: 'Colored', topPattern: powdKey, sidePattern: powdKey, accentColor: d.concrete, roughness: 0.96 });
     add({ id: `minecraft:${d.id}_terracotta`, name: `${d.name} Terracotta`, category: 'Colored', topPattern: terraKey, sidePattern: terraKey, accentColor: d.terracotta, roughness: 0.88 });
-    add({ id: `minecraft:${d.id}_glazed_terracotta`, name: `${d.name} Glazed Terracotta`, category: 'Colored', rotatable: true, topPattern: glazeKey, sidePattern: glazeKey, accentColor: d.glazed[0], roughness: 0.52 });
+    add({ id: `minecraft:${d.id === 'light_gray' ? 'silver' : d.id}_glazed_terracotta`, name: `${d.name} Glazed Terracotta`, category: 'Colored', rotatable: true, topPattern: glazeKey, sidePattern: glazeKey, accentColor: d.glazed[0], roughness: 0.52 });
     add({ id: `minecraft:${d.id}_stained_glass`, name: `${d.name} Stained Glass`, category: 'Glass & Light', transparent: true, opacity: 0.58, topPattern: glassKey, sidePattern: glassKey, accentColor: d.glass, roughness: 0.08 });
     add({ id: `minecraft:${d.id}_stained_glass_pane`, name: `${d.name} Glass Pane`, category: 'Glass & Light', shape: 'pane', rotatable: true, transparent: true, opacity: 0.58, topPattern: glassKey, sidePattern: glassKey, accentColor: d.glass, variantColor: d.glass, roughness: 0.08 });
     add({ id: `minecraft:${d.id}_shulker_box`, name: `${d.name} Shulker Box`, category: 'Decor', topPattern: shulkTop, sidePattern: shulkSide, bottomPattern: shulkSide, accentColor: d.shulker, roughness: 0.65 });
@@ -176,10 +176,10 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     add({ id: `minecraft:${w.id}_slab`, name: `${w.name} Slab`, category: 'Slabs', shape: 'slab', topPattern: pKey, sidePattern: pKey, accentColor: w.planks, roughness: 0.82 });
     add({ id: `minecraft:${w.id}_fence`, name: `${w.name} Fence`, category: 'Walls & Fences', shape: 'fence', topPattern: pKey, sidePattern: pKey, accentColor: w.planks, variantColor: w.planks, roughness: 0.84 });
     add({ id: `minecraft:${w.id}_fence_gate`, name: `${w.name} Fence Gate`, category: 'Walls & Fences', shape: 'fence_gate', rotatable: true, topPattern: pKey, sidePattern: pKey, accentColor: w.planks, variantColor: w.planks, roughness: 0.84 });
-    add({ id: `minecraft:${w.id}_door`, name: `${w.name} Door`, category: 'Doors', shape: 'door', rotatable: true, doorWindow: w.id !== 'spruce' && w.id !== 'dark_oak', topPattern: doorKey, sidePattern: doorKey, accentColor: w.planks, variantColor: w.planksDark, roughness: 0.82 });
-    add({ id: `minecraft:${w.id}_trapdoor`, name: `${w.name} Trapdoor`, category: 'Doors', shape: 'trapdoor', topPattern: trapKey, sidePattern: trapKey, accentColor: w.planks, variantColor: w.planksDark, transparent: true, roughness: 0.82 });
-    add({ id: `minecraft:${w.id}_button`, name: `${w.name} Button`, category: 'Redstone', shape: 'button', wallMountable: true, ceilingMountable: true, topPattern: pKey, sidePattern: pKey, accentColor: w.planks, variantColor: w.planks, roughness: 0.82 });
-    add({ id: `minecraft:${w.id}_pressure_plate`, name: `${w.name} Plate`, category: 'Redstone', shape: 'pressure_plate', topPattern: pKey, sidePattern: pKey, accentColor: w.planks, variantColor: w.planks, roughness: 0.82 });
+    add({ id: `minecraft:${w.id === 'oak' ? 'wooden_door' : `${w.id}_door`}`, name: `${w.name} Door`, category: 'Doors', shape: 'door', rotatable: true, doorWindow: w.id !== 'spruce' && w.id !== 'dark_oak', topPattern: doorKey, sidePattern: doorKey, accentColor: w.planks, variantColor: w.planksDark, roughness: 0.82 });
+    add({ id: `minecraft:${w.id === 'oak' ? 'trapdoor' : `${w.id}_trapdoor`}`, name: `${w.name} Trapdoor`, category: 'Doors', shape: 'trapdoor', topPattern: trapKey, sidePattern: trapKey, accentColor: w.planks, variantColor: w.planksDark, transparent: true, roughness: 0.82 });
+    add({ id: `minecraft:${w.id === 'oak' ? 'wooden_button' : `${w.id}_button`}`, name: `${w.name} Button`, category: 'Redstone', shape: 'button', wallMountable: true, ceilingMountable: true, topPattern: pKey, sidePattern: pKey, accentColor: w.planks, variantColor: w.planks, roughness: 0.82 });
+    add({ id: `minecraft:${w.id === 'oak' ? 'wooden_pressure_plate' : `${w.id}_pressure_plate`}`, name: `${w.name} Plate`, category: 'Redstone', shape: 'pressure_plate', topPattern: pKey, sidePattern: pKey, accentColor: w.planks, variantColor: w.planks, roughness: 0.82 });
     add({ id: `minecraft:${w.id}_sign`, name: `${w.name} Sign`, category: 'Decor', shape: 'sign', rotatable: true, topPattern: pKey, sidePattern: pKey, accentColor: w.planks, variantColor: w.planks, roughness: 0.82 });
     add({ id: `minecraft:${w.id}_hanging_sign`, name: `${w.name} Hanging Sign`, category: 'Decor', shape: 'hanging_sign', rotatable: true, topPattern: sSide, sidePattern: sSide, accentColor: w.stripped, variantColor: w.stripped, roughness: 0.82 });
 
@@ -445,7 +445,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   add({ id: 'minecraft:mycelium', name: 'Mycelium', category: 'Nature', topPattern: mycTop, sidePattern: mycSide, bottomPattern: 'dirt', accentColor: '#6f6265', roughness: 0.94 });
   const pathTop = regTex('ex_dirt_path_top', { kind: 'special', name: 'dirt_path_top' });
   const pathSide = regTex('ex_dirt_path_side', { kind: 'grass_overhang', topColors: ['#947941', '#a6894d'], base: 'dirt', seed: 603 });
-  add({ id: 'minecraft:dirt_path', name: 'Dirt Path', category: 'Nature', topPattern: pathTop, sidePattern: pathSide, bottomPattern: 'dirt', accentColor: '#947941', roughness: 0.92 });
+  add({ id: 'minecraft:grass_path', name: 'Dirt Path', category: 'Nature', topPattern: pathTop, sidePattern: pathSide, bottomPattern: 'dirt', accentColor: '#947941', roughness: 0.92 });
   const farmDry = regTex('ex_farmland_dry', { kind: 'special', name: 'farmland_dry' });
   add({ id: 'minecraft:farmland', name: 'Farmland', category: 'Nature', topPattern: farmDry, sidePattern: 'dirt', bottomPattern: 'dirt', accentColor: '#855c3c', roughness: 0.96 });
   const rooted = regTex('ex_rooted_dirt', { kind: 'special', name: 'rooted_dirt' });
@@ -569,13 +569,13 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     ['tall_grass', 'Tall Grass', '#4f8a2a', '#6ca840', '#84bd55', 'tall'],
     ['fern', 'Fern', '#3e7323', '#529132', '#6bad47', 'fern'],
     ['large_fern', 'Large Fern', '#3e7323', '#529132', '#6bad47', 'fern'],
-    ['dead_bush', 'Dead Bush', '#6e502f', '#8c6b43', '#4f381f', 'bush'],
+    ['deadbush', 'Dead Bush', '#6e502f', '#8c6b43', '#4f381f', 'bush'],
     ['brown_mushroom', 'Brown Mushroom', '#b89f82', '#8f6c4e', '#a88463', 'mushroom'],
     ['red_mushroom', 'Red Mushroom', '#d9d0c1', '#d92b2b', '#ffffff', 'mushroom'],
     ['crimson_roots', 'Crimson Roots', '#781d25', '#a82a34', '#cf4853', 'roots', 'Nether & End'],
     ['warped_roots', 'Warped Roots', '#166b64', '#26a399', '#52d6cb', 'roots', 'Nether & End'],
     ['nether_sprouts', 'Nether Sprouts', '#19665e', '#2da69a', '#52d6cb', 'grass', 'Nether & End'],
-    ['sugar_cane', 'Sugar Cane', '#629e40', '#8fd164', '#4d8230', 'cane'],
+    ['reeds', 'Sugar Cane', '#629e40', '#8fd164', '#4d8230', 'cane'],
     ['bamboo', 'Bamboo', '#53822c', '#76ab41', '#3d631d', 'bamboo'],
     ['kelp', 'Kelp', '#3d6e28', '#528f37', '#2b521a', 'kelp'],
     ['seagrass', 'Seagrass', '#2d7540', '#40a35a', '#1e542c', 'grass'],
@@ -755,19 +755,19 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     ['tall_dry_grass', 'Tall Dry Grass', 'Plants', 'cross', 'ex_plant_dead_bush', '#b8a45e', false],
     ['cactus_flower', 'Cactus Flower', 'Plants', 'cross', 'ex_plant_pink_tulip', '#eb75a8', false],
     ['copper_chest', 'Copper Chest', 'Decor', 'chest', 'copper_block', '#c06b4f', false],
-    ['shelf_oak', 'Oak Shelf', 'Decor', 'slab', 'oak_planks', '#a2824e', false],
-    ['shelf_spruce', 'Spruce Shelf', 'Decor', 'slab', 'spruce_planks', '#725430', false],
-    ['shelf_birch', 'Birch Shelf', 'Decor', 'slab', 'birch_planks', '#c3b27b', false],
-    ['shelf_jungle', 'Jungle Shelf', 'Decor', 'slab', 'jungle_planks', '#a07250', false],
-    ['shelf_acacia', 'Acacia Shelf', 'Decor', 'slab', 'acacia_planks', '#a85a32', false],
-    ['shelf_dark_oak', 'Dark Oak Shelf', 'Decor', 'slab', 'dark_oak_planks', '#422b14', false],
-    ['shelf_mangrove', 'Mangrove Shelf', 'Decor', 'slab', 'mangrove_planks', '#753630', false],
-    ['shelf_cherry', 'Cherry Shelf', 'Decor', 'slab', 'cherry_planks', '#e2b2ac', false],
-    ['shelf_bamboo', 'Bamboo Shelf', 'Decor', 'slab', 'bamboo_planks', '#c4ab4d', false],
-    ['shelf_crimson', 'Crimson Shelf', 'Nether & End', 'slab', 'crimson_planks', '#663146', false],
-    ['shelf_warped', 'Warped Shelf', 'Nether & End', 'slab', 'warped_planks', '#2b6863', false],
-    ['shelf_pale_oak', 'Pale Oak Shelf', 'Decor', 'slab', 'ex_planks_pale_oak', '#e3e0d8', false],
-    ['shelf_poplar', 'Poplar Shelf', 'Decor', 'slab', 'ex_planks_poplar', '#a89f91', false],
+    ['oak_shelf', 'Oak Shelf', 'Decor', 'slab', 'oak_planks', '#a2824e', false],
+    ['spruce_shelf', 'Spruce Shelf', 'Decor', 'slab', 'spruce_planks', '#725430', false],
+    ['birch_shelf', 'Birch Shelf', 'Decor', 'slab', 'birch_planks', '#c3b27b', false],
+    ['jungle_shelf', 'Jungle Shelf', 'Decor', 'slab', 'jungle_planks', '#a07250', false],
+    ['acacia_shelf', 'Acacia Shelf', 'Decor', 'slab', 'acacia_planks', '#a85a32', false],
+    ['dark_oak_shelf', 'Dark Oak Shelf', 'Decor', 'slab', 'dark_oak_planks', '#422b14', false],
+    ['mangrove_shelf', 'Mangrove Shelf', 'Decor', 'slab', 'mangrove_planks', '#753630', false],
+    ['cherry_shelf', 'Cherry Shelf', 'Decor', 'slab', 'cherry_planks', '#e2b2ac', false],
+    ['bamboo_shelf', 'Bamboo Shelf', 'Decor', 'slab', 'bamboo_planks', '#c4ab4d', false],
+    ['crimson_shelf', 'Crimson Shelf', 'Nether & End', 'slab', 'crimson_planks', '#663146', false],
+    ['warped_shelf', 'Warped Shelf', 'Nether & End', 'slab', 'warped_planks', '#2b6863', false],
+    ['pale_oak_shelf', 'Pale Oak Shelf', 'Decor', 'slab', 'ex_planks_pale_oak', '#e3e0d8', false],
+    ['poplar_shelf', 'Poplar Shelf', 'Decor', 'slab', 'ex_planks_poplar', '#a89f91', false],
   ];
   realBedrockExtras.forEach(([id, name, cat, shape, tex, accent, em]) => {
     add({

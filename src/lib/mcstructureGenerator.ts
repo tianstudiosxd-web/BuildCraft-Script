@@ -1,3 +1,4 @@
+import { toBedrockBlockId } from './bedrockIds';
 import { entriesFromMap, sanitizeFileName } from './scriptGenerator';
 
 export type ExportFormat = 'js' | 'mcstructure';
@@ -76,7 +77,7 @@ function parseSpecToBedrock(rawSpec: string): {
   extra?: { dx: number; dy: number; dz: number; entry: PaletteEntry };
 } {
   const bracketIdx = rawSpec.indexOf('[');
-  const rawBaseId = bracketIdx === -1 ? rawSpec : rawSpec.slice(0, bracketIdx);
+  const rawBaseId = toBedrockBlockId(bracketIdx === -1 ? rawSpec : rawSpec.slice(0, bracketIdx));
   const hasState = bracketIdx !== -1;
 
   const facingMatch = rawSpec.match(/facing=(north|east|south|west|up|down)/);
@@ -91,7 +92,7 @@ function parseSpecToBedrock(rawSpec: string): {
   const axis = axisMatch ? axisMatch[1] : null;
   const open = openMatch ? openMatch[1] === 'true' : false;
 
-  if (rawBaseId === 'minecraft:tripwire') {
+  if (rawBaseId === 'minecraft:trip_wire') {
     return {
       primary: {
         name: 'minecraft:trip_wire',
