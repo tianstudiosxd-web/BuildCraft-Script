@@ -11,6 +11,7 @@ import {
   HardDrive,
   LogOut,
   MousePointerClick,
+  Play,
   PlusSquare,
   Redo2,
   RotateCcw,
@@ -35,11 +36,13 @@ import {
   isAxisRotatableId,
   isBedBlockId,
   isChestBlockId,
+  isDoorBlockId,
   isTrapdoorBlockId,
   normalToWallMount,
   parseBlockSpec,
   rotateBlockSpecCW,
   rotateBlockSpecHorizontalCW,
+  toggleDoorOpen,
   toggleTrapdoorOpen,
   type BlockFacing,
   type BlockVertical,
@@ -164,6 +167,7 @@ export function BuilderWorkspace({
   const [startMenuOpen, setStartMenuOpen] = useState(true);
   const [startMenuClosable, setStartMenuClosable] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'dirty'>('idle');
+  const [previewMode, setPreviewMode] = useState(false);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [leftWidthPct, setLeftWidthPct] = useState(66);
@@ -181,6 +185,63 @@ export function BuilderWorkspace({
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
     const duration = variant === 'warning' ? 3200 : 2200;
     toastTimerRef.current = window.setTimeout(() => setToast(null), duration);
+  }, []);
+
+  const enterPreviewMode = useCallback(() => {
+    setProjectsOpen(false);
+    setActiveChestKey(null);
+    setPreviewMode(true);
+    const lockLandscape = () => {
+      try {
+        const orientation = screen.orientation as ScreenOrientation & {
+          lock?: (mode: string) => Promise<void>;
+        };
+        if (orientation && typeof orientation.lock === 'function') {
+          void orientation.lock('landscape').catch(() => {
+            // Gracefully ignore when browser/iframe disallows orientation lock
+          });
+        }
+      } catch {
+        // Ignore Screen Orientation API restrictions
+      }
+    };
+    try {
+      const el = document.documentElement;
+      if (!document.fullscreenElement && typeof el.requestFullscreen === 'function') {
+        void el
+          .requestFullscreen()
+          .then(lockLandscape)
+          .catch(() => {
+            lockLandscape();
+          });
+      } else {
+        lockLandscape();
+      }
+    } catch {
+      lockLandscape();
+    }
+  }, []);
+
+  const exitPreviewMode = useCallback(() => {
+    setPreviewMode(false);
+    setActiveChestKey(null);
+    try {
+      const orientation = screen.orientation as ScreenOrientation & {
+        unlock?: () => void;
+      };
+      orientation?.unlock?.();
+    } catch {
+      // Ignore unlock restrictions
+    }
+    try {
+      if (document.fullscreenElement && typeof document.exitFullscreen === 'function') {
+        void document.exitFullscreen().catch(() => {
+          // Ignore exitFullscreen errors
+        });
+      }
+    } catch {
+      // Ignore fullscreen API restrictions
+    }
   }, []);
 
   const rotateFacing = useCallback(() => {
@@ -574,6 +635,21 @@ export function BuilderWorkspace({
     (blockKey: string, undoPlacedKey?: string | null) => {
       const current = blocksRef.current[blockKey];
       if (!current) return;
+
+      if (isDoorBlockId(current)) {
+        const toggled = toggleDoorOpen(current);
+        commitBlocks((prev) => {
+          const next = { ...prev };
+          if (undoPlacedKey && undoPlacedKey !== blockKey) {
+            delete next[undoPlacedKey];
+          }
+          if (next[blockKey]) next[blockKey] = toggled;
+          return next;
+        });
+        const isOpen = parseBlockSpec(toggled).open;
+        showToast(isOpen ? 'Door opened.' : 'Door closed.');
+        return;
+      }
 
       if (isTrapdoorBlockId(current)) {
         const toggled = toggleTrapdoorOpen(current);
@@ -1026,6 +1102,12 @@ export function BuilderWorkspace({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (startMenuOpen || projectsOpen || activeChestKey !== null) return;
+      if (previewMode) {
+        if (e.key === 'Escape' && !document.pointerLockElement) {
+          exitPreviewMode();
+        }
+        return;
+      }
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
 
@@ -1069,6 +1151,7 @@ export function BuilderWorkspace({
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [
     clipboard.length,
+    exitPreviewMode,
     handleCopy,
     handleDuplicate,
     handlePasteAt,
@@ -1077,6 +1160,7 @@ export function BuilderWorkspace({
     handleToggleMode,
     handleUndo,
     handleRotateSelected,
+    previewMode,
     projectsOpen,
     startMenuOpen,
     activeChestKey,
@@ -1261,9 +1345,9 @@ export function BuilderWorkspace({
 
   return (
     <div className="flex h-full w-full flex-col overflow-hidden bg-[#0f172a] text-slate-100">
-      <header className="flex shrink-0 flex-col gap-1.5 border-b border-slate-700/80 bg-[#182338] px-2 py-1.5 sm:px-3 lg:flex-row lg:items-center lg:justify-between lg:gap-2 lg:px-3.5 lg:py-2">
+      <header className="flex shrink-0 flex-col gap-1.5 border-b border-slate-700/80 bg-[#182338] px-1.5 py-1.5 sm:px-3 lg:grid lg:grid-cols-[1fr_auto_1fr] lg:items-center lg:gap-2 lg:px-3.5 lg:py-2">
         {/* Row 1 (mobile/tablet) / Left (desktop): Project controls */}
-        <div className="flex min-w-0 items-center gap-1.5 lg:flex-none">
+        <div className="flex min-w-0 items-center gap-1.5 lg:justify-self-start">
           <button
             type="button"
             onClick={() => setProjectsOpen(true)}
@@ -1284,7 +1368,7 @@ export function BuilderWorkspace({
             }}
             placeholder="Structure name..."
             aria-label="Project name"
-            className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none lg:w-52 lg:flex-none"
+            className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none lg:w-40 lg:flex-none xl:w-52"
           />
           <button
             type="button"
@@ -1314,9 +1398,22 @@ export function BuilderWorkspace({
           </button>
         </div>
 
+        {/* Center (desktop / Windows only): Preview Build button */}
+        <div className="hidden lg:flex lg:items-center lg:justify-center">
+          <button
+            type="button"
+            onClick={enterPreviewMode}
+            title="Preview Build (First-Person Minecraft Mode)"
+            aria-label="Preview Build"
+            className="flex h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-emerald-500 text-slate-950 shadow-[0_2px_0_#065f46] transition-transform hover:bg-emerald-400 active:translate-y-0.5"
+          >
+            <Play className="h-4 w-4 translate-x-[0.5px] -rotate-12 fill-slate-950" />
+          </button>
+        </div>
+
         {/* Row 2 (mobile/tablet) / Right (desktop): History, Orientation & Single Export */}
-        <div className="flex min-w-0 items-center justify-between gap-1.5 lg:justify-end">
-          <div className="flex min-w-0 items-center gap-1.5">
+        <div className="flex min-w-0 flex-nowrap items-center justify-between gap-1 sm:gap-1.5 lg:justify-self-end lg:justify-end">
+          <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
             <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/70 p-0.5">
               <button
                 type="button"
@@ -1324,7 +1421,7 @@ export function BuilderWorkspace({
                 onClick={handleUndo}
                 title="Undo (Ctrl+Z)"
                 aria-label="Undo"
-                className="cursor-pointer rounded-md p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                className="cursor-pointer rounded-md p-1 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 sm:p-1.5"
               >
                 <Undo2 className="h-3.5 w-3.5" />
               </button>
@@ -1334,7 +1431,7 @@ export function BuilderWorkspace({
                 onClick={handleRedo}
                 title="Redo (Ctrl+Y)"
                 aria-label="Redo"
-                className="cursor-pointer rounded-md p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+                className="cursor-pointer rounded-md p-1 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35 sm:p-1.5"
               >
                 <Redo2 className="h-3.5 w-3.5" />
               </button>
@@ -1343,7 +1440,7 @@ export function BuilderWorkspace({
                 onClick={handleClear}
                 title="Clear entire grid"
                 aria-label="Clear entire grid"
-                className="cursor-pointer rounded-md p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+                className="cursor-pointer rounded-md p-1 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300 sm:p-1.5"
               >
                 <Trash2 className="h-3.5 w-3.5" />
               </button>
@@ -1359,7 +1456,7 @@ export function BuilderWorkspace({
                     : 'Auto-Face OFF: Using manual facing (click to follow camera)'
                 }
                 aria-label="Toggle auto-face"
-                className={`flex cursor-pointer items-center gap-1 rounded-lg border p-1.5 text-xs font-semibold whitespace-nowrap transition-colors sm:px-2 sm:py-1.5 ${
+                className={`flex cursor-pointer items-center gap-1 rounded-lg border p-1 text-xs font-semibold whitespace-nowrap transition-colors sm:px-2 sm:py-1.5 ${
                   autoFace
                     ? 'border-emerald-400/60 bg-emerald-500/20 text-emerald-200 hover:bg-emerald-500/30'
                     : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
@@ -1387,10 +1484,10 @@ export function BuilderWorkspace({
                       ).toUpperCase()} (R)`
                 }
                 aria-label="Rotate facing or selection"
-                className="flex cursor-pointer items-center gap-1 rounded-lg border border-purple-500/50 bg-purple-500/15 p-1.5 text-xs font-semibold text-purple-200 whitespace-nowrap hover:bg-purple-500/25 sm:px-2 sm:py-1.5"
+                className="flex cursor-pointer items-center gap-1 rounded-lg border border-purple-500/50 bg-purple-500/15 p-1 text-xs font-semibold text-purple-200 whitespace-nowrap hover:bg-purple-500/25 sm:px-2 sm:py-1.5"
               >
                 <RotateCw className="h-3.5 w-3.5 text-purple-300" />
-                <span className="hidden sm:inline capitalize">
+                <span className="hidden max-w-[92px] truncate capitalize sm:inline">
                   {selectedKeys.length > 0
                     ? `Rotate (${selectedKeys.length})`
                     : autoFace
@@ -1448,11 +1545,22 @@ export function BuilderWorkspace({
           <div className="flex shrink-0 items-center gap-1 lg:border-l lg:border-slate-700/80 lg:pl-1.5">
             <div
               title="Saved in browser localStorage"
-              className="hidden items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-slate-300 lg:flex"
+              className="hidden items-center gap-1 px-1.5 py-1 text-[11px] font-medium text-slate-300 xl:flex"
             >
               <HardDrive className="h-3.5 w-3.5 text-amber-400" />
               <span>Local</span>
             </div>
+
+            {/* Tablet only: keep Preview Build button next to Export */}
+            <button
+              type="button"
+              onClick={enterPreviewMode}
+              title="Preview Build (First-Person Minecraft Mode)"
+              aria-label="Preview Build"
+              className="hidden h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-emerald-500 text-slate-950 shadow-[0_2px_0_#065f46] transition-transform hover:bg-emerald-400 active:translate-y-0.5 md:flex lg:hidden"
+            >
+              <Play className="h-4 w-4 translate-x-[0.5px] -rotate-12 fill-slate-950" />
+            </button>
 
             <button
               type="button"
@@ -1462,9 +1570,9 @@ export function BuilderWorkspace({
                   ? 'Export as Minecraft Bedrock .mcstructure'
                   : 'Export as Minecraft Bedrock Script API .js'
               }
-              className="flex cursor-pointer items-center gap-1.5 rounded-xl bg-amber-400 px-3 py-1.5 font-display text-xs font-bold text-slate-950 shadow-[0_2px_0_#92400e] transition-transform hover:bg-amber-300 active:translate-y-0.5 sm:px-3.5"
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-amber-400 px-2 py-1 font-display text-[11px] font-bold text-slate-950 shadow-[0_2px_0_#92400e] transition-transform hover:bg-amber-300 active:translate-y-0.5 sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:py-1.5 sm:text-xs"
             >
-              <Download className="h-3.5 w-3.5" />
+              <Download className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
               <span className="whitespace-nowrap">Export</span>
             </button>
 
@@ -1513,8 +1621,11 @@ export function BuilderWorkspace({
                   cameraPresetRef={cameraPresetRef}
                   showFps={showFps}
                   showGrid={showGrid}
+                  previewMode={previewMode}
+                  previewPaused={Boolean(activeChestInfo) && exportFormat !== 'mcstructure'}
+                  onExitPreview={exitPreviewMode}
                 />
-                {renderToolRail(false)}
+                {!previewMode && renderToolRail(false)}
               </div>
 
               <div
@@ -1628,8 +1739,11 @@ export function BuilderWorkspace({
                 cameraPresetRef={cameraPresetRef}
                 showFps={showFps}
                 showGrid={showGrid}
+                previewMode={previewMode}
+                previewPaused={Boolean(activeChestInfo) && exportFormat !== 'mcstructure'}
+                onExitPreview={exitPreviewMode}
               />
-              {renderToolRail(true)}
+              {!previewMode && renderToolRail(true)}
             </div>
 
             <div
@@ -1688,6 +1802,7 @@ export function BuilderWorkspace({
                   showGrid={showGrid}
                   onToggleShowGrid={onToggleShowGrid}
                   onHeaderHeightChange={setPaletteHeaderH}
+                  onPreviewBuild={enterPreviewMode}
                 />
               ) : (
                 <CodePanel
@@ -1710,7 +1825,7 @@ export function BuilderWorkspace({
         {toast && (
           <div
             role={toast.variant === 'warning' ? 'alert' : 'status'}
-            className={`pointer-events-none fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold shadow-xl ${
+            className={`pointer-events-none fixed bottom-4 left-1/2 z-[90] flex -translate-x-1/2 items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold shadow-xl ${
               toast.variant === 'warning'
                 ? 'border-amber-400/70 bg-amber-950/95 text-amber-100'
                 : 'border-slate-700 bg-slate-950/92 text-white'

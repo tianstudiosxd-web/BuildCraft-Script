@@ -110,6 +110,7 @@ function parseSpecToBedrock(rawSpec: string): {
         states: {
           direction: nbtInt(dir),
           upper_block_bit: nbtByte(false),
+          open_bit: nbtByte(open),
         },
         version: BEDROCK_BLOCK_VERSION,
       },
@@ -122,6 +123,7 @@ function parseSpecToBedrock(rawSpec: string): {
           states: {
             direction: nbtInt(dir),
             upper_block_bit: nbtByte(true),
+            open_bit: nbtByte(open),
           },
           version: BEDROCK_BLOCK_VERSION,
         },

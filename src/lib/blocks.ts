@@ -819,6 +819,14 @@ export function formatBlockSpec(
     if (open) parts.push('open=true');
     return parts.length > 0 ? `${baseId}[${parts.join(',')}]` : baseId;
   }
+  if (def?.shape === 'door') {
+    const parts: string[] = [];
+    if (facing !== 'north' || open) {
+      parts.push(`facing=${facing}`);
+    }
+    if (open) parts.push('open=true');
+    return parts.length > 0 ? `${baseId}[${parts.join(',')}]` : baseId;
+  }
   if ((def?.shape === 'stairs' || def?.shape === 'slab') && half === 'top') {
     return `${baseId}[facing=${facing},half=top]`;
   }
@@ -836,6 +844,17 @@ export function isTrapdoorBlockId(rawId: string): boolean {
 export function toggleTrapdoorOpen(rawId: string): string {
   const spec = parseBlockSpec(rawId);
   if (BLOCK_MAP.get(spec.baseId)?.shape !== 'trapdoor') return rawId;
+  return formatBlockSpec(spec.baseId, spec.facing, spec.wall, spec.half, spec.vertical, spec.axis, !spec.open);
+}
+
+export function isDoorBlockId(rawId: string): boolean {
+  const { baseId } = parseBlockSpec(rawId);
+  return BLOCK_MAP.get(baseId)?.shape === 'door';
+}
+
+export function toggleDoorOpen(rawId: string): string {
+  const spec = parseBlockSpec(rawId);
+  if (BLOCK_MAP.get(spec.baseId)?.shape !== 'door') return rawId;
   return formatBlockSpec(spec.baseId, spec.facing, spec.wall, spec.half, spec.vertical, spec.axis, !spec.open);
 }
 
@@ -934,7 +953,7 @@ export function rotateBlockSpecCW(
   }
   if (def.rotatable) {
     const nextFacing = FACING_CYCLE[(FACING_CYCLE.indexOf(facing) + 1) % 4];
-    return formatBlockSpec(baseId, nextFacing, wall);
+    return formatBlockSpec(baseId, nextFacing, wall, half, vertical, axis, def.shape === 'door' ? open : false);
   }
   return rawId;
 }
@@ -1001,7 +1020,7 @@ export function rotateBlockSpecHorizontalCW(rawId: string): string {
   }
 
   if (def.rotatable) {
-    return formatBlockSpec(baseId, nextFacing, wall, half, vertical, axis);
+    return formatBlockSpec(baseId, nextFacing, wall, half, vertical, axis, def.shape === 'door' ? open : false);
   }
 
   return rawId;
@@ -4235,11 +4254,15 @@ export function buildBlockObject(
   } else if (shape === 'door') {
     visual.rotation.y = facingToRotationY(facing);
     const doorMat = getRealDoorMaterial(baseId, def, maxAnisotropy);
+    const hinge = new THREE.Group();
+    hinge.position.set(-0.41, 0.5, 0.41);
+    hinge.rotation.y = open ? Math.PI / 2 : 0;
     const slab = new THREE.Mesh(SHARED_DOOR_SLAB_GEO, doorMat);
-    slab.position.set(0, 0.5, 0.41);
+    slab.position.set(0.41, 0, 0);
     slab.castShadow = castShadow;
     slab.receiveShadow = castShadow;
-    visual.add(slab);
+    hinge.add(slab);
+    visual.add(hinge);
   } else if (shape === 'torch') {
     const shortTorchId = baseId.replace(/^minecraft:/, '');
     const torchTexName =

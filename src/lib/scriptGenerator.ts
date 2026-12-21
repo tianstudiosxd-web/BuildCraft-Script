@@ -396,9 +396,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   try {
     if (baseId.endsWith("_door")) {
       const upper = dimension.getBlock({ x: location.x, y: location.y + 1, z: location.z });
-      block.setPermutation(BlockPermutation.resolve(baseId, { direction: doorDirMap[facing] ?? 3, upper_block_bit: false }));
+      block.setPermutation(BlockPermutation.resolve(baseId, { direction: doorDirMap[facing] ?? 3, upper_block_bit: false, open_bit: open }));
       if (upper) {
-        upper.setPermutation(BlockPermutation.resolve(baseId, { direction: doorDirMap[facing] ?? 3, upper_block_bit: true }));
+        upper.setPermutation(BlockPermutation.resolve(baseId, { direction: doorDirMap[facing] ?? 3, upper_block_bit: true, open_bit: open }));
       }
       return;
     }

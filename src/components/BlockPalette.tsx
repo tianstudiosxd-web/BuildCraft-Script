@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState } from 'react';
-import { ChevronDown, Compass, RotateCw, Search, X } from 'lucide-react';
+import { ChevronDown, Compass, Play, RotateCw, Search, X } from 'lucide-react';
 import {
   BLOCK_CATALOG,
   BLOCK_CATEGORIES,
@@ -74,6 +74,7 @@ interface BlockPaletteProps {
   showGrid: boolean;
   onToggleShowGrid: () => void;
   onHeaderHeightChange?: (height: number) => void;
+  onPreviewBuild?: () => void;
 }
 
 const ROW_HEIGHT = 74;
@@ -141,6 +142,7 @@ export const BlockPalette = memo(function BlockPalette({
   showGrid,
   onToggleShowGrid,
   onHeaderHeightChange,
+  onPreviewBuild,
 }: BlockPaletteProps) {
   const headerRef = useRef<HTMLDivElement>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -306,14 +308,14 @@ export const BlockPalette = memo(function BlockPalette({
         ref={headerRef}
         className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 bg-[#1b273d] px-2.5 py-2 sm:px-3"
       >
-        <div className="flex w-full min-w-0 items-center justify-between gap-2 lg:w-auto lg:flex-1">
-          <div className="flex min-w-0 items-center gap-2">
+        <div className="flex w-full min-w-0 items-center justify-between gap-1.5 sm:gap-2 lg:w-auto lg:flex-1">
+          <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={onToggleCollapse}
               title={collapsed ? 'Expand Blocks Panel' : 'Collapse Blocks Panel'}
               aria-expanded={!collapsed}
-              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-slate-800 px-2 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700"
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-slate-800 px-1.5 py-1 text-xs font-semibold text-slate-200 hover:bg-slate-700 sm:px-2"
             >
               <ChevronDown
                 className={`h-3.5 w-3.5 transition-transform duration-200 ease-out ${
@@ -323,7 +325,7 @@ export const BlockPalette = memo(function BlockPalette({
               <span className="whitespace-nowrap">Blocks</span>
             </button>
             {activeBlock && (
-              <div className="flex min-w-0 items-center gap-1.5 text-xs text-slate-300">
+              <div className="flex min-w-0 flex-1 items-center gap-1.5 text-xs text-slate-300">
                 {activeThumb ? (
                   <img
                     src={activeThumb}
@@ -347,36 +349,50 @@ export const BlockPalette = memo(function BlockPalette({
             )}
           </div>
 
-          {activeBlock && (activeBlock.rotatable || isAxisRotatableId(activeBlock.id)) && (
-            <div className="flex shrink-0 items-center gap-1">
+          <div className="flex shrink-0 items-center gap-1">
+            {activeBlock && (activeBlock.rotatable || isAxisRotatableId(activeBlock.id)) && (
+              <>
+                <button
+                  type="button"
+                  onClick={onToggleAutoFace}
+                  title={
+                    autoFace
+                      ? 'Auto-Face ON: rotates with your camera view'
+                      : 'Auto-Face OFF: click to follow camera view'
+                  }
+                  aria-label="Toggle Auto-Face"
+                  className={`flex cursor-pointer items-center gap-1 rounded-lg border px-1.5 py-1 text-[10px] font-semibold whitespace-nowrap sm:px-2 sm:text-[11px] ${
+                    autoFace
+                      ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
+                      : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+                  }`}
+                >
+                  <Compass className="h-3 w-3" />
+                  <span className="hidden sm:inline">Auto</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={onRotateFacing}
+                  title="Rotate facing direction manually (Shortcut: R)"
+                  className="flex cursor-pointer items-center gap-1 rounded-lg border border-amber-400/50 bg-amber-400/15 px-1.5 py-1 text-[10px] font-semibold text-amber-300 whitespace-nowrap hover:bg-amber-400/25 sm:px-2 sm:text-[11px]"
+                >
+                  <RotateCw className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
+                  <span className="capitalize">{autoFace ? 'View' : facing}</span>
+                </button>
+              </>
+            )}
+            {onPreviewBuild && (
               <button
                 type="button"
-                onClick={onToggleAutoFace}
-                title={
-                  autoFace
-                    ? 'Auto-Face ON: rotates with your camera view'
-                    : 'Auto-Face OFF: click to follow camera view'
-                }
-                className={`flex cursor-pointer items-center gap-1 rounded-lg border px-2 py-1 text-[11px] font-semibold whitespace-nowrap ${
-                  autoFace
-                    ? 'border-emerald-400/50 bg-emerald-500/15 text-emerald-300 hover:bg-emerald-500/25'
-                    : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
-                }`}
+                onClick={onPreviewBuild}
+                title="Preview Build (First-Person Minecraft Mode)"
+                aria-label="Preview Build"
+                className="flex h-6 w-6 shrink-0 cursor-pointer items-center justify-center rounded-md bg-emerald-500 text-slate-950 shadow-[0_2px_0_#065f46] transition-transform hover:bg-emerald-400 active:translate-y-0.5"
               >
-                <Compass className="h-3 w-3" />
-                <span>Auto</span>
+                <Play className="h-3 w-3 translate-x-[0.5px] -rotate-12 fill-slate-950" />
               </button>
-              <button
-                type="button"
-                onClick={onRotateFacing}
-                title="Rotate facing direction manually (Shortcut: R)"
-                className="flex cursor-pointer items-center gap-1 rounded-lg border border-amber-400/50 bg-amber-400/15 px-2 py-1 text-[11px] font-semibold text-amber-300 whitespace-nowrap hover:bg-amber-400/25"
-              >
-                <RotateCw className="h-3.5 w-3.5" />
-                <span className="capitalize">{autoFace ? 'View' : facing}</span>
-              </button>
-            </div>
-          )}
+            )}
+          </div>
         </div>
 
         <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 lg:w-auto lg:shrink-0 lg:justify-end">
