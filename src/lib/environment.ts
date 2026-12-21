@@ -141,15 +141,15 @@ export function createMinecraftEnvironment(
   // MeshLambertMaterial is purely diffuse (view-independent): prevents overhead brightness/saturation shift
   const groundTopMat = new THREE.MeshLambertMaterial({
     map: grassTopTex,
-    color: '#b8c4b0',
+    color: '#d5dfcd',
   });
   const grassSideMat = new THREE.MeshLambertMaterial({
     map: grassSideTex,
-    color: '#d8ded4',
+    color: '#eaece8',
   });
   const dirtMat = new THREE.MeshLambertMaterial({
     map: dirtTex,
-    color: '#d8d8d8',
+    color: '#e8e8e8',
   });
   disposables.push(groundTopMat, grassSideMat, dirtMat);
 
@@ -199,7 +199,7 @@ export function createMinecraftEnvironment(
   // Lambert matte water keeps consistent calm Minecraft blue from both side and top-down angles
   const waterMat = new THREE.MeshLambertMaterial({
     map: waterTex,
-    color: '#c4daf7',
+    color: '#d2e4fa',
     transparent: true,
     opacity: 0.86,
   });
@@ -267,7 +267,7 @@ export function createMinecraftEnvironment(
   const cloudCount = 52;
   const cloudGeo = new THREE.BoxGeometry(1, 1, 1);
   const cloudMat = new THREE.MeshLambertMaterial({
-    color: '#e4ecf5',
+    color: '#d8e3ee',
     transparent: true,
     opacity: 0.78,
   });

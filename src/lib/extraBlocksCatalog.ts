@@ -40,7 +40,7 @@ const WOOD_FAMILIES: WoodFamily[] = [
   { id: 'dark_oak', name: 'Dark Oak', planks: '#422b14', planksDark: '#28180a', bark: '#3c2e1c', ridge: '#271e12', woodTop: '#4a3117', stripped: '#4a3925', strippedRidge: '#3b2d1c', leaf: ['#386b1e', '#458225', '#2b5416', '#1e3d0f'], saplingTop: '#3b6e20', saplingStem: '#3c2e1c', seed: 60 },
   { id: 'mangrove', name: 'Mangrove', planks: '#753630', planksDark: '#4e211c', bark: '#54432a', ridge: '#3b2e1c', woodTop: '#7a352f', stripped: '#77352e', strippedRidge: '#632a24', leaf: ['#5c7e2c', '#6f9637', '#4b6822', '#364d17'], saplingTop: '#5e822e', saplingStem: '#54432a', seed: 70 },
   { id: 'cherry', name: 'Cherry', planks: '#e2b2ac', planksDark: '#b6837f', bark: '#39222c', ridge: '#26151d', woodTop: '#e3b4b0', stripped: '#dfada7', strippedRidge: '#c7958f', leaf: ['#e59fb5', '#f2bad0', '#d4829c', '#bf6a86'], leafPetal: '#ffd9e8', saplingTop: '#f2adc6', saplingStem: '#452835', seed: 80 },
-  { id: 'bamboo', name: 'Bamboo', planks: '#c4ab4d', planksDark: '#8e782d', bark: '#688c34', ridge: '#4e6b24', woodTop: '#c4ad54', stripped: '#c9b252', strippedRidge: '#a8923d', saplingTop: '#688c34', saplingStem: '#537328', seed: 90 },
+  { id: 'bamboo', name: 'Bamboo', planks: '#c4ab4d', planksDark: '#8e782d', bark: '#688c34', ridge: '#4e6b24', woodTop: '#c4ad54', stripped: '#c9b252', strippedRidge: '#a8923d', seed: 90 },
   { id: 'crimson', name: 'Crimson', planks: '#663146', planksDark: '#431d2d', bark: '#5c1a1d', ridge: '#7a2540', woodTop: '#6f3246', stripped: '#883a5d', strippedRidge: '#702f4d', logWord: 'stem', woodWord: 'hyphae', saplingTop: '#a3262e', saplingStem: '#7d4455', seed: 100, nether: true },
   { id: 'warped', name: 'Warped', planks: '#2b6863', planksDark: '#194542', bark: '#16605c', ridge: '#23827d', woodTop: '#33756f', stripped: '#38968f', strippedRidge: '#2a7872', logWord: 'stem', woodWord: 'hyphae', saplingTop: '#169c92', saplingStem: '#4f7a78', seed: 110, nether: true },
   { id: 'pale_oak', name: 'Pale Oak', planks: '#e3e0d8', planksDark: '#b3b0a6', bark: '#59554e', ridge: '#403d38', woodTop: '#dbd7ce', stripped: '#d6d1c6', strippedRidge: '#bab5aa', leaf: ['#6e756a', '#7e857a', '#5e645b', '#4d524a'], saplingTop: '#737a6f', saplingStem: '#59554e', seed: 120 },
@@ -183,7 +183,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     add({ id: `minecraft:${w.id}_sign`, name: `${w.name} Sign`, category: 'Decor', shape: 'sign', rotatable: true, topPattern: pKey, sidePattern: pKey, accentColor: w.planks, variantColor: w.planks, roughness: 0.82 });
     add({ id: `minecraft:${w.id}_hanging_sign`, name: `${w.name} Hanging Sign`, category: 'Decor', shape: 'hanging_sign', rotatable: true, topPattern: sSide, sidePattern: sSide, accentColor: w.stripped, variantColor: w.stripped, roughness: 0.82 });
 
-    if (w.leaf) {
+    if (w.leaf && w.id !== 'poplar') {
       const lfKey = regTex(`ex_leaf_${w.id}`, { kind: 'leaves', c1: w.leaf[0], c2: w.leaf[1], c3: w.leaf[2], dark: w.leaf[3], seed: w.seed + 8, alpha: true, petal: w.leafPetal });
       add({ id: `minecraft:${w.id}_leaves`, name: `${w.name} Leaves`, category: 'Nature', transparent: true, topPattern: lfKey, sidePattern: lfKey, accentColor: w.leaf[0], roughness: 0.92 });
     }
@@ -437,7 +437,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   const heavyKey = regTex('ex_heavy_core', { kind: 'special', name: 'heavy_core' });
   add({ id: 'minecraft:heavy_core', name: 'Heavy Core', category: 'Minerals', shape: 'head', topPattern: heavyKey, sidePattern: heavyKey, accentColor: '#4f545c', variantColor: '#4f545c', roughness: 0.4, metalness: 0.75 });
   const chainKey = regTex('ex_chain', { kind: 'special', name: 'chain' });
-  add({ id: 'minecraft:chain', name: 'Chain', category: 'Decor', shape: 'chain', transparent: true, topPattern: chainKey, sidePattern: chainKey, accentColor: '#373e47', variantColor: '#373e47', roughness: 0.45, metalness: 0.78 });
+  add({ id: 'minecraft:iron_chain', name: 'Iron Chain', category: 'Decor', shape: 'chain', transparent: true, topPattern: chainKey, sidePattern: chainKey, accentColor: '#373e47', variantColor: '#373e47', roughness: 0.45, metalness: 0.78 });
 
   // --- 6. NATURE, TERRAIN, ICE, SCULK, SPONGE, CORALS, MUSHROOMS & PLANTS ---
   const mycTop = regTex('ex_myc_top', { kind: 'noise', base: '#6f6265', palette: ['#5e5356', '#6f6265', '#7f7175', '#52474a'], seed: 601 });
@@ -447,9 +447,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   const pathSide = regTex('ex_dirt_path_side', { kind: 'grass_overhang', topColors: ['#947941', '#a6894d'], base: 'dirt', seed: 603 });
   add({ id: 'minecraft:dirt_path', name: 'Dirt Path', category: 'Nature', topPattern: pathTop, sidePattern: pathSide, bottomPattern: 'dirt', accentColor: '#947941', roughness: 0.92 });
   const farmDry = regTex('ex_farmland_dry', { kind: 'special', name: 'farmland_dry' });
-  const farmWet = regTex('ex_farmland_wet', { kind: 'special', name: 'farmland_wet' });
   add({ id: 'minecraft:farmland', name: 'Farmland', category: 'Nature', topPattern: farmDry, sidePattern: 'dirt', bottomPattern: 'dirt', accentColor: '#855c3c', roughness: 0.96 });
-  add({ id: 'minecraft:farmland_wet', name: 'Wet Farmland', category: 'Nature', topPattern: farmWet, sidePattern: 'dirt', bottomPattern: 'dirt', accentColor: '#4a2e18', roughness: 0.85 });
   const rooted = regTex('ex_rooted_dirt', { kind: 'special', name: 'rooted_dirt' });
   add({ id: 'minecraft:rooted_dirt', name: 'Rooted Dirt', category: 'Nature', topPattern: rooted, sidePattern: rooted, accentColor: '#866043', roughness: 0.96 });
   const suspSand = regTex('ex_susp_sand', { kind: 'special', name: 'suspicious_sand' });
@@ -463,10 +461,8 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   add({ id: 'minecraft:snow_layer', name: 'Snow Layer', category: 'Nature', shape: 'carpet', topPattern: 'snow', sidePattern: 'snow', accentColor: '#eef5f8', variantColor: '#eef5f8', roughness: 0.88 });
   const powSnow = regTex('ex_powder_snow', { kind: 'special', name: 'powder_snow' });
   const blueIce = regTex('ex_blue_ice', { kind: 'special', name: 'blue_ice' });
-  const frostIce = regTex('ex_frosted_ice', { kind: 'special', name: 'frosted_ice' });
   add({ id: 'minecraft:powder_snow', name: 'Powder Snow', category: 'Nature', topPattern: powSnow, sidePattern: powSnow, accentColor: '#f2f7fa', roughness: 0.92 });
   add({ id: 'minecraft:blue_ice', name: 'Blue Ice', category: 'Nature', topPattern: blueIce, sidePattern: blueIce, accentColor: '#74a7fd', roughness: 0.14 });
-  add({ id: 'minecraft:frosted_ice', name: 'Frosted Ice', category: 'Nature', transparent: true, opacity: 0.8, topPattern: frostIce, sidePattern: frostIce, accentColor: '#99c4ff', roughness: 0.2 });
 
   // Sponge, Slime, Honey, Honeycomb, Dried Kelp, Bone, Cactus, Carved Pumpkin, Jack o'Lantern
   const spgDry = regTex('ex_sponge', { kind: 'sponge', wet: false });
@@ -522,8 +518,6 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   const epfT = regTex('ex_epf_t', { kind: 'special', name: 'end_portal_frame_top' });
   const epfS = regTex('ex_epf_s', { kind: 'special', name: 'end_portal_frame_side' });
   const endRodK = regTex('ex_end_rod', { kind: 'noise', base: '#f0e8ef', spread: 10, seed: 646 });
-  const nPort = regTex('ex_nether_portal', { kind: 'special', name: 'nether_portal' });
-  const ePort = regTex('ex_end_portal', { kind: 'special', name: 'end_portal' });
 
   add({ id: 'minecraft:crimson_nylium', name: 'Crimson Nylium', category: 'Nether & End', topPattern: crimNylT, sidePattern: crimNylS, bottomPattern: 'netherrack', accentColor: '#821f1e', roughness: 0.92 });
   add({ id: 'minecraft:warped_nylium', name: 'Warped Nylium', category: 'Nether & End', topPattern: warpNylT, sidePattern: warpNylS, bottomPattern: 'netherrack', accentColor: '#2b736b', roughness: 0.92 });
@@ -539,8 +533,6 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   add({ id: 'minecraft:chorus_flower', name: 'Chorus Flower', category: 'Nether & End', topPattern: chFlow, sidePattern: chFlow, accentColor: '#a689a6', roughness: 0.85 });
   add({ id: 'minecraft:dragon_egg', name: 'Dragon Egg', category: 'Nether & End', shape: 'head', topPattern: dragEgg, sidePattern: dragEgg, accentColor: '#1e102e', variantColor: '#170d24', roughness: 0.7 });
   add({ id: 'minecraft:end_portal_frame', name: 'End Portal Frame', category: 'Nether & End', shape: 'slab', topPattern: epfT, sidePattern: epfS, accentColor: '#4f7a6d', roughness: 0.72 });
-  add({ id: 'minecraft:portal', name: 'Nether Portal', category: 'Nether & End', transparent: true, opacity: 0.78, emissive: true, emissiveColor: '#8d36f2', topPattern: nPort, sidePattern: nPort, accentColor: '#7329d9', roughness: 0.2 });
-  add({ id: 'minecraft:end_portal', name: 'End Portal', category: 'Nether & End', shape: 'carpet', emissive: true, emissiveColor: '#1f7a73', topPattern: ePort, sidePattern: ePort, accentColor: '#06060a', variantColor: '#0a1414', roughness: 0.1 });
 
   // Mushroom blocks
   const redMushBlk = regTex('ex_red_mush_blk', { kind: 'mushroom_block', color: '#c42e29', spots: '#e8e0d5', seed: 650 });
@@ -601,10 +593,6 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     ['waterlily', 'Lily Pad', '#2e6e24', '#49993a', '#1f4f18', 'lily'],
     ['pale_hanging_moss', 'Pale Hanging Moss', '#666e64', '#7d857b', '#525951', 'vine'],
     ['nether_wart', 'Nether Wart', '#6e1416', '#9e1c1f', '#cc2d31', 'roots', 'Nether & End'],
-    ['wheat', 'Wheat Crop', '#7a9e33', '#d9be4c', '#f2dc79', 'grass'],
-    ['carrots', 'Carrot Crop', '#4d8a2c', '#69ad42', '#eb7e1e', 'roots'],
-    ['potatoes', 'Potato Crop', '#4d8a2c', '#69ad42', '#d1a85e', 'roots'],
-    ['beetroots', 'Beetroot Crop', '#4d8a2c', '#a3283d', '#69ad42', 'roots'],
   ];
   plants.forEach(([id, name, stem, top, accent, style, cat]) => {
     const k = regTex(`ex_plant_${id}`, { kind: 'cross_plant', stem, top, accent, style });
@@ -691,7 +679,6 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   const bellK = mkSpec('bell');
   const ironTrap = regTex('ex_iron_trapdoor', { kind: 'trapdoor', base: '#cfd4db', dark: '#8d9299', style: 'iron', seed: 777 });
   const dayTop = regTex('ex_daylight_top', { kind: 'chiseled', base: '#d4c39e', light: '#f2ead0', dark: '#70654e', motif: 'grid', seed: 778 });
-  const redLampOn = regTex('ex_redstone_lamp_on', { kind: 'copper_bulb', base: '#b87638', light: '#ffd994', dark: '#472a13', lit: true, seed: 779 });
 
   const utils: BlockDefinition[] = [
     { id: 'minecraft:barrel', name: 'Barrel', category: 'Decor', rotatable: true, topPattern: barrelT, sidePattern: barrelS, bottomPattern: barrelT, accentColor: '#87643b', roughness: 0.84 },
@@ -730,8 +717,6 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     { id: 'minecraft:creaking_heart', name: 'Creaking Heart', category: 'Nature', emissive: true, emissiveColor: '#eb7d1c', topPattern: creakK, sidePattern: creakK, accentColor: '#eb7d1c', roughness: 0.85 },
     { id: 'minecraft:iron_trapdoor', name: 'Iron Trapdoor', category: 'Doors', shape: 'trapdoor', transparent: true, topPattern: ironTrap, sidePattern: ironTrap, accentColor: '#cfd4db', variantColor: '#8d9299', roughness: 0.3, metalness: 0.72 },
     { id: 'minecraft:daylight_detector', name: 'Daylight Detector', category: 'Redstone', shape: 'slab', topPattern: dayTop, sidePattern: 'oak_planks', accentColor: '#d4c39e', roughness: 0.58 },
-    { id: 'minecraft:daylight_detector_inverted', name: 'Inverted Daylight Sensor', category: 'Redstone', shape: 'slab', topPattern: 'tinted_glass', sidePattern: 'oak_planks', accentColor: '#5c6b80', roughness: 0.55 },
-    { id: 'minecraft:lit_redstone_lamp', name: 'Redstone Lamp (Lit)', category: 'Glass & Light', emissive: true, emissiveColor: '#ffbe4d', topPattern: redLampOn, sidePattern: redLampOn, accentColor: '#ffd994', roughness: 0.5 },
     { id: 'minecraft:rail', name: 'Rail', category: 'Redstone', shape: 'rail', transparent: true, topPattern: mkSpec('rail'), sidePattern: mkSpec('rail'), accentColor: '#9ba1a8', roughness: 0.5 },
     { id: 'minecraft:golden_rail', name: 'Powered Rail', category: 'Redstone', shape: 'rail', transparent: true, topPattern: mkSpec('powered_rail'), sidePattern: mkSpec('powered_rail'), accentColor: '#d9a429', roughness: 0.4 },
     { id: 'minecraft:detector_rail', name: 'Detector Rail', category: 'Redstone', shape: 'rail', transparent: true, topPattern: mkSpec('detector_rail'), sidePattern: mkSpec('detector_rail'), accentColor: '#b34d4d', roughness: 0.5 },
@@ -749,16 +734,6 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     { id: 'minecraft:piglin_head', name: 'Piglin Head', category: 'Decor', shape: 'head', rotatable: true, topPattern: mkSpec('head_piglin'), sidePattern: mkSpec('head_piglin'), accentColor: '#c78f69', variantColor: '#c78f69', roughness: 0.85 },
     { id: 'minecraft:player_head', name: 'Player Head', category: 'Decor', shape: 'head', rotatable: true, topPattern: mkSpec('head_player'), sidePattern: mkSpec('head_player'), accentColor: '#b88b68', variantColor: '#b88b68', roughness: 0.85 },
     { id: 'minecraft:dragon_head', name: 'Dragon Head', category: 'Decor', shape: 'head', rotatable: true, topPattern: mkSpec('head_dragon'), sidePattern: mkSpec('head_dragon'), accentColor: '#1b1a1f', variantColor: '#1b1a1f', roughness: 0.72 },
-    { id: 'minecraft:command_block', name: 'Command Block', category: 'Redstone', topPattern: mkSpec('command_block'), sidePattern: mkSpec('command_block'), accentColor: '#b87a56', roughness: 0.6 },
-    { id: 'minecraft:repeating_command_block', name: 'Repeating Command Block', category: 'Redstone', topPattern: mkSpec('repeating_command_block'), sidePattern: mkSpec('repeating_command_block'), accentColor: '#6d479e', roughness: 0.6 },
-    { id: 'minecraft:chain_command_block', name: 'Chain Command Block', category: 'Redstone', topPattern: mkSpec('chain_command_block'), sidePattern: mkSpec('chain_command_block'), accentColor: '#49876e', roughness: 0.6 },
-    { id: 'minecraft:structure_block', name: 'Structure Block', category: 'Redstone', topPattern: mkSpec('structure_block'), sidePattern: mkSpec('structure_block'), accentColor: '#6b4d78', roughness: 0.65 },
-    { id: 'minecraft:jigsaw', name: 'Jigsaw Block', category: 'Redstone', topPattern: mkSpec('jigsaw'), sidePattern: mkSpec('jigsaw'), accentColor: '#6e5c78', roughness: 0.65 },
-    { id: 'minecraft:barrier', name: 'Barrier', category: 'Decor', transparent: true, topPattern: mkSpec('barrier'), sidePattern: mkSpec('barrier'), accentColor: '#d92121', roughness: 0.3 },
-    { id: 'minecraft:light_block', name: 'Light Block', category: 'Glass & Light', transparent: true, emissive: true, emissiveColor: '#fff080', topPattern: mkSpec('light_block'), sidePattern: mkSpec('light_block'), accentColor: '#fff096', roughness: 0.2 },
-    { id: 'minecraft:border_block', name: 'Border Block', category: 'Walls & Fences', shape: 'wall', topPattern: mkSpec('barrier'), sidePattern: mkSpec('barrier'), accentColor: '#d92121', variantColor: '#d92121', roughness: 0.7 },
-    { id: 'minecraft:allow', name: 'Allow Block', category: 'Decor', topPattern: regTex('ex_allow', { kind: 'chiseled', base: '#6b8c42', light: '#a3c96e', dark: '#3e5424', motif: 'square', seed: 790 }), sidePattern: regTex('ex_allow', { kind: 'chiseled', base: '#6b8c42', light: '#a3c96e', dark: '#3e5424', motif: 'square', seed: 790 }), accentColor: '#6b8c42', roughness: 0.75 },
-    { id: 'minecraft:deny', name: 'Deny Block', category: 'Decor', topPattern: regTex('ex_deny', { kind: 'chiseled', base: '#8c3d3d', light: '#c96767', dark: '#542020', motif: 'square', seed: 791 }), sidePattern: regTex('ex_deny', { kind: 'chiseled', base: '#8c3d3d', light: '#c96767', dark: '#542020', motif: 'square', seed: 791 }), accentColor: '#8c3d3d', roughness: 0.75 },
   ];
   utils.forEach(add);
 
@@ -766,61 +741,10 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   // colored banners/candles/cakes, wood bark variants, redstone powered states, etc.
   const extras: Array<[string, string, Exclude<BlockCategory, 'All'>, BlockShape, string, string]> = [];
 
-  // Lit/powered/stage variants & iconic Bedrock blocks (real Minecraft IDs!)
+  // Official Minecraft 26.3 Creative-tab additions (shelves, copper decor, wilderness plants, etc.)
   const realBedrockExtras: Array<[string, string, Exclude<BlockCategory, 'All'>, BlockShape, string, string, boolean?]> = [
-    ['lit_furnace', 'Lit Furnace', 'Glass & Light', 'cube', 'furnace_side', '#ff9924', true],
-    ['lit_blast_furnace', 'Lit Blast Furnace', 'Glass & Light', 'cube', blastF, '#ff9924', true],
-    ['lit_smoker', 'Lit Smoker', 'Glass & Light', 'cube', smokerF, '#ff9924', true],
-    ['lit_redstone_ore', 'Lit Redstone Ore', 'Minerals', 'cube', 'redstone_ore', '#ff3b2e', true],
-    ['lit_deepslate_redstone_ore', 'Lit Deepslate Redstone Ore', 'Minerals', 'cube', 'ex_ore_deepslate_redstone_ore', '#ff3b2e', true],
-    ['powered_repeater', 'Powered Repeater', 'Redstone', 'repeater', 'smooth_stone', '#ff2b1c', true],
-    ['powered_comparator', 'Powered Comparator', 'Redstone', 'comparator', 'smooth_stone', '#ff2b1c', true],
-    ['unlit_redstone_torch', 'Unlit Redstone Torch', 'Redstone', 'torch', 'redstone_block', '#522926', false],
-    ['piston_arm_collision', 'Piston Head', 'Redstone', 'slab', 'piston_top', '#b08f5a', false],
-    ['sticky_piston_arm_collision', 'Sticky Piston Head', 'Redstone', 'slab', 'sticky_piston_top', '#6fbf52', false],
-    ['redstone_lamp_off', 'Redstone Lamp (Off)', 'Redstone', 'cube', 'redstone_lamp', '#6e4926', false],
-    ['glowingobsidian', 'Glowing Obsidian', 'Nether & End', 'cube', 'crying_obsidian', '#ff4733', true],
-    ['netherreactor', 'Nether Reactor Core', 'Nether & End', 'cube', 'lapis_block', '#386be3', false],
-    ['stonecutter', 'Legacy Stonecutter', 'Stone', 'cube', 'cobblestone', '#7f7f7f', false],
-    ['lava', 'Lava', 'Nether & End', 'cube', 'magma', '#ff5900', true],
-    ['flowing_lava', 'Flowing Lava', 'Nether & End', 'cube', 'magma', '#ff6e14', true],
-    ['flowing_water', 'Flowing Water', 'Nature', 'cube', 'water', '#367df0', false],
-    ['bubble_column', 'Bubble Column', 'Nature', 'cube', 'water', '#62a4ff', false],
-    ['fire', 'Fire', 'Glass & Light', 'cross', 'ex_plant_torchflower', '#ff991a', true],
-    ['soul_fire', 'Soul Fire', 'Glass & Light', 'cross', 'ex_plant_warped_roots', '#3ce2f2', true],
-    ['bamboo_sapling', 'Bamboo Shoot', 'Plants', 'cross', 'ex_plant_bamboo', '#5d8f34', false],
-    ['melon_stem', 'Melon Stem', 'Plants', 'cross', 'ex_plant_short_grass', '#7fa83b', false],
-    ['pumpkin_stem', 'Pumpkin Stem', 'Plants', 'cross', 'ex_plant_short_grass', '#91a83b', false],
-    ['cocoa', 'Cocoa Pod', 'Plants', 'head', 'ex_wool_brown', '#9e5d2e', false],
-    ['kelp_plant', 'Kelp Plant', 'Plants', 'cross', 'ex_plant_kelp', '#3d6e28', false],
-    ['tall_seagrass', 'Tall Seagrass', 'Plants', 'cross', 'ex_plant_seagrass', '#2d7540', false],
-    ['cave_vines_body_with_berries', 'Cave Vines (Berries)', 'Plants', 'cross', 'ex_plant_cave_vines', '#ffbf36', true],
-    ['cave_vines_head_with_berries', 'Glow Berry Vine Tip', 'Plants', 'cross', 'ex_plant_cave_vines', '#ffbf36', true],
-    ['big_dripleaf_stem', 'Big Dripleaf Stem', 'Plants', 'cross', 'ex_plant_bamboo', '#4f7a2c', false],
-    ['pitcher_crop', 'Pitcher Crop', 'Plants', 'cross', 'ex_plant_pitcher_plant', '#3ca399', false],
-    ['torchflower_crop', 'Torchflower Crop', 'Plants', 'cross', 'ex_plant_torchflower', '#f5761a', false],
-    ['chorus_flower_dead', 'Dead Chorus Flower', 'Nether & End', 'cube', chFlow, '#6e526e', false],
-    ['structure_void', 'Structure Void', 'Decor', 'cube', 'ex_sp_barrier', '#d948c7', false],
-    ['invisible_bedrock', 'Invisible Bedrock', 'Stone', 'cube', 'bedrock', '#707070', false],
-    ['camera', 'Camera Block', 'Decor', 'cube', 'iron_block', '#525259', false],
-    ['end_gateway', 'End Gateway', 'Nether & End', 'cube', ePort, '#0a0f12', false],
-    ['frosted_ice_cracked', 'Cracked Frosted Ice', 'Nature', 'cube', frostIce, '#b8d7ff', false],
-    ['reinforced_glass', 'Hardened Glass', 'Glass & Light', 'cube', 'glass', '#d9f2fa', false],
-    ['chemistry_table', 'Compound Creator', 'Decor', 'cube', 'iron_block', '#8c949e', false],
-    ['element_constructor', 'Element Constructor', 'Decor', 'cube', 'smooth_stone', '#4d6685', false],
-    ['lab_table', 'Lab Table', 'Decor', 'cube', 'polished_andesite', '#a3a8b0', false],
-    ['material_reducer', 'Material Reducer', 'Decor', 'cube', 'iron_block', '#5f6875', false],
-    ['underwater_torch', 'Underwater Torch', 'Glass & Light', 'torch', 'sea_lantern', '#84f0f5', true],
-    ['colored_torch_rg', 'Red Torch', 'Glass & Light', 'torch', 'redstone_block', '#ff473d', true],
-    ['colored_torch_bp', 'Blue Torch', 'Glass & Light', 'torch', 'lapis_block', '#478eff', true],
-    ['hard_glass_pane', 'Hardened Glass Pane', 'Glass & Light', 'pane', 'glass', '#d9f2fa', false],
-    ['ochre_froglight_side', 'Ochre Froglight (Alt)', 'Glass & Light', 'cube', fgO, '#f5e08f', true],
-    ['verdant_froglight_side', 'Verdant Froglight (Alt)', 'Glass & Light', 'cube', fgV, '#b8e8b0', true],
-    ['pearlescent_froglight_side', 'Pearlescent Froglight (Alt)', 'Glass & Light', 'cube', fgP, '#e6cce0', true],
     ['tripwire_hook', 'Tripwire Hook', 'Redstone', 'lever', 'oak_planks', '#9498a1', false],
-    ['tripwire', 'Tripwire', 'Redstone', 'redstone_wire', 'white_wool', '#e6e8ea', false],
     ['copper_lantern', 'Copper Lantern', 'Glass & Light', 'lantern', 'cut_copper', '#e08543', true],
-    ['iron_chain', 'Heavy Iron Chain', 'Decor', 'chain', chainKey, '#4c525c', false],
     ['decorated_pot', 'Decorated Pot', 'Decor', 'head', 'terracotta', '#9c5a43', false],
     ['dried_ghast', 'Dried Ghast', 'Nether & End', 'head', boneS, '#d6d2cc', false],
     ['bush', 'Wild Bush', 'Plants', 'cross', 'ex_plant_short_grass', '#4f822b', false],
@@ -830,8 +754,6 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     ['short_dry_grass', 'Short Dry Grass', 'Plants', 'cross', 'ex_plant_dead_bush', '#a89652', false],
     ['tall_dry_grass', 'Tall Dry Grass', 'Plants', 'cross', 'ex_plant_dead_bush', '#b8a45e', false],
     ['cactus_flower', 'Cactus Flower', 'Plants', 'cross', 'ex_plant_pink_tulip', '#eb75a8', false],
-    ['test_block', 'Test Block', 'Redstone', 'cube', 'ex_sp_jigsaw', '#697282', false],
-    ['test_instance_block', 'Test Instance Block', 'Redstone', 'cube', 'ex_sp_structure_block', '#4f5d78', false],
     ['copper_chest', 'Copper Chest', 'Decor', 'chest', 'copper_block', '#c06b4f', false],
     ['shelf_oak', 'Oak Shelf', 'Decor', 'slab', 'oak_planks', '#a2824e', false],
     ['shelf_spruce', 'Spruce Shelf', 'Decor', 'slab', 'spruce_planks', '#725430', false],
@@ -853,7 +775,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
       name,
       category: cat,
       shape,
-      transparent: shape === 'cross' || shape === 'pane' || shape === 'carpet' || shape === 'chain' || id.includes('glass') || id.includes('water'),
+      transparent: shape === 'cross' || shape === 'pane' || shape === 'carpet' || shape === 'chain' || id.includes('glass'),
       emissive: Boolean(em),
       emissiveColor: em ? accent : undefined,
       topPattern: tex,
@@ -864,101 +786,8 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     });
   });
 
-  // Wall signs, wall banners, wall torches, candle cakes, potted plants & hardened stained glass
-  // — all genuine Minecraft Bedrock/Java registered block IDs!
-  for (const w of WOOD_FAMILIES) {
-    const pKey = `ex_planks_${w.id}`;
-    extras.push([`${w.id}_wall_sign`, `${w.name} Wall Sign`, 'Decor', 'sign', pKey, w.planks]);
-    extras.push([`${w.id}_double_slab`, `${w.name} Double Slab`, w.nether ? 'Nether & End' : 'Wood', 'cube', pKey, w.planks]);
-  }
-  extras.push(['pale_oak_wall_hanging_sign', 'Pale Oak Wall Hanging Sign', 'Decor', 'hanging_sign', 'ex_slog_s_pale_oak', '#d6d1c6']);
-  extras.push(['poplar_wall_hanging_sign', 'Poplar Wall Hanging Sign', 'Decor', 'hanging_sign', 'ex_slog_s_poplar', '#ada497']);
-  for (const d of DYES) {
-    extras.push([`${d.id}_wall_banner`, `${d.name} Wall Banner`, 'Decor', 'banner', `ex_wool_${d.id}`, d.wool]);
-    extras.push([`${d.id}_candle_cake`, `${d.name} Candle Cake`, 'Decor', 'cake', cakeT, d.wool]);
-    extras.push([`hard_${d.id}_stained_glass`, `Hardened ${d.name} Glass`, 'Glass & Light', 'cube', `ex_glass_${d.id}`, d.glass]);
-    extras.push([`hard_${d.id}_stained_glass_pane`, `Hardened ${d.name} Pane`, 'Glass & Light', 'pane', `ex_glass_${d.id}`, d.glass]);
-  }
-  extras.push(['candle_cake', 'Candle Cake', 'Decor', 'cake', cakeT, '#f7f3eb']);
-  extras.push(['wall_torch', 'Wall Torch', 'Glass & Light', 'torch', 'oak_planks', '#ffbe44']);
-  extras.push(['soul_wall_torch', 'Soul Wall Torch', 'Glass & Light', 'torch', 'oak_planks', '#55effc']);
-  extras.push(['redstone_wall_torch', 'Redstone Wall Torch', 'Redstone', 'torch', 'redstone_block', '#ff3b2e']);
-
-  // Potted plants (real Minecraft block IDs: minecraft:potted_*)
-  const pottedList: Array<[string, string, string]> = [
-    ['potted_oak_sapling', 'Potted Oak Sapling', '#4e8a29'],
-    ['potted_spruce_sapling', 'Potted Spruce Sapling', '#3a613c'],
-    ['potted_birch_sapling', 'Potted Birch Sapling', '#649444'],
-    ['potted_jungle_sapling', 'Potted Jungle Sapling', '#3c7a1f'],
-    ['potted_acacia_sapling', 'Potted Acacia Sapling', '#5c8f2e'],
-    ['potted_dark_oak_sapling', 'Potted Dark Oak Sapling', '#3b6e20'],
-    ['potted_mangrove_propagule', 'Potted Mangrove', '#5e822e'],
-    ['potted_cherry_sapling', 'Potted Cherry Sapling', '#f2adc6'],
-    ['potted_pale_oak_sapling', 'Potted Pale Oak Sapling', '#737a6f'],
-    ['potted_poplar_sapling', 'Potted Poplar Sapling', '#d48a2e'],
-    ['potted_dandelion', 'Potted Dandelion', '#f7da33'],
-    ['potted_poppy', 'Potted Poppy', '#e32b2b'],
-    ['potted_blue_orchid', 'Potted Blue Orchid', '#2bb8e3'],
-    ['potted_allium', 'Potted Allium', '#b86be3'],
-    ['potted_azure_bluet', 'Potted Azure Bluet', '#e8eef2'],
-    ['potted_red_tulip', 'Potted Red Tulip', '#cf2b2b'],
-    ['potted_orange_tulip', 'Potted Orange Tulip', '#e87e24'],
-    ['potted_white_tulip', 'Potted White Tulip', '#e8ecee'],
-    ['potted_pink_tulip', 'Potted Pink Tulip', '#eb8fb5'],
-    ['potted_oxeye_daisy', 'Potted Oxeye Daisy', '#f0f4f5'],
-    ['potted_cornflower', 'Potted Cornflower', '#3f6fe3'],
-    ['potted_lily_of_the_valley', 'Potted Lily of Valley', '#f2f5f7'],
-    ['potted_wither_rose', 'Potted Wither Rose', '#292929'],
-    ['potted_torchflower', 'Potted Torchflower', '#f5761a'],
-    ['potted_red_mushroom', 'Potted Red Mushroom', '#d92b2b'],
-    ['potted_brown_mushroom', 'Potted Brown Mushroom', '#8f6c4e'],
-    ['potted_fern', 'Potted Fern', '#529132'],
-    ['potted_dead_bush', 'Potted Dead Bush', '#8c6b43'],
-    ['potted_cactus', 'Potted Cactus', '#537b2c'],
-    ['potted_bamboo', 'Potted Bamboo', '#688c34'],
-    ['potted_crimson_fungus', 'Potted Crimson Fungus', '#a3262e'],
-    ['potted_warped_fungus', 'Potted Warped Fungus', '#169c92'],
-    ['potted_crimson_roots', 'Potted Crimson Roots', '#a82a34'],
-    ['potted_warped_roots', 'Potted Warped Roots', '#26a399'],
-    ['potted_azalea_bush', 'Potted Azalea', '#597a33'],
-    ['potted_flowering_azalea_bush', 'Potted Flowering Azalea', '#b366a8'],
-    ['potted_open_eyeblossom', 'Potted Open Eyeblossom', '#e87e24'],
-    ['potted_closed_eyeblossom', 'Potted Closed Eyeblossom', '#6e6a63'],
-  ];
-  for (const [id, name, accent] of pottedList) {
-    extras.push([id, name, 'Decor', 'flower_pot', 'bricks', accent]);
-  }
-
-  // Water/Lava Cauldron & Compost/Double Stone Slab real Minecraft IDs
+  // Official Minecraft 26.3 copper lanterns, bars, chains, torch & golem statues
   const miscReal: Array<[string, string, Exclude<BlockCategory, 'All'>, BlockShape, string, string]> = [
-    ['water_cauldron', 'Water Cauldron', 'Decor', 'cauldron', caulK, '#2c6fe0'],
-    ['lava_cauldron', 'Lava Cauldron', 'Decor', 'cauldron', caulK, '#ff5900'],
-    ['powder_snow_cauldron', 'Powder Snow Cauldron', 'Decor', 'cauldron', caulK, '#eef5f8'],
-    ['double_stone_block_slab', 'Double Stone Slab', 'Stone', 'cube', 'smooth_stone', '#9f9f9f'],
-    ['double_stone_brick_slab', 'Double Stone Brick Slab', 'Stone', 'cube', 'stone_bricks', '#7a7a7a'],
-    ['double_cobblestone_slab', 'Double Cobble Slab', 'Stone', 'cube', 'cobblestone', '#7d7d7d'],
-    ['double_sandstone_slab', 'Double Sandstone Slab', 'Stone', 'cube', 'sandstone_side', '#d9d0a0'],
-    ['double_red_sandstone_slab', 'Double Red Sand Slab', 'Stone', 'cube', 'red_sandstone_side', '#b76024'],
-    ['double_brick_slab', 'Double Brick Slab', 'Stone', 'cube', 'bricks', '#966153'],
-    ['double_quartz_slab', 'Double Quartz Slab', 'Stone', 'cube', 'quartz_block', '#ebe6df'],
-    ['double_nether_brick_slab', 'Double Nether Brick Slab', 'Nether & End', 'cube', 'nether_bricks', '#2d161b'],
-    ['double_purpur_slab', 'Double Purpur Slab', 'Nether & End', 'cube', 'purpur_block', '#aa7eaa'],
-    ['double_prismarine_slab', 'Double Prismarine Slab', 'Nether & End', 'cube', 'prismarine', '#639c97'],
-    ['double_deepslate_brick_slab', 'Double Deepslate Brick Slab', 'Stone', 'cube', 'deepslate_bricks', '#48484c'],
-    ['double_deepslate_tile_slab', 'Double Deepslate Tile Slab', 'Stone', 'cube', 'deepslate_tiles', '#37373c'],
-    ['double_blackstone_slab', 'Double Blackstone Slab', 'Nether & End', 'cube', 'blackstone', '#2a242c'],
-    ['double_mud_brick_slab', 'Double Mud Brick Slab', 'Stone', 'cube', 'mud_bricks', '#8d6c53'],
-    ['double_tuff_slab', 'Double Tuff Slab', 'Stone', 'cube', 'tuff', '#6c6d66'],
-    ['double_resin_brick_slab', 'Double Resin Brick Slab', 'Stone', 'cube', stResinBricks, '#cf601b'],
-    ['double_cut_copper_slab', 'Double Cut Copper Slab', 'Minerals', 'cube', 'cut_copper', '#c06b4f'],
-    ['waxed_double_cut_copper_slab', 'Waxed Double Copper Slab', 'Minerals', 'cube', 'cut_copper', '#c06b4f'],
-    ['exposed_double_cut_copper_slab', 'Exposed Double Copper Slab', 'Minerals', 'cube', 'exposed_cut_copper', '#a07862'],
-    ['weathered_double_cut_copper_slab', 'Weathered Double Copper Slab', 'Minerals', 'cube', 'weathered_cut_copper', '#69996d'],
-    ['oxidized_double_cut_copper_slab', 'Oxidized Double Copper Slab', 'Minerals', 'cube', 'oxidized_cut_copper', '#52a386'],
-    ['waxed_exposed_double_cut_copper_slab', 'Waxed Exp. Double Copper', 'Minerals', 'cube', 'exposed_cut_copper', '#a07862'],
-    ['waxed_weathered_double_cut_copper_slab', 'Waxed Wth. Double Copper', 'Minerals', 'cube', 'weathered_cut_copper', '#69996d'],
-    ['waxed_oxidized_double_cut_copper_slab', 'Waxed Ox. Double Copper', 'Minerals', 'cube', 'oxidized_cut_copper', '#52a386'],
-    ['copper_wall_lantern', 'Copper Wall Lantern', 'Glass & Light', 'lantern', 'cut_copper', '#e08543'],
     ['waxed_copper_lantern', 'Waxed Copper Lantern', 'Glass & Light', 'lantern', 'cut_copper', '#e08543'],
     ['exposed_copper_lantern', 'Exposed Copper Lantern', 'Glass & Light', 'lantern', 'exposed_cut_copper', '#c9935f'],
     ['weathered_copper_lantern', 'Weathered Copper Lantern', 'Glass & Light', 'lantern', 'weathered_cut_copper', '#8ab886'],

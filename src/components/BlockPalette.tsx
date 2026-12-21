@@ -6,6 +6,7 @@ import {
   BLOCK_MAP,
   getBlockThumbnail,
   isAxisRotatableId,
+  subscribeThumbReady,
   type BlockCategory,
   type BlockFacing,
 } from '../lib/blocks';
@@ -77,7 +78,7 @@ interface BlockPaletteProps {
 
 const ROW_HEIGHT = 74;
 const ROW_GAP = 6;
-const OVERSCAN_ROWS = 3;
+const OVERSCAN_ROWS = 1;
 
 function getGridColsForWidth(viewportWidth: number): number {
   if (viewportWidth >= 1280) return 9;
@@ -110,16 +111,16 @@ const BlockTile = memo(function BlockTile({
       type="button"
       onClick={() => onSelect(id)}
       title={`${name} (${id})`}
-      className={`flex h-[68px] cursor-pointer flex-col items-center justify-center gap-1 rounded-xl border p-1.5 text-center ${
+      className={`flex h-[68px] cursor-pointer flex-col items-center justify-center gap-0.5 rounded-xl border p-1 text-center ${
         isSelected
           ? 'border-sky-400 bg-sky-500/20 text-white'
           : 'border-slate-700/70 bg-slate-800/55 text-slate-300 hover:border-slate-500 hover:bg-slate-800'
       }`}
     >
       {src ? (
-        <img src={src} alt={name} className="pixelated h-9 w-9 shrink-0" decoding="async" draggable={false} />
+        <img src={src} alt={name} className="pixelated h-10 w-10 shrink-0" decoding="async" draggable={false} />
       ) : (
-        <span aria-hidden="true" className="h-9 w-9 shrink-0 rounded-sm bg-slate-700/40" />
+        <span aria-hidden="true" className="h-10 w-10 shrink-0 rounded-sm bg-slate-700/40" />
       )}
       <span className="w-full truncate text-[10px] leading-tight font-medium">{name}</span>
     </button>
@@ -149,7 +150,7 @@ export const BlockPalette = memo(function BlockPalette({
     typeof window !== 'undefined' ? getGridColsForWidth(window.innerWidth) : 7,
   );
   const [viewportH, setViewportH] = useState(260);
-  const [scrollTop, setScrollTop] = useState(0);
+  const [startRow, setStartRow] = useState(0);
 
   useEffect(() => {
     const el = headerRef.current;
@@ -186,10 +187,10 @@ export const BlockPalette = memo(function BlockPalette({
   useEffect(() => {
     const el = scrollRef.current;
     if (el) el.scrollTop = 0;
-    setScrollTop(0);
+    setStartRow(0);
   }, [activeCategory, query]);
 
-  // Passive scroll listener throttled via requestAnimationFrame for locked 60-120fps scrolling
+  // Passive scroll listener: only triggers a React render when the visible row window actually shifts
   useEffect(() => {
     const el = scrollRef.current;
     if (!el) return;
@@ -198,7 +199,8 @@ export const BlockPalette = memo(function BlockPalette({
       if (rafId) return;
       rafId = requestAnimationFrame(() => {
         rafId = 0;
-        setScrollTop(el.scrollTop);
+        const nextStart = Math.max(0, Math.floor(el.scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS);
+        setStartRow((prev) => (prev === nextStart ? prev : nextStart));
       });
     };
     el.addEventListener('scroll', onScroll, { passive: true });
@@ -210,18 +212,21 @@ export const BlockPalette = memo(function BlockPalette({
 
   const [texRev, setTexRev] = useState(0);
 
-  // Throttled texture update subscription (max once per 150ms) prevents burst re-render stutter
+  // Throttled subscription for both downloaded textures and async 3D thumbnail queue waves
   useEffect(() => {
     let timerId: ReturnType<typeof setTimeout> | null = null;
-    const unsub = subscribeRealTextureUpdates(() => {
+    const trigger = () => {
       if (timerId !== null) return;
       timerId = setTimeout(() => {
         timerId = null;
         setTexRev((r) => r + 1);
-      }, 150);
-    });
+      }, 160);
+    };
+    const unsubTex = subscribeRealTextureUpdates(trigger);
+    const unsubThumb = subscribeThumbReady(trigger);
     return () => {
-      unsub();
+      unsubTex();
+      unsubThumb();
       if (timerId !== null) clearTimeout(timerId);
     };
   }, []);
@@ -279,14 +284,12 @@ export const BlockPalette = memo(function BlockPalette({
 
   const totalRows = Math.ceil(filtered.length / cols);
   const totalHeight = Math.max(0, totalRows * ROW_HEIGHT - (totalRows > 0 ? ROW_GAP : 0));
-  const startRow = Math.max(0, Math.floor(scrollTop / ROW_HEIGHT) - OVERSCAN_ROWS);
-  const endRow = Math.min(
-    totalRows,
-    Math.ceil((scrollTop + viewportH) / ROW_HEIGHT) + OVERSCAN_ROWS,
-  );
+  const clampedStartRow = Math.min(startRow, Math.max(0, totalRows - 1));
+  const visibleRowCount = Math.ceil(viewportH / ROW_HEIGHT) + OVERSCAN_ROWS * 2 + 1;
+  const endRow = Math.min(totalRows, clampedStartRow + visibleRowCount);
 
   const visibleRows: Array<{ rowIndex: number; items: typeof filtered }> = [];
-  for (let r = startRow; r < endRow; r++) {
+  for (let r = clampedStartRow; r < endRow; r++) {
     const startIdx = r * cols;
     visibleRows.push({
       rowIndex: r,
@@ -456,7 +459,7 @@ export const BlockPalette = memo(function BlockPalette({
               No blocks match "{query}".
             </div>
           ) : (
-            <div className="relative w-full" style={{ height: `${totalHeight}px` }}>
+            <div className="relative w-full" style={{ height: `${totalHeight}px`, contain: 'layout style paint' }}>
               {visibleRows.map(({ rowIndex, items }) => (
                 <div
                   key={rowIndex}
@@ -464,6 +467,7 @@ export const BlockPalette = memo(function BlockPalette({
                   style={{
                     top: `${rowIndex * ROW_HEIGHT}px`,
                     gridTemplateColumns: `repeat(${cols}, minmax(0, 1fr))`,
+                    contain: 'layout style',
                   }}
                 >
                   {items.map((block) => (

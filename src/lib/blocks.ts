@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { drawExtraRecipe } from './extraTextureEngine';
 import { buildExtraBlocksCatalog, EXTRA_TEXTURE_RECIPES } from './extraBlocksCatalog';
 import {
@@ -311,7 +312,6 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:spruce_leaves', name: 'Spruce Leaves', category: 'Nature', topPattern: 'spruce_leaves', sidePattern: 'spruce_leaves', accentColor: '#375c3e', roughness: 0.92 },
   { id: 'minecraft:cherry_leaves', name: 'Cherry Leaves', category: 'Nature', topPattern: 'cherry_leaves', sidePattern: 'cherry_leaves', accentColor: '#e59fb5', roughness: 0.86 },
   { id: 'minecraft:moss_block', name: 'Moss Block', category: 'Nature', topPattern: 'moss_block', sidePattern: 'moss_block', accentColor: '#596d2f', roughness: 0.94 },
-  { id: 'minecraft:water', name: 'Water', category: 'Nature', topPattern: 'water', sidePattern: 'water', transparent: true, opacity: 0.72, accentColor: '#2c6fe0', roughness: 0.12 },
 
   // Wood
   { id: 'minecraft:oak_planks', name: 'Oak Planks', category: 'Wood', topPattern: 'oak_planks', sidePattern: 'oak_planks', accentColor: '#a2824e', roughness: 0.82 },
@@ -485,7 +485,6 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:coal_ore', name: 'Coal Ore', category: 'Minerals', topPattern: 'coal_ore', sidePattern: 'coal_ore', accentColor: '#3a3a3a', roughness: 0.86 },
 
   // Decor
-  { id: 'minecraft:bed', name: 'Red Bed', category: 'Decor', shape: 'bed', rotatable: true, topPattern: 'red_wool', sidePattern: 'oak_planks', accentColor: '#b52822', variantColor: '#b52822', roughness: 0.86 },
   { id: 'minecraft:white_bed', name: 'White Bed', category: 'Decor', shape: 'bed', rotatable: true, topPattern: 'white_wool', sidePattern: 'oak_planks', accentColor: '#e8ebeb', variantColor: '#e8ebeb', roughness: 0.86 },
   { id: 'minecraft:blue_bed', name: 'Blue Bed', category: 'Decor', shape: 'bed', rotatable: true, topPattern: 'blue_wool', sidePattern: 'oak_planks', accentColor: '#334cb2', variantColor: '#334cb2', roughness: 0.86 },
   { id: 'minecraft:lime_bed', name: 'Lime Bed', category: 'Decor', shape: 'bed', rotatable: true, topPattern: 'lime_wool', sidePattern: 'oak_planks', accentColor: '#70b919', variantColor: '#70b919', roughness: 0.86 },
@@ -986,6 +985,10 @@ export interface ConnectState {
   s: boolean;
   w: boolean;
   wallPost: boolean;
+  upN?: boolean;
+  upE?: boolean;
+  upS?: boolean;
+  upW?: boolean;
   key: string;
 }
 
@@ -997,6 +1000,10 @@ const DEFAULT_CONNECT: ConnectState = {
   s: false,
   w: false,
   wallPost: true,
+  upN: false,
+  upE: false,
+  upS: false,
+  upW: false,
   key: 'none|straight|0000|1',
 };
 
@@ -1139,65 +1146,212 @@ function canFenceConnectTo(
   return nShape === 'pane' || nShape === 'wall' || nShape === 'fence';
 }
 
+const REDSTONE_CONNECT_IDS = new Set<string>([
+  'minecraft:redstone_wire',
+  'minecraft:redstone_torch',
+  'minecraft:redstone_block',
+  'minecraft:lever',
+  'minecraft:target',
+  'minecraft:piston',
+  'minecraft:sticky_piston',
+  'minecraft:redstone_lamp',
+  'minecraft:note_block',
+  'minecraft:dropper',
+  'minecraft:dispenser',
+  'minecraft:hopper',
+  'minecraft:daylight_detector',
+  'minecraft:daylight_detector_inverted',
+  'minecraft:sculk_sensor',
+  'minecraft:calibrated_sculk_sensor',
+  'minecraft:tripwire_hook',
+  'minecraft:trapped_chest',
+  'minecraft:tnt',
+  'minecraft:crafter',
+  'minecraft:lightning_rod',
+  'minecraft:lectern',
+]);
+
+function canRedstoneConnectTo(
+  rawNeighbor: string | undefined,
+  dirFromWire: BlockFacing,
+): boolean {
+  if (!rawNeighbor) return false;
+  const sp = parseBlockSpec(rawNeighbor);
+  const def = BLOCK_MAP.get(sp.baseId);
+  const nShape = def?.shape ?? 'cube';
+  if (nShape === 'repeater') {
+    // Repeaters only connect to redstone dust along their front/back axis matching facing rotation
+    return !isStairAxisPerpendicular(sp.facing, dirFromWire);
+  }
+  if (nShape === 'comparator') {
+    // Comparators accept dust connections on front, back, and both side inputs
+    return true;
+  }
+  if (sp.baseId === 'minecraft:observer') {
+    // Observers output redstone signal from their back face (opposite front facing)
+    return sp.vertical === 'none' && dirFromWire === sp.facing;
+  }
+  if (nShape === 'button' || nShape === 'pressure_plate') return true;
+  return REDSTONE_CONNECT_IDS.has(sp.baseId);
+}
+
+function computeSingleConnectState(
+  blocks: Record<string, string>,
+  chestMap: Map<string, ChestConnect> | null,
+  key: string,
+  rawId: string,
+): ConnectState | null {
+  const sp = parseBlockSpec(rawId);
+  const shape = BLOCK_MAP.get(sp.baseId)?.shape ?? 'cube';
+  if (shape === 'chest') {
+    const chest = chestMap?.get(key) ?? 'none';
+    return {
+      ...DEFAULT_CONNECT,
+      chest,
+      key: `${chest}|straight|0000|1`,
+    };
+  }
+
+  if (shape === 'stairs') {
+    const [x, y, z] = key.split(',').map(Number);
+    const stair = computeStairShape(blocks, x || 0, y || 0, z || 0, sp.facing, sp.half);
+    return {
+      ...DEFAULT_CONNECT,
+      stair,
+      key: `none|${stair}|0000|1`,
+    };
+  }
+
+  if (shape === 'fence' || shape === 'wall' || shape === 'pane') {
+    const [x, y, z] = key.split(',').map(Number);
+    const ix = x || 0;
+    const iy = y || 0;
+    const iz = z || 0;
+    const n = canFenceConnectTo(blocks[`${ix},${iy},${iz - 1}`], 'north', shape);
+    const e = canFenceConnectTo(blocks[`${ix + 1},${iy},${iz}`], 'east', shape);
+    const s = canFenceConnectTo(blocks[`${ix},${iy},${iz + 1}`], 'south', shape);
+    const w = canFenceConnectTo(blocks[`${ix - 1},${iy},${iz}`], 'west', shape);
+    const straightNS = n && s && !e && !w;
+    const straightEW = e && w && !n && !s;
+    const hasAbove = Boolean(blocks[`${ix},${iy + 1},${iz}`]);
+    const wallPost = shape === 'wall' ? hasAbove || (!straightNS && !straightEW) : true;
+    return {
+      chest: 'none',
+      stair: 'straight',
+      n,
+      e,
+      s,
+      w,
+      wallPost,
+      key: `none|straight|${n ? 1 : 0}${e ? 1 : 0}${s ? 1 : 0}${w ? 1 : 0}|${wallPost ? 1 : 0}`,
+    };
+  }
+
+  if (sp.baseId === 'minecraft:redstone_wire') {
+    const [x, y, z] = key.split(',').map(Number);
+    const ix = x || 0;
+    const iy = y || 0;
+    const iz = z || 0;
+    const selfAboveSolid = isOpaqueSolidForConnect(blocks[`${ix},${iy + 1},${iz}`]);
+
+    const checkSide = (dx: number, dz: number, dir: BlockFacing): { side: boolean; up: boolean } => {
+      const sameRaw = blocks[`${ix + dx},${iy},${iz + dz}`];
+      if (canRedstoneConnectTo(sameRaw, dir)) {
+        return { side: true, up: false };
+      }
+      const sameSolid = isOpaqueSolidForConnect(sameRaw);
+      if (sameSolid) {
+        const upRaw = blocks[`${ix + dx},${iy + 1},${iz + dz}`];
+        if (!selfAboveSolid && upRaw && parseBlockSpec(upRaw).baseId === 'minecraft:redstone_wire') {
+          return { side: true, up: true };
+        }
+        return { side: false, up: false };
+      }
+      const downRaw = blocks[`${ix + dx},${iy - 1},${iz + dz}`];
+      if (downRaw && parseBlockSpec(downRaw).baseId === 'minecraft:redstone_wire') {
+        return { side: true, up: false };
+      }
+      return { side: false, up: false };
+    };
+
+    const north = checkSide(0, -1, 'north');
+    const east = checkSide(1, 0, 'east');
+    const south = checkSide(0, 1, 'south');
+    const west = checkSide(-1, 0, 'west');
+
+    const n = north.side;
+    const e = east.side;
+    const s = south.side;
+    const w = west.side;
+    const upN = north.up;
+    const upE = east.up;
+    const upS = south.up;
+    const upW = west.up;
+
+    return {
+      chest: 'none',
+      stair: 'straight',
+      n,
+      e,
+      s,
+      w,
+      wallPost: false,
+      upN,
+      upE,
+      upS,
+      upW,
+      key: `none|straight|${n ? 1 : 0}${e ? 1 : 0}${s ? 1 : 0}${w ? 1 : 0}|u${upN ? 1 : 0}${upE ? 1 : 0}${upS ? 1 : 0}${upW ? 1 : 0}`,
+    };
+  }
+
+  return null;
+}
+
 /**
- * Computes auto-connection states for chests, stairs, fences, walls, and glass panes/bars
- * matching vanilla Minecraft behavior.
+ * Computes auto-connection states for chests, stairs, fences, walls, glass panes/bars,
+ * and redstone dust matching vanilla Minecraft behavior.
  */
 export function getBlockConnectMap(blocks: Record<string, string>): Map<string, ConnectState> {
   const result = new Map<string, ConnectState>();
   const chestMap = getChestPartnerMap(blocks);
 
   for (const [key, rawId] of Object.entries(blocks)) {
-    const sp = parseBlockSpec(rawId);
-    const shape = BLOCK_MAP.get(sp.baseId)?.shape ?? 'cube';
-    if (shape === 'chest') {
-      const chest = chestMap.get(key) ?? 'none';
-      result.set(key, {
-        ...DEFAULT_CONNECT,
-        chest,
-        key: `${chest}|straight|0000|1`,
-      });
-      continue;
-    }
-
-    if (shape === 'stairs') {
-      const [x, y, z] = key.split(',').map(Number);
-      const stair = computeStairShape(blocks, x || 0, y || 0, z || 0, sp.facing, sp.half);
-      result.set(key, {
-        ...DEFAULT_CONNECT,
-        stair,
-        key: `none|${stair}|0000|1`,
-      });
-      continue;
-    }
-
-    if (shape === 'fence' || shape === 'wall' || shape === 'pane') {
-      const [x, y, z] = key.split(',').map(Number);
-      const ix = x || 0;
-      const iy = y || 0;
-      const iz = z || 0;
-      const n = canFenceConnectTo(blocks[`${ix},${iy},${iz - 1}`], 'north', shape);
-      const e = canFenceConnectTo(blocks[`${ix + 1},${iy},${iz}`], 'east', shape);
-      const s = canFenceConnectTo(blocks[`${ix},${iy},${iz + 1}`], 'south', shape);
-      const w = canFenceConnectTo(blocks[`${ix - 1},${iy},${iz}`], 'west', shape);
-      const straightNS = n && s && !e && !w;
-      const straightEW = e && w && !n && !s;
-      const hasAbove = Boolean(blocks[`${ix},${iy + 1},${iz}`]);
-      const wallPost = shape === 'wall' ? hasAbove || (!straightNS && !straightEW) : true;
-      result.set(key, {
-        chest: 'none',
-        stair: 'straight',
-        n,
-        e,
-        s,
-        w,
-        wallPost,
-        key: `none|straight|${n ? 1 : 0}${e ? 1 : 0}${s ? 1 : 0}${w ? 1 : 0}|${wallPost ? 1 : 0}`,
-      });
-    }
+    const state = computeSingleConnectState(blocks, chestMap, key, rawId);
+    if (state) result.set(key, state);
   }
 
   return result;
+}
+
+/**
+ * Incrementally updates connect states only for the provided subset of keys (O(1) for single placements/edits).
+ */
+export function updateBlockConnectForKeys(
+  blocks: Record<string, string>,
+  keysToUpdate: Iterable<string>,
+  cache: Map<string, ConnectState>,
+): void {
+  let needsChestMap = false;
+  for (const key of keysToUpdate) {
+    const rawId = blocks[key];
+    if (!rawId) continue;
+    const sp = parseBlockSpec(rawId);
+    if (BLOCK_MAP.get(sp.baseId)?.shape === 'chest') {
+      needsChestMap = true;
+      break;
+    }
+  }
+  const chestMap = needsChestMap ? getChestPartnerMap(blocks) : null;
+  for (const key of keysToUpdate) {
+    const rawId = blocks[key];
+    if (!rawId) {
+      cache.delete(key);
+      continue;
+    }
+    const state = computeSingleConnectState(blocks, chestMap, key, rawId);
+    if (state) cache.set(key, state);
+    else cache.delete(key);
+  }
 }
 
 /**
@@ -2051,7 +2205,7 @@ function getNamedCutoutMaterial(
     map,
     roughness,
     metalness,
-    envMapIntensity: metalness > 0.4 ? 0.6 : 0.15,
+    envMapIntensity: metalness > 0.4 ? 0.56 : 0.1,
     alphaTest: 0.5,
     transparent: false,
     depthWrite: true,
@@ -2084,7 +2238,7 @@ function getNamedOpaqueMaterial(
     map,
     roughness: options?.roughness ?? 0.85,
     metalness: options?.metalness ?? 0,
-    envMapIntensity: (options?.metalness ?? 0) > 0.4 ? 0.6 : 0.18,
+    envMapIntensity: (options?.metalness ?? 0) > 0.4 ? 0.56 : 0.1,
     side: THREE.FrontSide,
   });
   if (options?.emissive) {
@@ -2248,7 +2402,11 @@ function isCutoutBlockDef(def: BlockDefinition): boolean {
     id === 'minecraft:cactus_flower' ||
     id === 'minecraft:scaffolding' ||
     id === 'minecraft:conduit' ||
-    id === 'minecraft:redstone_wire'
+    id === 'minecraft:redstone_wire' ||
+    id === 'minecraft:bamboo_fence' ||
+    id === 'minecraft:bamboo_fence_gate' ||
+    id === 'minecraft:cake' ||
+    id.endsWith('candle_cake')
   );
 }
 
@@ -2291,11 +2449,52 @@ function makeMaterialFromMap(
     else opacity = def.opacity ?? 0.85;
   }
 
+  // Gently temper albedo on bright matte blocks (snow, sand, quartz, white wool/concrete, etc.)
+  // so their authentic pixel grain stays sharp instead of clipping to pure white under sunlight.
+  const idLower = def.id;
+  let albedoTint: string | undefined;
+  if (!def.emissive && !isGlassLike && (def.metalness ?? 0) < 0.35) {
+    if (
+      idLower.includes('snow') ||
+      idLower.includes('white_concrete') ||
+      idLower.includes('white_wool') ||
+      idLower.includes('white_carpet') ||
+      idLower.includes('white_terracotta') ||
+      idLower.includes('white_glazed') ||
+      idLower.includes('white_candle') ||
+      idLower.includes('white_bed') ||
+      idLower.includes('calcite') ||
+      idLower.includes('quartz') ||
+      idLower.includes('bone_block') ||
+      idLower.includes('mushroom_stem')
+    ) {
+      albedoTint = '#d9dfe6';
+    } else if (
+      idLower === 'minecraft:sand' ||
+      idLower.includes('sandstone') ||
+      idLower.includes('pale_oak') ||
+      idLower.includes('birch_planks') ||
+      idLower.includes('birch_stairs') ||
+      idLower.includes('birch_slab') ||
+      idLower.includes('birch_fence') ||
+      idLower.includes('birch_log') ||
+      idLower.includes('end_stone') ||
+      idLower.includes('diorite') ||
+      idLower.includes('smooth_stone') ||
+      idLower.includes('cake')
+    ) {
+      albedoTint = '#e4ddd0';
+    } else {
+      albedoTint = '#f2f2f2';
+    }
+  }
+
   const mat = new THREE.MeshStandardMaterial({
     map,
-    roughness: def.roughness ?? (isGlassLike ? 0.14 : 0.86),
+    color: albedoTint,
+    roughness: def.roughness ?? (isGlassLike ? 0.14 : 0.88),
     metalness: def.metalness ?? 0.0,
-    envMapIntensity: (def.metalness ?? 0) > 0.4 ? 0.7 : isGlassLike ? 0.45 : 0.22,
+    envMapIntensity: (def.metalness ?? 0) > 0.4 ? 0.62 : isGlassLike ? 0.38 : 0.1,
     transparent: isTranslucent,
     opacity,
     alphaTest: isCutout ? 0.5 : 0,
@@ -2500,6 +2699,56 @@ const SHARED_FENCE_ARM_Z_GEO = makeScaledBox(0.125, 0.1875, 0.375);
 const SHARED_FENCE_ARM_X_GEO = makeScaledBox(0.375, 0.1875, 0.125);
 const SHARED_GATE_POST_GEO = makeScaledBox(0.125, 0.6875, 0.125);
 const SHARED_GATE_DOOR_GEO = makeScaledBox(0.75, 0.5, 0.125);
+// Official Minecraft 26.3 custom_fence_post / custom_fence_side / template_custom_fence_gate UVs for bamboo fence & gate
+const SHARED_BAMBOO_FENCE_POST_GEO = makeUVBox(4, 16, 4, {
+  px: [0, 0, 4, 16], nx: [0, 0, 4, 16],
+  pz: [0, 0, 4, 16], nz: [0, 0, 4, 16],
+  py: [4, 0, 8, 4], ny: [4, 0, 8, 4],
+});
+const SHARED_BAMBOO_FENCE_ARM_Z_GEO = makeUVBox(2, 3, 9, {
+  px: [4, 4, 13, 7], nx: [4, 4, 13, 7],
+  pz: [13, 4, 15, 7], nz: [13, 4, 15, 7],
+  py: [13, 7, 15, 16], ny: [13, 7, 15, 16],
+});
+const SHARED_BAMBOO_FENCE_ARM_X_GEO = (() => {
+  const g = makeUVBox(9, 3, 2, {
+    px: [13, 4, 15, 7], nx: [13, 4, 15, 7],
+    pz: [4, 4, 13, 7], nz: [4, 4, 13, 7],
+  });
+  setBoxFaceUVRot(g, 2, 13, 7, 15, 16, 270);
+  setBoxFaceUVRot(g, 3, 13, 7, 15, 16, 90);
+  return g;
+})();
+const SHARED_BAMBOO_GATE_POST_L_GEO = makeUVBox(2, 11, 2, {
+  px: [14, 2, 16, 13], nx: [14, 2, 16, 13],
+  pz: [14, 2, 16, 13], nz: [14, 2, 16, 13],
+  py: [14, 0, 16, 2], ny: [16, 13, 14, 15],
+});
+const SHARED_BAMBOO_GATE_POST_R_GEO = makeUVBox(2, 11, 2, {
+  px: [0, 2, 2, 13], nx: [0, 2, 2, 13],
+  pz: [0, 2, 2, 13], nz: [0, 2, 2, 13],
+  py: [0, 0, 2, 2], ny: [2, 13, 0, 15],
+});
+const SHARED_BAMBOO_GATE_INNER_L_GEO = makeUVBox(2, 9, 2, {
+  px: [8, 3, 10, 12], nx: [8, 3, 10, 12],
+  pz: [6, 3, 8, 12], nz: [8, 3, 10, 12],
+  py: [8, 1, 10, 3], ny: [8, 14, 10, 12],
+});
+const SHARED_BAMBOO_GATE_INNER_R_GEO = makeUVBox(2, 9, 2, {
+  px: [6, 3, 8, 12], nx: [6, 3, 8, 12],
+  pz: [8, 3, 10, 12], nz: [6, 3, 8, 12],
+  py: [6, 1, 8, 3], ny: [6, 14, 8, 12],
+});
+const SHARED_BAMBOO_GATE_BAR_L_GEO = makeUVBox(4, 3, 2, {
+  px: [10, 3, 12, 6], nx: [12, 3, 14, 6],
+  pz: [10, 9, 14, 12], nz: [10, 3, 14, 6],
+  py: [10, 1, 14, 3], ny: [10, 14, 14, 12],
+});
+const SHARED_BAMBOO_GATE_BAR_R_GEO = makeUVBox(4, 3, 2, {
+  px: [2, 3, 4, 6], nx: [4, 3, 6, 6],
+  pz: [2, 9, 6, 12], nz: [2, 3, 6, 6],
+  py: [2, 1, 6, 3], ny: [2, 14, 6, 12],
+});
 const SHARED_WALL_POST_GEO = makeScaledBox(0.5, 1, 0.5);
 const SHARED_WALL_ARM_POST_Z_GEO = makeScaledBox(0.375, 0.875, 0.25);
 const SHARED_WALL_ARM_POST_X_GEO = makeScaledBox(0.25, 0.875, 0.375);
@@ -2536,8 +2785,19 @@ const SHARED_PROXY_MAT = new THREE.MeshBasicMaterial({
 
 const SHARED_AZALEA_CANOPY_GEO = new THREE.BoxGeometry(1, 0.75, 1);
 const SHARED_AZALEA_STEM_GEO = new THREE.PlaneGeometry(0.75, 0.5);
-const SHARED_SHELF_GEO = new THREE.BoxGeometry(1, 1, 5 / 16);
 const SHARED_GROUND_OVERLAY_GEO = new THREE.PlaneGeometry(1, 1);
+const SHARED_REDSTONE_SIDE_GEO = (() => {
+  const g = new THREE.PlaneGeometry(1, 0.5);
+  // Match vanilla redstone_dust_side.json UV [0, 0, 16, 8]
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  uv.setXY(0, 0, 1);
+  uv.setXY(1, 1, 1);
+  uv.setXY(2, 0, 0.5);
+  uv.setXY(3, 1, 0.5);
+  uv.needsUpdate = true;
+  return g;
+})();
+const SHARED_REDSTONE_UP_GEO = new THREE.PlaneGeometry(1, 1 + 0.016);
 const SHARED_DRY_GRASS_SHORT_GEO = new THREE.PlaneGeometry(0.95, 0.72);
 const SHARED_DRY_GRASS_TALL_GEO = new THREE.PlaneGeometry(0.95, 1.0);
 const SHARED_CACTUS_FLOWER_GEO = new THREE.PlaneGeometry(0.88, 0.62);
@@ -2647,6 +2907,38 @@ function makeUVBox(
   if (uvs.nz) setBoxFaceUV(g, 5, ...uvs.nz);
   return g;
 }
+
+// Authentic Minecraft template_shelf_body.json + template_shelf_unpowered.json geometry (32x32 *_shelf.png sheet)
+// Rotated so local -Z is the wall back (flush at z = -0.5) and local +Z is the open recessed front facing the viewer.
+const SHARED_SHELF_BODY_GEO = makeUVBox(16, 16, 3, {
+  px: [14.5, 0, 16, 8],   // MC west
+  nx: [8, 0, 9.5, 8],     // MC east
+  py: [8, 3.5, 16, 5],    // MC up
+  ny: [8, 4.5, 16, 6],    // MC down
+  pz: [8, 0, 16, 8],      // behind recessed panel (clean planks, no stretch)
+  nz: [8, 0, 16, 8],      // MC south (back wall)
+});
+const SHARED_SHELF_BOTTOM_GEO = makeUVBox(16, 4, 2, {
+  px: [5.5, 6, 6.5, 8],   // MC west
+  nx: [1.5, 6, 2.5, 8],   // MC east
+  py: [8, 3.5, 16, 4.5],  // MC up (inner shelf floor)
+  ny: [8, 3.5, 16, 4.5],  // MC down
+  pz: [0, 6, 8, 8],       // MC north (bottom front lip)
+  nz: [0, 0, 8, 1],       // MC south (inner seam)
+});
+const SHARED_SHELF_TOP_GEO = makeUVBox(16, 4, 2, {
+  px: [5.5, 0, 6.5, 2],   // MC west
+  nx: [1.5, 0, 2.5, 2],   // MC east
+  py: [8, 5, 16, 6],      // MC up
+  ny: [8, 5, 16, 6],      // MC down (underside of top lip)
+  pz: [0, 0, 8, 2],       // MC north (top front lip)
+  nz: [0, 0, 8, 1],       // MC south (inner seam)
+});
+const SHARED_SHELF_RECESS_GEO = (() => {
+  const g = new THREE.PlaneGeometry(1, 8 / 16);
+  setPlaneUV(g, 0, 2, 8, 6);
+  return g;
+})();
 
 // Exact vanilla Minecraft 26.3 geometries (from official models/block/*.json)
 const SHARED_HEAVY_CORE_GEO = makeUVBox(8, 8, 8, {
@@ -2992,6 +3284,7 @@ const SHARED_CAULDRON_WALL_EW_GEO = makeUVBox(2, 13, 16, {
 });
 const SHARED_CAULDRON_FLOOR_GEO = new THREE.BoxGeometry(12 / 16, 1 / 16, 12 / 16);
 const SHARED_HOPPER_RIM_NS_GEO = makeUVBox(12, 5, 2, {
+  px: [0, 0, 2, 5], nx: [0, 0, 2, 5],
   py: [2, 0, 14, 2], ny: [2, 0, 14, 2], pz: [2, 0, 14, 5], nz: [2, 0, 14, 5],
 });
 const SHARED_HOPPER_RIM_EW_GEO = makeUVBox(2, 5, 16, {
@@ -3032,11 +3325,14 @@ const SHARED_POT_WALL_EW_GEO = makeUVBox(1, 6, 6, {
   pz: [5, 10, 6, 16], nz: [10, 10, 11, 16],
 });
 const SHARED_POT_WALL_NS_GEO = makeUVBox(4, 6, 1, {
+  px: [5, 10, 6, 16], nx: [5, 10, 6, 16],
   py: [6, 5, 10, 6], ny: [6, 10, 10, 11],
   pz: [6, 10, 10, 16], nz: [6, 10, 10, 16],
 });
 const SHARED_POT_DIRT_GEO = makeUVBox(4, 4, 4, {
+  px: [6, 12, 10, 16], nx: [6, 12, 10, 16],
   py: [6, 6, 10, 10], ny: [6, 12, 10, 16],
+  pz: [6, 12, 10, 16], nz: [6, 12, 10, 16],
 });
 const SHARED_CACTUS_TB_GEO = makeUVBox(14, 16, 14, {
   py: [1, 1, 15, 15], ny: [1, 1, 15, 15],
@@ -3171,6 +3467,7 @@ function getEntityChestMaterial(relPath: string, maxAnisotropy = 4): THREE.MeshS
     roughness: isCopper ? 0.42 : isEnder ? 0.55 : 0.78,
     metalness: isCopper ? 0.65 : isEnder ? 0.15 : 0.0,
     envMapIntensity: isCopper ? 0.55 : 0.18,
+    alphaTest: 0.5,
   });
   entityChestMatCache.set(relPath, mat);
   return mat;
@@ -3304,7 +3601,7 @@ export function buildBlockObject(
   if (isCustomCube) {
     if (shortBaseId === 'stonecutter') {
       visual.rotation.y = facingToRotationY(facing);
-      const sideM = getNamedOpaqueMaterial('stonecutter_side', maxAnisotropy);
+      const sideM = getNamedCutoutMaterial('stonecutter_side', maxAnisotropy);
       const topM = getNamedOpaqueMaterial('stonecutter_top', maxAnisotropy);
       const botM = getNamedOpaqueMaterial('stonecutter_bottom', maxAnisotropy);
       const base = new THREE.Mesh(SHARED_STONECUTTER_BASE_GEO, [sideM, sideM, topM, botM, sideM, sideM]);
@@ -3316,7 +3613,9 @@ export function buildBlockObject(
       saw.position.set(0, -0.5 + 12.5 / 16, 0);
       visual.add(base, saw);
     } else if (shortBaseId === 'dirt_path' || shortBaseId === 'farmland' || shortBaseId === 'farmland_wet') {
-      const sideM = getNamedOpaqueMaterial(shortBaseId === 'dirt_path' ? 'dirt_path_side' : 'dirt', maxAnisotropy);
+      const sideM = shortBaseId === 'dirt_path'
+        ? getNamedCutoutMaterial('dirt_path_side', maxAnisotropy)
+        : getNamedOpaqueMaterial('dirt', maxAnisotropy);
       const topM = getNamedOpaqueMaterial(
         shortBaseId === 'dirt_path' ? 'dirt_path_top' : shortBaseId === 'farmland_wet' ? 'farmland_moist' : 'farmland',
         maxAnisotropy,
@@ -3555,16 +3854,76 @@ export function buildBlockObject(
       plane.position.set(0, -0.49, 0);
       visual.add(plane);
     } else {
-      const dustMat = getNamedCutoutMaterial('redstone_dust_dot', maxAnisotropy, {
+      const dotMat = getNamedCutoutMaterial('redstone_dust_dot', maxAnisotropy, {
         emissive: true,
         emissiveColor: '#7a0602',
         emissiveIntensity: 0.35,
         polygonOffset: true,
       });
-      const plane = new THREE.Mesh(SHARED_GROUND_OVERLAY_GEO, dustMat);
-      plane.rotation.x = -Math.PI / 2;
-      plane.position.set(0, -0.492, 0);
-      visual.add(plane);
+      const line0Mat = getNamedCutoutMaterial('redstone_dust_line0', maxAnisotropy, {
+        emissive: true,
+        emissiveColor: '#7a0602',
+        emissiveIntensity: 0.35,
+        polygonOffset: true,
+      });
+      const line1Mat = getNamedCutoutMaterial('redstone_dust_line1', maxAnisotropy, {
+        emissive: true,
+        emissiveColor: '#7a0602',
+        emissiveIntensity: 0.35,
+        polygonOffset: true,
+      });
+
+      const n = connect.n;
+      const e = connect.e;
+      const s = connect.s;
+      const w = connect.w;
+      const upN = Boolean(connect.upN);
+      const upE = Boolean(connect.upE);
+      const upS = Boolean(connect.upS);
+      const upW = Boolean(connect.upW);
+      const count = (n ? 1 : 0) + (e ? 1 : 0) + (s ? 1 : 0) + (w ? 1 : 0);
+
+      const straightNS = count === 1 ? n || s : n && s && !e && !w;
+      const straightEW = count === 1 ? e || w : e && w && !n && !s;
+
+      if (straightNS || straightEW) {
+        const line = new THREE.Mesh(SHARED_GROUND_OVERLAY_GEO, line0Mat);
+        line.rotation.order = 'YXZ';
+        line.rotation.set(-Math.PI / 2, straightEW ? Math.PI / 2 : 0, 0);
+        line.position.set(0, -0.491, 0);
+        visual.add(line);
+      } else {
+        const dot = new THREE.Mesh(SHARED_GROUND_OVERLAY_GEO, dotMat);
+        dot.rotation.order = 'YXZ';
+        dot.rotation.set(-Math.PI / 2, count === 0 ? facingToRotationY(facing) : 0, 0);
+        dot.position.set(0, -0.492, 0);
+        visual.add(dot);
+
+        const addArm = (rotY: number) => {
+          const arm = new THREE.Group();
+          arm.rotation.y = rotY;
+          const plane = new THREE.Mesh(SHARED_REDSTONE_SIDE_GEO, line0Mat);
+          plane.rotation.x = -Math.PI / 2;
+          plane.position.set(0, -0.491, -0.25);
+          arm.add(plane);
+          visual.add(arm);
+        };
+        if (n) addArm(0);
+        if (e) addArm(-Math.PI / 2);
+        if (s) addArm(Math.PI);
+        if (w) addArm(Math.PI / 2);
+      }
+
+      const addUp = (px: number, pz: number, rotY: number) => {
+        const upPlane = new THREE.Mesh(SHARED_REDSTONE_UP_GEO, line1Mat);
+        upPlane.position.set(px, 0.008, pz);
+        upPlane.rotation.y = rotY;
+        visual.add(upPlane);
+      };
+      if (upN) addUp(0, -0.484, 0);
+      if (upE) addUp(0.484, 0, -Math.PI / 2);
+      if (upS) addUp(0, 0.484, Math.PI);
+      if (upW) addUp(-0.484, 0, Math.PI / 2);
     }
   } else if (shape === 'repeater' || shape === 'comparator') {
     visual.rotation.y = facingToRotationY(facing);
@@ -3598,7 +3957,7 @@ export function buildBlockObject(
     }
   } else if (shape === 'hopper') {
     const outM = getNamedOpaqueMaterial('hopper_outside', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
-    const topM = getNamedOpaqueMaterial('hopper_top', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
+    const topM = getNamedCutoutMaterial('hopper_top', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
     const inM = getNamedOpaqueMaterial('hopper_inside', maxAnisotropy, { roughness: 0.55, metalness: 0.65 });
     const plate = new THREE.Mesh(SHARED_HOPPER_PLATE_GEO, [outM, outM, inM, inM, outM, outM]);
     plate.position.set(0, -0.5 + 10.5 / 16, 0);
@@ -3762,7 +4121,7 @@ export function buildBlockObject(
   } else if (shape === 'slab') {
   if (shortBaseId === 'stonecutter_block') {
       visual.rotation.y = facingToRotationY(facing);
-      const sideM = getNamedOpaqueMaterial('stonecutter_side', maxAnisotropy);
+      const sideM = getNamedCutoutMaterial('stonecutter_side', maxAnisotropy);
       const topM = getNamedOpaqueMaterial('stonecutter_top', maxAnisotropy);
       const botM = getNamedOpaqueMaterial('stonecutter_bottom', maxAnisotropy);
       const base = new THREE.Mesh(SHARED_STONECUTTER_BASE_GEO, [sideM, sideM, topM, botM, sideM, sideM]);
@@ -3773,7 +4132,7 @@ export function buildBlockObject(
       saw.position.set(0, -0.5 + 12.5 / 16, 0);
       visual.add(base, saw);
     } else if (shortBaseId === 'enchanting_table') {
-      const sideM = getNamedOpaqueMaterial('enchanting_table_side', maxAnisotropy);
+      const sideM = getNamedCutoutMaterial('enchanting_table_side', maxAnisotropy);
       const topM = getNamedOpaqueMaterial('enchanting_table_top', maxAnisotropy);
       const botM = getNamedOpaqueMaterial('enchanting_table_bottom', maxAnisotropy);
       const m = new THREE.Mesh(SHARED_ENCHANTING_GEO, [sideM, sideM, topM, botM, sideM, sideM]);
@@ -3783,7 +4142,7 @@ export function buildBlockObject(
       visual.add(m);
     } else if (shortBaseId === 'end_portal_frame') {
       visual.rotation.y = facingToRotationY(facing);
-      const sideM = getNamedOpaqueMaterial('end_portal_frame_side', maxAnisotropy);
+      const sideM = getNamedCutoutMaterial('end_portal_frame_side', maxAnisotropy);
       const topM = getNamedOpaqueMaterial('end_portal_frame_top', maxAnisotropy);
       const botM = getNamedOpaqueMaterial('end_stone', maxAnisotropy);
       const m = new THREE.Mesh(SHARED_END_PORTAL_FRAME_GEO, [sideM, sideM, topM, botM, sideM, sideM]);
@@ -3805,7 +4164,7 @@ export function buildBlockObject(
     } else if (shortBaseId === 'sculk_sensor' || shortBaseId === 'calibrated_sculk_sensor') {
       const isCal = shortBaseId === 'calibrated_sculk_sensor';
       if (isCal) visual.rotation.y = facingToRotationY(facing);
-      const sideM = getNamedOpaqueMaterial(isCal ? 'calibrated_sculk_sensor_input_side' : 'sculk_sensor_side', maxAnisotropy);
+      const sideM = getNamedCutoutMaterial(isCal ? 'calibrated_sculk_sensor_input_side' : 'sculk_sensor_side', maxAnisotropy);
       const topM = getNamedOpaqueMaterial(isCal ? 'calibrated_sculk_sensor_top' : 'sculk_sensor_top', maxAnisotropy);
       const botM = getNamedOpaqueMaterial('sculk_sensor_bottom', maxAnisotropy);
       const base = new THREE.Mesh(SHARED_SCULK_BASE_GEO, [sideM, sideM, topM, botM, sideM, sideM]);
@@ -3833,7 +4192,7 @@ export function buildBlockObject(
         visual.add(shard);
       }
     } else if (shortBaseId === 'sculk_shrieker') {
-      const sideM = getNamedOpaqueMaterial('sculk_shrieker_side', maxAnisotropy);
+      const sideM = getNamedCutoutMaterial('sculk_shrieker_side', maxAnisotropy);
       const innerM = getNamedOpaqueMaterial('sculk_shrieker_inner_top', maxAnisotropy);
       const botM = getNamedOpaqueMaterial('sculk_shrieker_bottom', maxAnisotropy);
       const rimTopM = getNamedCutoutMaterial('sculk_shrieker_top', maxAnisotropy);
@@ -3847,14 +4206,26 @@ export function buildBlockObject(
       rim.castShadow = castShadow;
       visual.add(base, rim);
     } else if (isShelfBlockId(baseId)) {
-      // Authentic vertical wall-mounted recessed wooden shelf (5/16 block deep, full 1x1 face)
+      // Authentic vertical wall-mounted recessed wooden shelf (template_shelf_body + template_shelf_unpowered)
       visual.rotation.y = facingToRotationY(facing);
-      const mat = getBlockMaterial(baseId, maxAnisotropy);
-      const shelf = new THREE.Mesh(SHARED_SHELF_GEO, mat);
-      shelf.position.set(0, 0, -0.5 + 5 / 32);
-      shelf.castShadow = castShadow;
-      shelf.receiveShadow = castShadow;
-      visual.add(shelf);
+      const wood = shortBaseId.replace(/^shelf_/, '');
+      const shelfMat = getNamedOpaqueMaterial(`${wood}_shelf`, maxAnisotropy);
+      const body = new THREE.Mesh(SHARED_SHELF_BODY_GEO, shelfMat);
+      body.position.set(0, 0, -0.5 + 1.5 / 16);
+      body.castShadow = castShadow;
+      body.receiveShadow = castShadow;
+      const bottomLip = new THREE.Mesh(SHARED_SHELF_BOTTOM_GEO, shelfMat);
+      bottomLip.position.set(0, -0.5 + 2 / 16, -0.5 + 4 / 16);
+      bottomLip.castShadow = castShadow;
+      bottomLip.receiveShadow = castShadow;
+      const topLip = new THREE.Mesh(SHARED_SHELF_TOP_GEO, shelfMat);
+      topLip.position.set(0, 0.5 - 2 / 16, -0.5 + 4 / 16);
+      topLip.castShadow = castShadow;
+      topLip.receiveShadow = castShadow;
+      const recess = new THREE.Mesh(SHARED_SHELF_RECESS_GEO, shelfMat);
+      recess.position.set(0, 0, -0.5 + 3 / 16 + 0.001);
+      recess.receiveShadow = castShadow;
+      visual.add(body, bottomLip, topLip, recess);
     } else {
       const mat = getBlockMaterial(baseId, maxAnisotropy);
       const slab = new THREE.Mesh(SHARED_SLAB_GEO, mat);
@@ -4127,16 +4498,21 @@ export function buildBlockObject(
     }
   } else if (shape === 'fence') {
     const mat = getBlockMaterial(baseId, maxAnisotropy);
-    const post = new THREE.Mesh(SHARED_FENCE_POST_GEO, mat);
+    const isBambooFence = shortBaseId === 'bamboo_fence';
+    const postGeo = isBambooFence ? SHARED_BAMBOO_FENCE_POST_GEO : SHARED_FENCE_POST_GEO;
+    const armZGeo = isBambooFence ? SHARED_BAMBOO_FENCE_ARM_Z_GEO : SHARED_FENCE_ARM_Z_GEO;
+    const armXGeo = isBambooFence ? SHARED_BAMBOO_FENCE_ARM_X_GEO : SHARED_FENCE_ARM_X_GEO;
+    const armOffset = isBambooFence ? 4.5 / 16 : 0.3125;
+    const post = new THREE.Mesh(postGeo, mat);
     post.castShadow = castShadow;
     post.receiveShadow = castShadow;
     visual.add(post);
 
-    const railYs = [0.28125, -0.09375];
+    const railYs = isBambooFence ? [-0.5 + 13.5 / 16, -0.5 + 7.5 / 16] : [0.28125, -0.09375];
     if (connect.n) {
       for (const ry of railYs) {
-        const r = new THREE.Mesh(SHARED_FENCE_ARM_Z_GEO, mat);
-        r.position.set(0, ry, -0.3125);
+        const r = new THREE.Mesh(armZGeo, mat);
+        r.position.set(0, ry, -armOffset);
         r.castShadow = castShadow;
         r.receiveShadow = castShadow;
         visual.add(r);
@@ -4144,8 +4520,8 @@ export function buildBlockObject(
     }
     if (connect.s) {
       for (const ry of railYs) {
-        const r = new THREE.Mesh(SHARED_FENCE_ARM_Z_GEO, mat);
-        r.position.set(0, ry, 0.3125);
+        const r = new THREE.Mesh(armZGeo, mat);
+        r.position.set(0, ry, armOffset);
         r.castShadow = castShadow;
         r.receiveShadow = castShadow;
         visual.add(r);
@@ -4153,8 +4529,8 @@ export function buildBlockObject(
     }
     if (connect.e) {
       for (const ry of railYs) {
-        const r = new THREE.Mesh(SHARED_FENCE_ARM_X_GEO, mat);
-        r.position.set(0.3125, ry, 0);
+        const r = new THREE.Mesh(armXGeo, mat);
+        r.position.set(armOffset, ry, 0);
         r.castShadow = castShadow;
         r.receiveShadow = castShadow;
         visual.add(r);
@@ -4162,8 +4538,8 @@ export function buildBlockObject(
     }
     if (connect.w) {
       for (const ry of railYs) {
-        const r = new THREE.Mesh(SHARED_FENCE_ARM_X_GEO, mat);
-        r.position.set(-0.3125, ry, 0);
+        const r = new THREE.Mesh(armXGeo, mat);
+        r.position.set(-armOffset, ry, 0);
         r.castShadow = castShadow;
         r.receiveShadow = castShadow;
         visual.add(r);
@@ -4171,17 +4547,46 @@ export function buildBlockObject(
     }
   } else if (shape === 'fence_gate') {
     visual.rotation.y = facingToRotationY(facing);
-    const mat = getBlockMaterial(baseId, maxAnisotropy);
-    const pL = new THREE.Mesh(SHARED_GATE_POST_GEO, mat);
-    pL.position.set(-0.4375, -0.15625, 0);
-    pL.castShadow = castShadow;
-    const pR = new THREE.Mesh(SHARED_GATE_POST_GEO, mat);
-    pR.position.set(0.4375, -0.15625, 0);
-    pR.castShadow = castShadow;
-    const gate = new THREE.Mesh(SHARED_GATE_DOOR_GEO, mat);
-    gate.position.set(0, -0.125, 0);
-    gate.castShadow = castShadow;
-    visual.add(pL, pR, gate);
+    if (shortBaseId === 'bamboo_fence_gate') {
+      const mat = getNamedCutoutMaterial('bamboo_fence_gate', maxAnisotropy);
+      const pL = new THREE.Mesh(SHARED_BAMBOO_GATE_POST_L_GEO, mat);
+      pL.position.set(-7 / 16, -0.5 + 10.5 / 16, 0);
+      pL.castShadow = castShadow;
+      const pR = new THREE.Mesh(SHARED_BAMBOO_GATE_POST_R_GEO, mat);
+      pR.position.set(7 / 16, -0.5 + 10.5 / 16, 0);
+      pR.castShadow = castShadow;
+      const iL = new THREE.Mesh(SHARED_BAMBOO_GATE_INNER_L_GEO, mat);
+      iL.position.set(-1 / 16, -0.5 + 10.5 / 16, 0);
+      iL.castShadow = castShadow;
+      const iR = new THREE.Mesh(SHARED_BAMBOO_GATE_INNER_R_GEO, mat);
+      iR.position.set(1 / 16, -0.5 + 10.5 / 16, 0);
+      iR.castShadow = castShadow;
+      const bLL = new THREE.Mesh(SHARED_BAMBOO_GATE_BAR_L_GEO, mat);
+      bLL.position.set(-4 / 16, -0.5 + 7.5 / 16, 0);
+      bLL.castShadow = castShadow;
+      const bLU = new THREE.Mesh(SHARED_BAMBOO_GATE_BAR_L_GEO, mat);
+      bLU.position.set(-4 / 16, -0.5 + 13.5 / 16, 0);
+      bLU.castShadow = castShadow;
+      const bRL = new THREE.Mesh(SHARED_BAMBOO_GATE_BAR_R_GEO, mat);
+      bRL.position.set(4 / 16, -0.5 + 7.5 / 16, 0);
+      bRL.castShadow = castShadow;
+      const bRU = new THREE.Mesh(SHARED_BAMBOO_GATE_BAR_R_GEO, mat);
+      bRU.position.set(4 / 16, -0.5 + 13.5 / 16, 0);
+      bRU.castShadow = castShadow;
+      visual.add(pL, pR, iL, iR, bLL, bLU, bRL, bRU);
+    } else {
+      const mat = getBlockMaterial(baseId, maxAnisotropy);
+      const pL = new THREE.Mesh(SHARED_GATE_POST_GEO, mat);
+      pL.position.set(-0.4375, -0.15625, 0);
+      pL.castShadow = castShadow;
+      const pR = new THREE.Mesh(SHARED_GATE_POST_GEO, mat);
+      pR.position.set(0.4375, -0.15625, 0);
+      pR.castShadow = castShadow;
+      const gate = new THREE.Mesh(SHARED_GATE_DOOR_GEO, mat);
+      gate.position.set(0, -0.125, 0);
+      gate.castShadow = castShadow;
+      visual.add(pL, pR, gate);
+    }
   } else if (shape === 'wall') {
     const mat = getBlockMaterial(baseId, maxAnisotropy);
     const straightNS = connect.n && connect.s && !connect.e && !connect.w;
@@ -4288,7 +4693,7 @@ export function buildBlockObject(
       p2.rotation.y = -Math.PI / 4;
       visual.add(base, p1, p2);
     } else {
-      const rodMat = getNamedOpaqueMaterial('end_rod', maxAnisotropy, {
+      const rodMat = getNamedCutoutMaterial('end_rod', maxAnisotropy, {
         roughness: 0.3,
         emissive: true,
         emissiveColor: '#ffffff',
@@ -4322,7 +4727,7 @@ export function buildBlockObject(
       p2.rotation.y = -Math.PI / 4;
       visual.add(base, p1, p2);
     } else if (shortBaseId === 'lightning_rod') {
-      const mat = getNamedOpaqueMaterial('lightning_rod', maxAnisotropy, {
+      const mat = getNamedCutoutMaterial('lightning_rod', maxAnisotropy, {
         roughness: 0.35,
         metalness: 0.72,
       });
@@ -4351,7 +4756,7 @@ export function buildBlockObject(
   } else if (shape === 'cauldron') {
     if (shortBaseId === 'composter') {
       const sideM = getNamedOpaqueMaterial('composter_side', maxAnisotropy);
-      const topM = getNamedOpaqueMaterial('composter_top', maxAnisotropy);
+      const topM = getNamedCutoutMaterial('composter_top', maxAnisotropy);
       const botM = getNamedOpaqueMaterial('composter_bottom', maxAnisotropy);
       const base = new THREE.Mesh(SHARED_COMPOSTER_BASE_GEO, botM);
       base.position.set(0, -0.5 + 1 / 16, 0);
@@ -4364,7 +4769,7 @@ export function buildBlockObject(
       visual.add(base, wW, wE, wN, wS);
     } else {
       const sideM = getNamedOpaqueMaterial('cauldron_side', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
-      const topM = getNamedOpaqueMaterial('cauldron_top', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
+      const topM = getNamedCutoutMaterial('cauldron_top', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
       const botM = getNamedCutoutMaterial('cauldron_bottom', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
       const inM = getNamedOpaqueMaterial('cauldron_inner', maxAnisotropy, { roughness: 0.55, metalness: 0.6 });
       const base = new THREE.Mesh(SHARED_CAULDRON_FLOOR_GEO, [sideM, sideM, inM, botM, sideM, sideM]);
@@ -4412,7 +4817,7 @@ export function buildBlockObject(
     visual.rotation.y = facingToRotationY(facing);
     if (shortBaseId === 'grindstone') {
       const legM = getNamedOpaqueMaterial('dark_oak_log', maxAnisotropy);
-      const pivotM = getNamedOpaqueMaterial('grindstone_pivot', maxAnisotropy);
+      const pivotM = getNamedCutoutMaterial('grindstone_pivot', maxAnisotropy);
       const roundM = getNamedOpaqueMaterial('grindstone_round', maxAnisotropy);
       const sideM = getNamedOpaqueMaterial('grindstone_side', maxAnisotropy);
       const legL = new THREE.Mesh(SHARED_GRINDSTONE_LEG_GEO, legM);
@@ -4453,7 +4858,7 @@ export function buildBlockObject(
           : shortBaseId === 'chipped_anvil'
           ? 'chipped_anvil_top'
           : 'anvil_top';
-      const topM = getNamedOpaqueMaterial(topTex, maxAnisotropy, { roughness: 0.45, metalness: 0.75 });
+      const topM = getNamedCutoutMaterial(topTex, maxAnisotropy, { roughness: 0.45, metalness: 0.75 });
       const b = new THREE.Mesh(SHARED_ANVIL_V_BASE_GEO, bodyM);
       b.position.set(0, -0.5 + 2 / 16, 0);
       const n = new THREE.Mesh(SHARED_ANVIL_V_NECK_GEO, bodyM);
@@ -4468,7 +4873,7 @@ export function buildBlockObject(
       visual.add(b, n, m, t);
     }
   } else if (shape === 'flower_pot') {
-    const potM = getNamedOpaqueMaterial('flower_pot', maxAnisotropy);
+    const potM = getNamedCutoutMaterial('flower_pot', maxAnisotropy);
     const dirtM = getNamedOpaqueMaterial('dirt', maxAnisotropy);
     const wW = new THREE.Mesh(SHARED_POT_WALL_EW_GEO, potM);
     wW.position.set(-2.5 / 16, -0.5 + 3 / 16, 0);
@@ -4498,8 +4903,8 @@ export function buildBlockObject(
     }
   } else if (shape === 'cactus') {
     const sideM = getNamedCutoutMaterial('cactus_side', maxAnisotropy);
-    const topM = getNamedOpaqueMaterial('cactus_top', maxAnisotropy);
-    const botM = getNamedOpaqueMaterial('cactus_bottom', maxAnisotropy);
+    const topM = getNamedCutoutMaterial('cactus_top', maxAnisotropy);
+    const botM = getNamedCutoutMaterial('cactus_bottom', maxAnisotropy);
     const tbCap = new THREE.Mesh(SHARED_CACTUS_TB_GEO, [
       SHARED_PROXY_MAT, SHARED_PROXY_MAT, topM, botM, SHARED_PROXY_MAT, SHARED_PROXY_MAT,
     ]);
@@ -4557,7 +4962,7 @@ export function buildBlockObject(
     }
   } else if (shape === 'campfire') {
     visual.rotation.y = facingToRotationY(facing);
-    const logM = getNamedOpaqueMaterial('campfire_log', maxAnisotropy);
+    const logM = getNamedCutoutMaterial('campfire_log', maxAnisotropy);
     const litTex = def.soul ? 'soul_campfire_log_lit' : 'campfire_log_lit';
     const litM = getNamedOpaqueMaterial(litTex, maxAnisotropy, {
       emissive: true,
@@ -4599,7 +5004,7 @@ export function buildBlockObject(
       stem.rotation.y = Math.PI / 2;
       visual.add(pod, stem);
     } else if (shortBaseId === 'heavy_core') {
-      const mat = getNamedOpaqueMaterial('heavy_core', maxAnisotropy, { roughness: 0.45, metalness: 0.65 });
+      const mat = getNamedCutoutMaterial('heavy_core', maxAnisotropy, { roughness: 0.45, metalness: 0.65 });
       const core = new THREE.Mesh(SHARED_HEAVY_CORE_GEO, mat);
       core.position.set(0, -0.25, 0);
       core.castShadow = castShadow;
@@ -4614,24 +5019,24 @@ export function buildBlockObject(
         visual.add(tier);
       }
     } else if (shortBaseId === 'turtle_egg') {
-      const mat = getNamedOpaqueMaterial('turtle_egg', maxAnisotropy, { roughness: 0.65 });
+      const mat = getNamedCutoutMaterial('turtle_egg', maxAnisotropy, { roughness: 0.65 });
       const egg = new THREE.Mesh(SHARED_TURTLE_EGG_GEO, mat);
       egg.position.set(-1 / 16, -0.5 + 3.5 / 16, -2 / 16);
       egg.castShadow = castShadow;
       visual.add(egg);
     } else if (shortBaseId === 'sniffer_egg') {
-      const nM = getNamedOpaqueMaterial('sniffer_egg_not_cracked_north', maxAnisotropy);
-      const sM = getNamedOpaqueMaterial('sniffer_egg_not_cracked_south', maxAnisotropy);
-      const eM = getNamedOpaqueMaterial('sniffer_egg_not_cracked_east', maxAnisotropy);
-      const wM = getNamedOpaqueMaterial('sniffer_egg_not_cracked_west', maxAnisotropy);
-      const tM = getNamedOpaqueMaterial('sniffer_egg_not_cracked_top', maxAnisotropy);
-      const bM = getNamedOpaqueMaterial('sniffer_egg_not_cracked_bottom', maxAnisotropy);
+      const nM = getNamedCutoutMaterial('sniffer_egg_not_cracked_north', maxAnisotropy);
+      const sM = getNamedCutoutMaterial('sniffer_egg_not_cracked_south', maxAnisotropy);
+      const eM = getNamedCutoutMaterial('sniffer_egg_not_cracked_east', maxAnisotropy);
+      const wM = getNamedCutoutMaterial('sniffer_egg_not_cracked_west', maxAnisotropy);
+      const tM = getNamedCutoutMaterial('sniffer_egg_not_cracked_top', maxAnisotropy);
+      const bM = getNamedCutoutMaterial('sniffer_egg_not_cracked_bottom', maxAnisotropy);
       const egg = new THREE.Mesh(SHARED_SNIFFER_EGG_GEO, [eM, wM, tM, bM, sM, nM]);
       egg.castShadow = castShadow;
       egg.receiveShadow = castShadow;
       visual.add(egg);
     } else if (shortBaseId === 'conduit') {
-      const mat = getNamedOpaqueMaterial('conduit', maxAnisotropy, { emissive: true, emissiveColor: '#7be8f5', emissiveIntensity: 0.35 });
+      const mat = getNamedCutoutMaterial('conduit', maxAnisotropy, { emissive: true, emissiveColor: '#7be8f5', emissiveIntensity: 0.35 });
       const c = new THREE.Mesh(SHARED_CONDUIT_GEO, mat);
       visual.add(c);
     } else if (shortBaseId === 'decorated_pot') {
@@ -4707,7 +5112,7 @@ function drawIsoCube(
   ctx.save();
   ctx.transform(1.125, 0.5625, -1.125, 0.5625, 24, 5);
   ctx.drawImage(topC, 0, 0, ts, ts, 0, 0, 16, 16);
-  ctx.fillStyle = 'rgba(255,255,255,0.08)';
+  ctx.fillStyle = 'rgba(255,255,255,0.02)';
   ctx.fillRect(0, 0, 16, 16);
   ctx.restore();
   ctx.save();
@@ -4728,6 +5133,379 @@ function drawIsoCube(
  * Generates an authentic Minecraft 26.3 thumbnail data URL for the given block ID.
  * Returns null while required real PNG(s) are still downloading so old procedural textures NEVER flash.
  */
+
+interface ThumbRendererState {
+  renderer: THREE.WebGLRenderer;
+  scene: THREE.Scene;
+  camera: THREE.OrthographicCamera;
+}
+
+let thumbRendererState: ThumbRendererState | null = null;
+let thumbRendererFailed = false;
+const _thumbBox = new THREE.Box3();
+const _thumbCenter = new THREE.Vector3();
+const _thumbSize = new THREE.Vector3();
+const _thumbCamOffset = new THREE.Vector3(1, 0.8165, 1).normalize().multiplyScalar(6);
+
+function getThumbRendererState(): ThumbRendererState | null {
+  if (thumbRendererFailed) return null;
+  if (thumbRendererState) return thumbRendererState;
+  if (typeof document === 'undefined') {
+    thumbRendererFailed = true;
+    return null;
+  }
+  try {
+    const renderer = new THREE.WebGLRenderer({
+      alpha: true,
+      antialias: true,
+      preserveDrawingBuffer: true,
+      powerPreference: 'default',
+    });
+    renderer.setSize(64, 64, false);
+    renderer.setPixelRatio(1);
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+    renderer.toneMapping = THREE.NoToneMapping;
+    renderer.setClearColor(0x000000, 0);
+    renderer.domElement.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      thumbRendererState = null;
+      thumbRendererFailed = true;
+    });
+
+    const scene = new THREE.Scene();
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture;
+    scene.environmentIntensity = 0.42;
+    pmrem.dispose();
+    renderer.setRenderTarget(null);
+
+    // Balanced Minecraft Creative-tab GUI shading: crisp top/side contrast without white blowout
+    const ambient = new THREE.AmbientLight(0xffffff, 0.56);
+    const key = new THREE.DirectionalLight(0xffffff, 0.90);
+    key.position.set(-4, 10, 8);
+    const fill = new THREE.DirectionalLight(0xdbeafe, 0.24);
+    fill.position.set(8, 2, -4);
+    scene.add(ambient, key, fill);
+
+    const camera = new THREE.OrthographicCamera(-0.88, 0.88, 0.88, -0.88, 0.1, 20);
+    thumbRendererState = { renderer, scene, camera };
+    return thumbRendererState;
+  } catch {
+    thumbRendererFailed = true;
+    return null;
+  }
+}
+
+function getBespokeThumbNamedDeps(baseId: string, def: BlockDefinition, shortId: string): string[] {
+  const shape = def.shape ?? 'cube';
+  if (isShelfBlockId(baseId)) return [`${shortId.replace(/^shelf_/, '')}_shelf`];
+  if (shortId === 'stonecutter' || shortId === 'stonecutter_block') {
+    return ['stonecutter_side', 'stonecutter_top', 'stonecutter_bottom', 'stonecutter_saw'];
+  }
+  if (shortId === 'dirt_path') return ['dirt_path_side', 'dirt_path_top', 'dirt'];
+  if (shortId === 'farmland') return ['farmland', 'dirt'];
+  if (shortId === 'farmland_wet') return ['farmland_moist', 'dirt'];
+  if (shortId === 'enchanting_table') return ['enchanting_table_side', 'enchanting_table_top', 'enchanting_table_bottom'];
+  if (shortId === 'end_portal_frame') return ['end_portal_frame_side', 'end_portal_frame_top', 'end_stone'];
+  if (shortId === 'daylight_detector') return ['daylight_detector_side', 'daylight_detector_top'];
+  if (shortId === 'daylight_detector_inverted') return ['daylight_detector_side', 'daylight_detector_inverted_top'];
+  if (shortId === 'sculk_sensor') return ['sculk_sensor_side', 'sculk_sensor_top', 'sculk_sensor_bottom', 'sculk_sensor_tendril_inactive'];
+  if (shortId === 'calibrated_sculk_sensor') {
+    return ['calibrated_sculk_sensor_input_side', 'calibrated_sculk_sensor_top', 'sculk_sensor_bottom', 'sculk_sensor_tendril_inactive', 'calibrated_sculk_sensor_amethyst'];
+  }
+  if (shortId === 'sculk_shrieker') return ['sculk_shrieker_side', 'sculk_shrieker_inner_top', 'sculk_shrieker_bottom', 'sculk_shrieker_top'];
+  if (shortId === 'scaffolding') return ['scaffolding_side', 'scaffolding_top', 'scaffolding_bottom'];
+  if (shortId === 'composter') return ['composter_side', 'composter_top', 'composter_bottom'];
+  if (shape === 'cauldron') {
+    const list = ['cauldron_side', 'cauldron_top', 'cauldron_bottom', 'cauldron_inner'];
+    if (shortId === 'water_cauldron') list.push('water_still');
+    else if (shortId === 'lava_cauldron') list.push('lava_still');
+    else if (shortId === 'powder_snow_cauldron') list.push('powder_snow');
+    return list;
+  }
+  if (shortId === 'hopper') return ['hopper_outside', 'hopper_top', 'hopper_inside'];
+  if (shortId === 'grindstone') return ['dark_oak_log', 'grindstone_pivot', 'grindstone_round', 'grindstone_side'];
+  if (shortId === 'lectern') return ['lectern_base', 'oak_planks', 'lectern_front', 'lectern_sides', 'lectern_top'];
+  if (shortId === 'anvil') return ['anvil', 'anvil_top'];
+  if (shortId === 'chipped_anvil') return ['anvil', 'chipped_anvil_top'];
+  if (shortId === 'damaged_anvil') return ['anvil', 'damaged_anvil_top'];
+  if (shortId === 'bell') return ['stone', 'dark_oak_planks'];
+  if (shortId === 'cactus') return ['cactus_side', 'cactus_top', 'cactus_bottom'];
+  if (shortId === 'snow_layer') return ['snow'];
+  if (shortId === 'heavy_core') return ['heavy_core'];
+  if (shortId === 'dragon_egg') return ['dragon_egg'];
+  if (shortId === 'turtle_egg') return ['turtle_egg'];
+  if (shortId === 'sniffer_egg') {
+    return [
+      'sniffer_egg_not_cracked_north', 'sniffer_egg_not_cracked_south',
+      'sniffer_egg_not_cracked_east', 'sniffer_egg_not_cracked_west',
+      'sniffer_egg_not_cracked_top', 'sniffer_egg_not_cracked_bottom',
+    ];
+  }
+  if (shortId === 'conduit') return ['conduit'];
+  if (shortId === 'cocoa') return ['cocoa_stage2'];
+  if (shortId === 'end_rod') return ['end_rod'];
+  if (shortId === 'lightning_rod') return ['lightning_rod'];
+  if (shortId === 'azalea') return ['azalea_side', 'azalea_top', 'azalea_plant'];
+  if (shortId === 'flowering_azalea') return ['flowering_azalea_side', 'flowering_azalea_top', 'azalea_plant'];
+  if (shortId === 'big_dripleaf') return ['big_dripleaf_top', 'big_dripleaf_side', 'big_dripleaf_tip', 'big_dripleaf_stem'];
+  if (shortId === 'small_dripleaf') return ['small_dripleaf_top', 'small_dripleaf_stem_top'];
+  if (shortId === 'lever') return ['cobblestone', 'lever'];
+  if (shape === 'repeater') return ['smooth_stone', shortId === 'powered_repeater' ? 'repeater_on' : 'repeater'];
+  if (shape === 'comparator') return ['smooth_stone', shortId === 'powered_comparator' ? 'comparator_on' : 'comparator'];
+  if (shape === 'bed') {
+    const color = shortId === 'bed' ? 'red' : shortId.replace(/_bed$/, '');
+    return ['oak_planks', `${color}_wool`, 'white_wool'];
+  }
+  if (shortId.includes('copper_golem_statue')) {
+    return [
+      shortId.includes('oxidized') ? 'oxidized_copper'
+        : shortId.includes('weathered') ? 'weathered_copper'
+        : shortId.includes('exposed') ? 'exposed_copper'
+        : 'copper_block',
+    ];
+  }
+  if (shortId === 'bamboo_fence_gate') return ['bamboo_fence_gate'];
+  if (shortId === 'bamboo_fence') return ['bamboo_fence'];
+  return [];
+}
+
+// Asynchronous LIFO thumbnail queue: renders at most 1-2 3D thumbnails per animation frame (<=4ms budget)
+// so scrolling the block tab stays locked at 60-120fps without synchronous GPU readback stalls.
+const thumb3DQueue: string[] = [];
+const thumb3DQueuedSet = new Set<string>();
+const thumbReadyListeners = new Set<() => void>();
+let thumb3DRafId = 0;
+let thumbNotifyTimer: ReturnType<typeof setTimeout> | null = null;
+
+export function subscribeThumbReady(cb: () => void): () => void {
+  thumbReadyListeners.add(cb);
+  return () => {
+    thumbReadyListeners.delete(cb);
+  };
+}
+
+function scheduleThumbNotify() {
+  if (thumbNotifyTimer !== null || thumbReadyListeners.size === 0) return;
+  thumbNotifyTimer = setTimeout(() => {
+    thumbNotifyTimer = null;
+    thumbReadyListeners.forEach((cb) => cb());
+  }, 48);
+}
+
+function pumpThumb3DQueue() {
+  thumb3DRafId = 0;
+  const start = performance.now();
+  let rendered = 0;
+  let updated = false;
+  while (thumb3DQueue.length > 0 && rendered < 2) {
+    const baseId = thumb3DQueue.pop()!;
+    thumb3DQueuedSet.delete(baseId);
+    if (thumbCache.has(baseId)) continue;
+    const def = BLOCK_MAP.get(baseId);
+    if (!def) continue;
+    const shortId = baseId.replace(/^minecraft:/, '');
+    const url = renderBlockThumb3D(baseId, def, shortId);
+    if (url) {
+      thumbCache.set(baseId, url);
+      updated = true;
+    }
+    rendered++;
+    if (performance.now() - start >= 4) break;
+  }
+  if (updated) scheduleThumbNotify();
+  if (thumb3DQueue.length > 0 && !thumbRendererFailed) {
+    thumb3DRafId = requestAnimationFrame(pumpThumb3DQueue);
+  }
+}
+
+function enqueueThumb3D(baseId: string) {
+  if (thumbRendererFailed || thumbCache.has(baseId)) return;
+  if (thumb3DQueuedSet.has(baseId)) {
+    // Bump to end (LIFO) so currently visible scrolled items always render first
+    const idx = thumb3DQueue.indexOf(baseId);
+    if (idx >= 0 && idx < thumb3DQueue.length - 1) {
+      thumb3DQueue.splice(idx, 1);
+      thumb3DQueue.push(baseId);
+    }
+    return;
+  }
+  thumb3DQueuedSet.add(baseId);
+  thumb3DQueue.push(baseId);
+  if (!thumb3DRafId && typeof requestAnimationFrame !== 'undefined') {
+    thumb3DRafId = requestAnimationFrame(pumpThumb3DQueue);
+  }
+}
+
+function shouldUse3DThumb(baseId: string, def: BlockDefinition, shortId: string): boolean {
+  const shape = def.shape ?? 'cube';
+  // Standard full cubes render via instant 2D drawIsoCube (zero GPU stall, crisp identical look)
+  if (
+    shape === 'cube' &&
+    shortId !== 'stonecutter' &&
+    shortId !== 'dirt_path' &&
+    shortId !== 'farmland' &&
+    shortId !== 'farmland_wet' &&
+    shortId !== 'scaffolding'
+  ) {
+    return false;
+  }
+  if (
+    shape === 'door' ||
+    shape === 'torch' ||
+    shape === 'lantern' ||
+    shape === 'chain' ||
+    shape === 'cross' ||
+    shape === 'rail' ||
+    shape === 'ladder' ||
+    shape === 'pane' ||
+    shape === 'redstone_wire' ||
+    shape === 'sign' ||
+    shape === 'hanging_sign' ||
+    shape === 'banner' ||
+    shape === 'campfire' ||
+    shape === 'candle' ||
+    shape === 'flower_pot' ||
+    isFlatGroundOverlayId(baseId)
+  ) {
+    // Bell is a 3D framed block in the Creative tab even though its shape tag is 'lantern'
+    return shortId === 'bell';
+  }
+  if (
+    shortId === 'barrier' ||
+    shortId === 'structure_void' ||
+    shortId === 'light_block' ||
+    shortId === 'brewing_stand' ||
+    shortId === 'tripwire_hook' ||
+    shortId === 'tripwire' ||
+    shortId === 'bamboo' ||
+    shortId === 'sea_pickle' ||
+    shortId === 'decorated_pot'
+  ) {
+    return false;
+  }
+  if (
+    shape === 'head' &&
+    shortId !== 'heavy_core' &&
+    shortId !== 'dragon_egg' &&
+    shortId !== 'turtle_egg' &&
+    shortId !== 'sniffer_egg' &&
+    shortId !== 'conduit' &&
+    shortId !== 'cocoa' &&
+    !shortId.includes('copper_golem_statue')
+  ) {
+    return false;
+  }
+  return true;
+}
+
+function renderBlockThumb3D(baseId: string, def: BlockDefinition, shortId: string): string | null {
+  const state = getThumbRendererState();
+  if (!state) return null;
+
+  const shape = def.shape ?? 'cube';
+  let obj: THREE.Object3D;
+
+  if (shape === 'fence') {
+    // Official Minecraft fence_inventory model: two posts connected by two horizontal rails along X
+    const group = new THREE.Group();
+    const mat = getBlockMaterial(baseId, 4);
+    const isBambooFence = shortId === 'bamboo_fence';
+    const postGeo = isBambooFence ? SHARED_BAMBOO_FENCE_POST_GEO : SHARED_FENCE_POST_GEO;
+    const armXGeo = isBambooFence ? SHARED_BAMBOO_FENCE_ARM_X_GEO : SHARED_FENCE_ARM_X_GEO;
+    const pL = new THREE.Mesh(postGeo, mat);
+    pL.position.set(-0.34, 0, 0);
+    const pR = new THREE.Mesh(postGeo, mat);
+    pR.position.set(0.34, 0, 0);
+    group.add(pL, pR);
+    const railYs = isBambooFence ? [-0.5 + 13.5 / 16, -0.5 + 7.5 / 16] : [0.28125, -0.09375];
+    for (const ry of railYs) {
+      const r1 = new THREE.Mesh(armXGeo, mat);
+      r1.position.set(-0.15, ry, 0);
+      const r2 = new THREE.Mesh(armXGeo, mat);
+      r2.position.set(0.15, ry, 0);
+      group.add(r1, r2);
+    }
+    obj = group;
+  } else if (shape === 'wall') {
+    // Official Minecraft wall_inventory model: raised center pillar with E/W side wings
+    obj = buildBlockObject(baseId, '__thumb__', 0, 0, 0, 4, false, {
+      ...DEFAULT_CONNECT,
+      e: true,
+      w: true,
+      wallPost: true,
+    });
+  } else {
+    obj = buildBlockObject(baseId, '__thumb__', 0, 0, 0, 4, false);
+  }
+
+  // Normalize block center to world origin (buildBlockObject places blocks at y + 0.5)
+  obj.position.set(0, 0, 0);
+
+  // Only hide dedicated invisible raycast proxy meshes (SHARED_PROXY_MAT), NOT standard cube meshes
+  // which set userData.isProxy = true directly on their visible mesh for viewport picking.
+  state.scene.add(obj);
+  obj.updateMatrixWorld(true);
+  _thumbBox.makeEmpty();
+  obj.traverse((child) => {
+    const mesh = child as THREE.Mesh;
+    if (mesh.isMesh && mesh.material === SHARED_PROXY_MAT) {
+      mesh.visible = false;
+    } else if (mesh.isMesh) {
+      _thumbBox.expandByObject(mesh);
+    }
+  });
+
+  let half = 0.88;
+  _thumbCenter.set(0, 0, 0);
+  if (!_thumbBox.isEmpty()) {
+    _thumbBox.getCenter(_thumbCenter);
+    _thumbBox.getSize(_thumbSize);
+    const maxDim = Math.max(_thumbSize.x, _thumbSize.y, _thumbSize.z);
+    if (shape === 'bed') {
+      half = Math.max(1.08, maxDim * 0.68);
+    } else if (
+      shape === 'button' ||
+      shape === 'pressure_plate' ||
+      shape === 'end_rod' ||
+      shape === 'rod' ||
+      shape === 'lever' ||
+      shortId === 'heavy_core' ||
+      shortId === 'turtle_egg' ||
+      shortId === 'conduit' ||
+      shortId === 'cocoa'
+    ) {
+      half = Math.min(0.82, Math.max(0.46, maxDim * 0.88));
+    } else if (shape === 'slab' || shape === 'carpet' || shape === 'trapdoor' || shape === 'repeater' || shape === 'comparator' || shortId === 'snow_layer') {
+      _thumbCenter.y = Math.min(0, _thumbCenter.y + 0.08);
+      half = 0.88;
+    } else if (shape === 'chest' || shape === 'fence_gate' || shape === 'anvil' || shape === 'hopper' || shape === 'cauldron' || shape === 'cactus' || shape === 'cake' || shortId === 'bell' || shortId === 'lectern' || shortId === 'grindstone' || shortId === 'composter' || shortId === 'dragon_egg' || shortId === 'sniffer_egg' || shortId === 'big_dripleaf' || shortId === 'azalea' || shortId === 'flowering_azalea' || shortId.includes('copper_golem_statue') || isShelfBlockId(baseId)) {
+      _thumbCenter.set(0, _thumbCenter.y * 0.35, isShelfBlockId(baseId) ? _thumbCenter.z : 0);
+      half = 0.88;
+    } else {
+      _thumbCenter.set(0, 0, 0);
+      half = 0.88;
+    }
+  }
+
+  const { camera, renderer, scene } = state;
+  camera.left = -half;
+  camera.right = half;
+  camera.top = half;
+  camera.bottom = -half;
+  camera.position.copy(_thumbCenter).add(_thumbCamOffset);
+  camera.lookAt(_thumbCenter);
+  camera.updateProjectionMatrix();
+
+  renderer.setRenderTarget(null);
+  renderer.clear();
+  renderer.render(scene, camera);
+  const dataUrl = renderer.domElement.toDataURL('image/png');
+  scene.remove(obj);
+  if (!dataUrl || dataUrl.length < 100) return null;
+  return dataUrl;
+}
+
 export function getBlockThumbnail(rawId: string): string | null {
   const { baseId } = parseBlockSpec(rawId);
   const cached = thumbCache.get(baseId);
@@ -4778,6 +5556,10 @@ export function getBlockThumbnail(rawId: string): string | null {
     const rel = `chest/${kind}.png`;
     const img = getRealEntityImage(rel);
     if (img) {
+      if (!thumbRendererFailed) {
+        enqueueThumb3D(baseId);
+        return null;
+      }
       const canvas = document.createElement('canvas');
       canvas.width = 48;
       canvas.height = 48;
@@ -4974,6 +5756,24 @@ export function getBlockThumbnail(rawId: string): string | null {
       }
     });
     if (!allReady) return null;
+
+    // Render 3D Minecraft Creative-tab isometric model once all textures are ready
+    if (shouldUse3DThumb(baseId, def, shortId)) {
+      const bespokeDeps = getBespokeThumbNamedDeps(baseId, def, shortId);
+      let bespokeReady = true;
+      for (const n of bespokeDeps) {
+        registerNamedThumbDep(n, baseId);
+        if (!isNamedRealTexReady(n) && !isNamedRealTexFailed(n)) {
+          bespokeReady = false;
+          ensureNamedRealTex(n);
+        }
+      }
+      if (!bespokeReady) return null;
+      if (!thumbRendererFailed) {
+        enqueueThumb3D(baseId);
+        return null;
+      }
+    }
 
     const sideC = sideName ? getRealTexCanvas(sideName) : null;
     const topC = topName ? getRealTexCanvas(topName) : sideC;
@@ -5233,6 +6033,33 @@ export function getBlockThumbnail(rawId: string): string | null {
       ctx.clip(); ctx.drawImage(sideC, 6, 6, 36, 36); ctx.restore();
       ctx.strokeStyle = 'rgba(15,23,42,0.45)'; ctx.lineWidth = 1.5;
       ctx.strokeRect(8, 9, 8, 32); ctx.strokeRect(32, 9, 8, 32);
+    } else if (isShelf) {
+      // Render authentic 3D recessed shelf icon from cropped 32x32 *_shelf.png regions
+      const s = sideC.width / 16;
+      // Back wall side thickness
+      ctx.save();
+      ctx.fillStyle = 'rgba(0,0,0,0.22)';
+      ctx.drawImage(sideC, 8 * s, 0, 1.5 * s, 8 * s, 8, 8, 6, 32);
+      ctx.fillRect(8, 8, 6, 32);
+      ctx.restore();
+      // Top of top lip
+      ctx.drawImage(sideC, 8 * s, 5 * s, 8 * s, 1 * s, 14, 5, 26, 3);
+      // Recessed middle panel (3 item slots)
+      ctx.save();
+      ctx.drawImage(sideC, 0, 2 * s, 8 * s, 4 * s, 14, 16, 26, 16);
+      ctx.fillStyle = 'rgba(0,0,0,0.18)';
+      ctx.fillRect(14, 16, 26, 16);
+      ctx.restore();
+      // Top lip front & left side
+      ctx.drawImage(sideC, 0, 0, 8 * s, 2 * s, 14, 8, 26, 8);
+      ctx.drawImage(sideC, 1.5 * s, 0, 1 * s, 2 * s, 10, 8, 4, 8);
+      // Bottom lip inner floor (ledge), front & left side
+      ctx.drawImage(sideC, 8 * s, 3.5 * s, 8 * s, 1 * s, 14, 29, 26, 3);
+      ctx.drawImage(sideC, 0, 6 * s, 8 * s, 2 * s, 14, 32, 26, 8);
+      ctx.drawImage(sideC, 1.5 * s, 6 * s, 1 * s, 2 * s, 10, 32, 4, 8);
+      ctx.strokeStyle = 'rgba(15,23,42,0.45)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(10, 8, 30, 32);
     } else if (isIconShape) {
       ctx.drawImage(sideC, 8, 8, 32, 32);
     } else if (shape === 'pane') {
@@ -5296,6 +6123,24 @@ export function getBlockThumbnail(rawId: string): string | null {
       }
     }
     if (pending) return null;
+  }
+
+  // Render 3D Minecraft Creative-tab isometric model for standard catalog 3D blocks
+  if (shouldUse3DThumb(baseId, def, shortId)) {
+    const bespokeDeps = getBespokeThumbNamedDeps(baseId, def, shortId);
+    let bespokeReady = true;
+    for (const n of bespokeDeps) {
+      registerNamedThumbDep(n, baseId);
+      if (!isNamedRealTexReady(n) && !isNamedRealTexFailed(n)) {
+        bespokeReady = false;
+        ensureNamedRealTex(n);
+      }
+    }
+    if (!bespokeReady) return null;
+    if (!thumbRendererFailed) {
+      enqueueThumb3D(baseId);
+      return null;
+    }
   }
 
   const canvas = document.createElement('canvas');

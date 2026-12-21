@@ -12,7 +12,9 @@ import {
   getBlockConnectMap,
   isAxisRotatableId,
   parseBlockSpec,
+  updateBlockConnectForKeys,
   type BlockAxis,
+  type ConnectState,
   type BlockFacing,
   type BlockHalf,
   type BlockVertical,
@@ -175,11 +177,10 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.88;
-    const maxDpr = window.innerWidth < 1024 ? 1.5 : 2;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, maxDpr));
+    renderer.toneMappingExposure = 0.76;
+    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = !isSoftwareGl;
-    renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
     renderer.shadowMap.needsUpdate = true;
     renderer.domElement.style.display = 'block';
@@ -207,10 +208,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     scene.environmentIntensity = 0.28;
     pmremGenerator.dispose();
 
-    const hemiLight = new THREE.HemisphereLight('#cfe3f7', '#5e6d56', 0.62);
+    const hemiLight = new THREE.HemisphereLight('#c6dbf2', '#55634e', 0.48);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#fff2db', 1.05);
+    const keyLight = new THREE.DirectionalLight('#ffeed0', 0.78);
     keyLight.position.set(18, 28, 16);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
@@ -225,7 +226,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#9bc0eb', 0.28);
+    const rimLight = new THREE.DirectionalLight('#91b6e2', 0.18);
     rimLight.position.set(-16, 14, -18);
     scene.add(rimLight);
 
@@ -507,42 +508,184 @@ export const BuilderViewport = memo(function BuilderViewport({
       requestRender();
     });
 
+    let connectCache = new Map<string, ConnectState>();
+    let prevBlocksSnapshot: Record<string, string> = {};
+    let hasSyncedOnce = false;
+
+    const addRaycastEntries = (obj: THREE.Object3D) => {
+      if (obj.userData.isProxy) {
+        raycastTargets.push(obj);
+        return;
+      }
+      for (const child of obj.children) {
+        if (child.userData.isProxy) raycastTargets.push(child);
+      }
+    };
+
+    const removeRaycastEntries = (obj: THREE.Object3D) => {
+      const toRemove = new Set<THREE.Object3D>();
+      if (obj.userData.isProxy) toRemove.add(obj);
+      else {
+        for (const child of obj.children) {
+          if (child.userData.isProxy) toRemove.add(child);
+        }
+      }
+      if (toRemove.size === 0) return;
+      for (let i = raycastTargets.length - 1; i >= 0; i--) {
+        if (toRemove.has(raycastTargets[i])) raycastTargets.splice(i, 1);
+      }
+    };
+
+    const castsShadowId = (rawId: string | undefined): boolean => {
+      if (!rawId) return false;
+      const spec = parseBlockSpec(rawId);
+      const shape = BLOCK_MAP.get(spec.baseId)?.shape ?? 'cube';
+      return (
+        shape !== 'redstone_wire' &&
+        shape !== 'carpet' &&
+        shape !== 'rail' &&
+        shape !== 'cross' &&
+        shape !== 'torch' &&
+        shape !== 'button' &&
+        shape !== 'pressure_plate' &&
+        shape !== 'ladder'
+      );
+    };
+
     function syncBlocks() {
       const targetBlocks = propsRef.current.blocks;
-      const connectMap = getBlockConnectMap(targetBlocks);
       let changed = false;
+      let shadowChanged = false;
 
-      for (const [key, obj] of objectByKey.entries()) {
-        if (!(key in targetBlocks)) {
-          blocksGroup.remove(obj);
-          objectByKey.delete(key);
+      if (!hasSyncedOnce) {
+        hasSyncedOnce = true;
+        connectCache = getBlockConnectMap(targetBlocks);
+        for (const [key, rawId] of Object.entries(targetBlocks)) {
+          const connect = connectCache.get(key);
+          const [x, y, z] = parseBlockKey(key);
+          const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
+          blocksGroup.add(obj);
+          objectByKey.set(key, obj);
+          changed = true;
+          if (castsShadowId(rawId)) shadowChanged = true;
+        }
+        prevBlocksSnapshot = targetBlocks;
+        rebuildRaycastList();
+        if (shadowChanged) renderer.shadowMap.needsUpdate = true;
+        requestRender();
+        return;
+      }
+
+      if (targetBlocks === prevBlocksSnapshot) return;
+
+      // Diff only changed keys (O(N) cheap reference/string check)
+      const changedKeys: string[] = [];
+      for (const key in prevBlocksSnapshot) {
+        if (prevBlocksSnapshot[key] !== targetBlocks[key]) {
+          changedKeys.push(key);
+          if (changedKeys.length > 24) break;
+        }
+      }
+      if (changedKeys.length <= 24) {
+        for (const key in targetBlocks) {
+          if (!(key in prevBlocksSnapshot)) {
+            changedKeys.push(key);
+            if (changedKeys.length > 24) break;
+          }
+        }
+      }
+
+      prevBlocksSnapshot = targetBlocks;
+
+      if (changedKeys.length > 0 && changedKeys.length <= 24) {
+        // Fast O(1) path for normal building: expand ±1 in X,Y,Z only
+        const affected = new Set<string>();
+        for (const k of changedKeys) {
+          affected.add(k);
+          const [cx, cy, cz] = parseBlockKey(k);
+          for (let dx = -1; dx <= 1; dx++) {
+            for (let dy = -1; dy <= 1; dy++) {
+              for (let dz = -1; dz <= 1; dz++) {
+                const nk = `${cx + dx},${cy + dy},${cz + dz}`;
+                if (nk in targetBlocks) affected.add(nk);
+              }
+            }
+          }
+        }
+
+        updateBlockConnectForKeys(targetBlocks, affected, connectCache);
+
+        for (const key of affected) {
+          const rawId = targetBlocks[key];
+          const existing = objectByKey.get(key);
+          if (!rawId) {
+            if (existing) {
+              if (castsShadowId(existing.userData.blockId as string | undefined)) shadowChanged = true;
+              blocksGroup.remove(existing);
+              removeRaycastEntries(existing);
+              objectByKey.delete(key);
+              changed = true;
+            }
+            continue;
+          }
+          const connect = connectCache.get(key);
+          const connectKey = connect ? connect.key : 'none|straight|0000|1';
+          if (existing && existing.userData.blockId === rawId && existing.userData.connectKey === connectKey) {
+            continue;
+          }
+          if (existing) {
+            if (castsShadowId(existing.userData.blockId as string | undefined)) shadowChanged = true;
+            blocksGroup.remove(existing);
+            removeRaycastEntries(existing);
+            objectByKey.delete(key);
+          }
+          const [x, y, z] = parseBlockKey(key);
+          const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
+          blocksGroup.add(obj);
+          addRaycastEntries(obj);
+          objectByKey.set(key, obj);
+          if (castsShadowId(rawId)) shadowChanged = true;
           changed = true;
         }
-      }
-
-      for (const [key, rawId] of Object.entries(targetBlocks)) {
-        const connect = connectMap.get(key);
-        const connectKey = connect ? connect.key : 'none|straight|0000|1';
-        const existing = objectByKey.get(key);
-        if (existing) {
-          if (existing.userData.blockId === rawId && existing.userData.connectKey === connectKey) continue;
-          blocksGroup.remove(existing);
-          objectByKey.delete(key);
+      } else if (changedKeys.length > 24) {
+        // Bulk path (project load, large paste, big undo/redo)
+        connectCache = getBlockConnectMap(targetBlocks);
+        for (const [key, obj] of objectByKey.entries()) {
+          if (!(key in targetBlocks)) {
+            blocksGroup.remove(obj);
+            objectByKey.delete(key);
+            changed = true;
+            shadowChanged = true;
+          }
         }
-        const [x, y, z] = parseBlockKey(key);
-        const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
-        blocksGroup.add(obj);
-        objectByKey.set(key, obj);
-        changed = true;
+        for (const [key, rawId] of Object.entries(targetBlocks)) {
+          const connect = connectCache.get(key);
+          const connectKey = connect ? connect.key : 'none|straight|0000|1';
+          const existing = objectByKey.get(key);
+          if (existing) {
+            if (existing.userData.blockId === rawId && existing.userData.connectKey === connectKey) continue;
+            blocksGroup.remove(existing);
+            objectByKey.delete(key);
+          }
+          const [x, y, z] = parseBlockKey(key);
+          const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
+          blocksGroup.add(obj);
+          objectByKey.set(key, obj);
+          changed = true;
+          shadowChanged = true;
+        }
+        if (changed) rebuildRaycastList();
       }
 
-      if (changed) {
-        rebuildRaycastList();
-        renderer.shadowMap.needsUpdate = true;
-      } else if (raycastTargets.length === 0) {
+      if (raycastTargets.length === 0) {
         rebuildRaycastList();
       }
-      requestRender();
+      if (shadowChanged) {
+        renderer.shadowMap.needsUpdate = true;
+      }
+      if (changed) {
+        requestRender();
+      }
     }
 
     function syncSelection() {
@@ -890,8 +1033,11 @@ export const BuilderViewport = memo(function BuilderViewport({
       };
     }
 
+    let lastHoverSig = '';
     function applyHover(target: { coord: [number, number, number]; ctx: PlacementContext } | null) {
       if (!target) {
+        if (lastHoverSig === '') return;
+        lastHoverSig = '';
         indicatorGroup.visible = false;
         dropGuide.visible = false;
         pasteGhostGroup.visible = false;
@@ -907,6 +1053,10 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
       const [x, y, z] = target.coord;
       const key = makeBlockKey(x, y, z);
+      const sig = `${key}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${propsRef.current.mode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}`;
+      if (sig === lastHoverSig) return;
+      lastHoverSig = sig;
+
       indicatorGroup.position.set(x, y + 0.5, z);
       indicatorGroup.visible = true;
 
@@ -950,6 +1100,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     let multiTouchUsed = false;
     const activePointers = new Set<number>();
     let lastHoverTime = 0;
+    let lastPointerX = -999;
+    let lastPointerY = -999;
 
     const onPointerDown = (e: PointerEvent) => {
       activePointers.add(e.pointerId);
@@ -966,10 +1118,13 @@ export const BuilderViewport = memo(function BuilderViewport({
     };
 
     const onPointerMove = (e: PointerEvent) => {
-      if (e.pointerType === 'touch' || activePointers.size > 1 || e.buttons !== 0) return;
+      if (e.pointerType === 'touch' || activePointers.size > 1 || e.buttons !== 0 || camTransition !== null) return;
+      if (Math.abs(e.clientX - lastPointerX) < 2 && Math.abs(e.clientY - lastPointerY) < 2) return;
       const now = performance.now();
-      if (now - lastHoverTime < 32) return;
+      if (now - lastHoverTime < 36) return;
       lastHoverTime = now;
+      lastPointerX = e.clientX;
+      lastPointerY = e.clientY;
       const target = computeTargetCoord(e.clientX, e.clientY);
       applyHover(target);
     };
@@ -1072,8 +1227,13 @@ export const BuilderViewport = memo(function BuilderViewport({
     });
     resizeObserver.observe(container);
 
+    let texRedrawTimer: number | null = null;
     const unsubscribeTex = subscribeRealTextureUpdates(() => {
-      requestRender();
+      if (texRedrawTimer !== null) return;
+      texRedrawTimer = window.setTimeout(() => {
+        texRedrawTimer = null;
+        requestRender();
+      }, 180);
     });
 
     rebuildRaycastList();
@@ -1088,6 +1248,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     return () => {
       unsubscribeTex();
+      if (texRedrawTimer !== null) window.clearTimeout(texRedrawTimer);
       cancelAnimationFrame(frameRafId);
       cancelAnimationFrame(resizeRafId);
       window.clearTimeout(frameTimeoutId);

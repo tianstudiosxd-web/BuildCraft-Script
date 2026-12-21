@@ -681,14 +681,27 @@ export function BuilderWorkspace({
   }, [blocks, commandName, projectId, scriptMode, showToast, title]);
 
   const saveTimerRef = useRef<number | null>(null);
+  const saveIdleRef = useRef<number | null>(null);
   useEffect(() => {
     if (saveState !== 'dirty') return;
     if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    const win = window as Window & {
+      requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number;
+      cancelIdleCallback?: (id: number) => void;
+    };
     saveTimerRef.current = window.setTimeout(() => {
-      handleSave();
-    }, 2500);
+      if (typeof win.requestIdleCallback === 'function') {
+        saveIdleRef.current = win.requestIdleCallback(() => handleSave(), { timeout: 2000 });
+      } else {
+        handleSave();
+      }
+    }, 4000);
     return () => {
       if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+      if (saveIdleRef.current && typeof win.cancelIdleCallback === 'function') {
+        win.cancelIdleCallback(saveIdleRef.current);
+        saveIdleRef.current = null;
+      }
     };
   }, [saveState, handleSave]);
 

@@ -691,6 +691,8 @@ const BIOME_TINTS: Record<string, string> = {
   melon_stem: '#77ab2f',
   pumpkin_stem: '#77ab2f',
   redstone_dust_dot: '#d91a0d',
+  redstone_dust_line0: '#d91a0d',
+  redstone_dust_line1: '#d91a0d',
 };
 
 export interface BlockRealFaces {
