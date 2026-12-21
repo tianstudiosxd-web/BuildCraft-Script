@@ -286,7 +286,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       return;
     }
 
-    if (baseId.endsWith("_torch")) {
+    if (baseId === "minecraft:torch" || baseId.endsWith("_torch")) {
       const torchDir = torchDirMap[wall] ?? "top";
       block.setPermutation(BlockPermutation.resolve(baseId, { torch_facing_direction: torchDir }));
       return;
@@ -321,7 +321,15 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     }
 
     if (baseId === "minecraft:lever") {
-      const leverMap = { floor: "up_north_south", ceiling: "down_north_south", north: "north", south: "south", east: "east", west: "west" };
+      const isEW = facing === "east" || facing === "west";
+      const leverMap = {
+        floor: isEW ? "up_east_west" : "up_north_south",
+        ceiling: isEW ? "down_east_west" : "down_north_south",
+        north: "north",
+        south: "south",
+        east: "east",
+        west: "west",
+      };
       block.setPermutation(BlockPermutation.resolve(baseId, { lever_direction: leverMap[wall] ?? "up_north_south" }));
       return;
     }
@@ -330,9 +338,52 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       baseId === "minecraft:piston" ||
       baseId === "minecraft:sticky_piston" ||
       baseId === "minecraft:dispenser" ||
-      baseId === "minecraft:dropper"
+      baseId === "minecraft:dropper" ||
+      baseId === "minecraft:barrel" ||
+      baseId === "minecraft:command_block" ||
+      baseId === "minecraft:repeating_command_block" ||
+      baseId === "minecraft:chain_command_block" ||
+      baseId === "minecraft:jigsaw"
     ) {
       block.setPermutation(BlockPermutation.resolve(baseId, { facing_direction: sixFaceMap[facing] ?? 1 }));
+      return;
+    }
+
+    if (baseId === "minecraft:hopper") {
+      const hopperDir = facingMatch ? (sixFaceMap[facing] ?? 0) : 0;
+      block.setPermutation(BlockPermutation.resolve(baseId, { facing_direction: hopperDir }));
+      return;
+    }
+
+    if (
+      baseId === "minecraft:lightning_rod" ||
+      baseId === "minecraft:end_rod" ||
+      baseId.includes("amethyst_bud") ||
+      baseId === "minecraft:amethyst_cluster"
+    ) {
+      block.setPermutation(BlockPermutation.resolve(baseId, { facing_direction: buttonFaceMap[wall] ?? 1 }));
+      return;
+    }
+
+    if (baseId === "minecraft:tripwire_hook") {
+      const hookDirMap = { floor: 3, ceiling: 3, south: 0, west: 1, north: 2, east: 3 };
+      block.setPermutation(BlockPermutation.resolve(baseId, { direction: hookDirMap[wall] ?? 3 }));
+      return;
+    }
+
+    if (baseId === "minecraft:cocoa" || baseId === "minecraft:end_portal_frame") {
+      block.setPermutation(BlockPermutation.resolve(baseId, { direction: dirMap[facing] ?? 3 }));
+      return;
+    }
+
+    if (
+      baseId === "minecraft:rail" ||
+      baseId === "minecraft:golden_rail" ||
+      baseId === "minecraft:detector_rail" ||
+      baseId === "minecraft:activator_rail"
+    ) {
+      const railDir = facing === "east" || facing === "west" ? 1 : 0;
+      block.setPermutation(BlockPermutation.resolve(baseId, { rail_direction: railDir }));
       return;
     }
 

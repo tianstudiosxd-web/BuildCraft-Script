@@ -4,13 +4,19 @@ import { buildExtraBlocksCatalog, EXTRA_TEXTURE_RECIPES } from './extraBlocksCat
 import {
   ensureNamedRealTex,
   ensureRealDoorLoaded,
+  ensureRealEntityLoaded,
+  ensureRealItemLoaded,
   ensureRealTexLoaded,
   getBlockRealFaces,
   getPottedPlantTex,
+  getRealEntityImage,
+  getRealItemImage,
   getRealTexCanvas,
   getRealTexName,
   isNamedRealTexFailed,
   isNamedRealTexReady,
+  isRealEntityFailed,
+  isRealItemFailed,
   isRealTexReady,
   tryDrawNamedRealTex,
   tryDrawRealDoorCanvas,
@@ -332,18 +338,18 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:bricks', name: 'Bricks', category: 'Stone', topPattern: 'bricks', sidePattern: 'bricks', accentColor: '#966153', roughness: 0.88 },
   { id: 'minecraft:mud_bricks', name: 'Mud Bricks', category: 'Stone', topPattern: 'mud_bricks', sidePattern: 'mud_bricks', accentColor: '#8d6c53', roughness: 0.9 },
   { id: 'minecraft:sandstone', name: 'Sandstone', category: 'Stone', topPattern: 'sandstone_top', sidePattern: 'sandstone_side', bottomPattern: 'sandstone_top', accentColor: '#d9d0a0', roughness: 0.86 },
-  { id: 'minecraft:red_sandstone', name: 'Red Sandstone', category: 'Stone', topPattern: 'red_sand', sidePattern: 'red_sandstone_side', accentColor: '#b76024', roughness: 0.86 },
+  { id: 'minecraft:red_sandstone', name: 'Red Sandstone', category: 'Stone', topPattern: 'ex_smooth_red_sandstone', sidePattern: 'red_sandstone_side', accentColor: '#b76024', roughness: 0.86 },
   { id: 'minecraft:andesite', name: 'Andesite', category: 'Stone', topPattern: 'andesite', sidePattern: 'andesite', accentColor: '#888888', roughness: 0.9 },
   { id: 'minecraft:granite', name: 'Granite', category: 'Stone', topPattern: 'granite', sidePattern: 'granite', accentColor: '#996c59', roughness: 0.88 },
   { id: 'minecraft:diorite', name: 'Diorite', category: 'Stone', topPattern: 'diorite', sidePattern: 'diorite', accentColor: '#bababa', roughness: 0.88 },
   { id: 'minecraft:calcite', name: 'Calcite', category: 'Stone', topPattern: 'calcite', sidePattern: 'calcite', accentColor: '#dfe0dc', roughness: 0.82 },
   { id: 'minecraft:tuff', name: 'Tuff', category: 'Stone', topPattern: 'tuff', sidePattern: 'tuff', accentColor: '#6c6d66', roughness: 0.93 },
-  { id: 'minecraft:deepslate', name: 'Deepslate', category: 'Stone', topPattern: 'deepslate', sidePattern: 'deepslate', accentColor: '#505054', roughness: 0.9 },
+  { id: 'minecraft:deepslate', name: 'Deepslate', category: 'Stone', topPattern: 'ex_deepslate_top', sidePattern: 'deepslate', bottomPattern: 'ex_deepslate_top', accentColor: '#505054', roughness: 0.9 },
   { id: 'minecraft:cobbled_deepslate', name: 'Cobbled Deepslate', category: 'Stone', topPattern: 'cobbled_deepslate', sidePattern: 'cobbled_deepslate', accentColor: '#4a4a4f', roughness: 0.94 },
   { id: 'minecraft:deepslate_bricks', name: 'Deepslate Bricks', category: 'Stone', topPattern: 'deepslate_bricks', sidePattern: 'deepslate_bricks', accentColor: '#48484c', roughness: 0.86 },
   { id: 'minecraft:deepslate_tiles', name: 'Deepslate Tiles', category: 'Stone', topPattern: 'deepslate_tiles', sidePattern: 'deepslate_tiles', accentColor: '#37373c', roughness: 0.86 },
-  { id: 'minecraft:quartz_block', name: 'Quartz Block', category: 'Stone', topPattern: 'quartz_block', sidePattern: 'quartz_block', accentColor: '#ebe6df', roughness: 0.5 },
-  { id: 'minecraft:quartz_pillar', name: 'Quartz Pillar', category: 'Stone', topPattern: 'quartz_block', sidePattern: 'quartz_pillar_side', bottomPattern: 'quartz_block', accentColor: '#e9e4dc', roughness: 0.5 },
+  { id: 'minecraft:quartz_block', name: 'Quartz Block', category: 'Stone', topPattern: 'ex_smooth_quartz', sidePattern: 'quartz_block', bottomPattern: 'ex_smooth_quartz', accentColor: '#ebe6df', roughness: 0.5 },
+  { id: 'minecraft:quartz_pillar', name: 'Quartz Pillar', category: 'Stone', topPattern: 'ex_smooth_quartz', sidePattern: 'quartz_pillar_side', bottomPattern: 'ex_smooth_quartz', accentColor: '#e9e4dc', roughness: 0.5 },
   { id: 'minecraft:terracotta', name: 'Terracotta', category: 'Stone', topPattern: 'terracotta', sidePattern: 'terracotta', accentColor: '#985e43', roughness: 0.9 },
   { id: 'minecraft:bedrock', name: 'Bedrock', category: 'Stone', topPattern: 'bedrock', sidePattern: 'bedrock', accentColor: '#565656', roughness: 0.95 },
 
@@ -376,11 +382,11 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:deepslate_brick_stairs', name: 'Deepslate Brick Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'deepslate_bricks', sidePattern: 'deepslate_bricks', accentColor: '#48484c', roughness: 0.86 },
   { id: 'minecraft:deepslate_tile_stairs', name: 'Deepslate Tile Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'deepslate_tiles', sidePattern: 'deepslate_tiles', accentColor: '#37373c', roughness: 0.86 },
   { id: 'minecraft:sandstone_stairs', name: 'Sandstone Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'sandstone_top', sidePattern: 'sandstone_side', accentColor: '#d9d0a0', roughness: 0.86 },
-  { id: 'minecraft:smooth_sandstone_stairs', name: 'Smooth Sandstone Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'sand', sidePattern: 'sand', accentColor: '#dcd4a6', roughness: 0.72 },
-  { id: 'minecraft:red_sandstone_stairs', name: 'Red Sandstone Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'red_sand', sidePattern: 'red_sandstone_side', accentColor: '#b76024', roughness: 0.86 },
-  { id: 'minecraft:smooth_red_sandstone_stairs', name: 'Smooth Red Sand Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'red_sand', sidePattern: 'red_sand', accentColor: '#bc6429', roughness: 0.72 },
-  { id: 'minecraft:quartz_stairs', name: 'Quartz Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'quartz_block', sidePattern: 'quartz_block', accentColor: '#ebe6df', roughness: 0.5 },
-  { id: 'minecraft:smooth_quartz_stairs', name: 'Smooth Quartz Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'snow', sidePattern: 'snow', accentColor: '#efeae2', roughness: 0.44 },
+  { id: 'minecraft:smooth_sandstone_stairs', name: 'Smooth Sandstone Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'ex_smooth_sandstone', sidePattern: 'ex_smooth_sandstone', accentColor: '#dcd4a6', roughness: 0.72 },
+  { id: 'minecraft:red_sandstone_stairs', name: 'Red Sandstone Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'ex_smooth_red_sandstone', sidePattern: 'red_sandstone_side', accentColor: '#b76024', roughness: 0.86 },
+  { id: 'minecraft:smooth_red_sandstone_stairs', name: 'Smooth Red Sand Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'ex_smooth_red_sandstone', sidePattern: 'ex_smooth_red_sandstone', accentColor: '#bc6429', roughness: 0.72 },
+  { id: 'minecraft:quartz_stairs', name: 'Quartz Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'ex_smooth_quartz', sidePattern: 'quartz_block', accentColor: '#ebe6df', roughness: 0.5 },
+  { id: 'minecraft:smooth_quartz_stairs', name: 'Smooth Quartz Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'ex_smooth_quartz', sidePattern: 'ex_smooth_quartz', accentColor: '#efeae2', roughness: 0.44 },
   { id: 'minecraft:cut_copper_stairs', name: 'Cut Copper Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'cut_copper', sidePattern: 'cut_copper', accentColor: '#c06b4f', roughness: 0.34, metalness: 0.7 },
   { id: 'minecraft:exposed_cut_copper_stairs', name: 'Exposed Copper Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'exposed_cut_copper', sidePattern: 'exposed_cut_copper', accentColor: '#a07862', roughness: 0.42, metalness: 0.55 },
   { id: 'minecraft:weathered_cut_copper_stairs', name: 'Weathered Copper Stairs', category: 'Stairs', shape: 'stairs', rotatable: true, topPattern: 'weathered_cut_copper', sidePattern: 'weathered_cut_copper', accentColor: '#69996d', roughness: 0.52, metalness: 0.4 },
@@ -420,8 +426,8 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:redstone_wire', name: 'Redstone Dust', category: 'Redstone', shape: 'redstone_wire', topPattern: 'redstone_block', sidePattern: 'redstone_block', accentColor: '#d91a0d', roughness: 0.75 },
   { id: 'minecraft:unpowered_repeater', name: 'Repeater', category: 'Redstone', shape: 'repeater', rotatable: true, topPattern: 'smooth_stone', sidePattern: 'smooth_stone', accentColor: '#a6a6a6', roughness: 0.78 },
   { id: 'minecraft:unpowered_comparator', name: 'Comparator', category: 'Redstone', shape: 'comparator', rotatable: true, topPattern: 'smooth_stone', sidePattern: 'smooth_stone', accentColor: '#a6a6a6', roughness: 0.78 },
-  { id: 'minecraft:piston', name: 'Piston', category: 'Redstone', rotatable: true, verticalRotatable: true, topPattern: 'piston_top', sidePattern: 'piston_side', frontPattern: 'piston_top', bottomPattern: 'cobblestone', accentColor: '#b08f5a', roughness: 0.84 },
-  { id: 'minecraft:sticky_piston', name: 'Sticky Piston', category: 'Redstone', rotatable: true, verticalRotatable: true, topPattern: 'sticky_piston_top', sidePattern: 'piston_side', frontPattern: 'sticky_piston_top', bottomPattern: 'cobblestone', accentColor: '#6fbf52', roughness: 0.72 },
+  { id: 'minecraft:piston', name: 'Piston', category: 'Redstone', rotatable: true, verticalRotatable: true, topPattern: 'piston_side', sidePattern: 'piston_side', frontPattern: 'piston_top', bottomPattern: 'piston_side', accentColor: '#b08f5a', roughness: 0.84 },
+  { id: 'minecraft:sticky_piston', name: 'Sticky Piston', category: 'Redstone', rotatable: true, verticalRotatable: true, topPattern: 'piston_side', sidePattern: 'piston_side', frontPattern: 'sticky_piston_top', bottomPattern: 'piston_side', accentColor: '#6fbf52', roughness: 0.72 },
   { id: 'minecraft:observer', name: 'Observer', category: 'Redstone', rotatable: true, verticalRotatable: true, topPattern: 'observer_side', sidePattern: 'observer_side', frontPattern: 'observer_front', bottomPattern: 'observer_side', accentColor: '#6a6a70', roughness: 0.85 },
   { id: 'minecraft:dispenser', name: 'Dispenser', category: 'Redstone', rotatable: true, verticalRotatable: true, topPattern: 'furnace_top', sidePattern: 'furnace_side', frontPattern: 'dispenser_front', bottomPattern: 'furnace_top', accentColor: '#767676', roughness: 0.88 },
   { id: 'minecraft:dropper', name: 'Dropper', category: 'Redstone', rotatable: true, verticalRotatable: true, topPattern: 'furnace_top', sidePattern: 'furnace_side', frontPattern: 'dropper_front', bottomPattern: 'furnace_top', accentColor: '#767676', roughness: 0.88 },
@@ -523,7 +529,7 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:tinted_glass', name: 'Tinted Glass', category: 'Glass & Light', topPattern: 'tinted_glass', sidePattern: 'tinted_glass', transparent: true, opacity: 0.65, accentColor: '#312937', roughness: 0.1 },
   { id: 'minecraft:glowstone', name: 'Glowstone', category: 'Glass & Light', topPattern: 'glowstone', sidePattern: 'glowstone', emissive: true, emissiveColor: '#e6a844', accentColor: '#e0b35e', roughness: 0.65 },
   { id: 'minecraft:sea_lantern', name: 'Sea Lantern', category: 'Glass & Light', topPattern: 'sea_lantern', sidePattern: 'sea_lantern', emissive: true, emissiveColor: '#8adfd9', accentColor: '#b7ebe6', roughness: 0.42 },
-  { id: 'minecraft:redstone_lamp', name: 'Redstone Lamp', category: 'Glass & Light', topPattern: 'redstone_lamp', sidePattern: 'redstone_lamp', emissive: true, emissiveColor: '#a65d1e', accentColor: '#b87638', roughness: 0.6 },
+  { id: 'minecraft:redstone_lamp', name: 'Redstone Lamp', category: 'Glass & Light', topPattern: 'redstone_lamp', sidePattern: 'redstone_lamp', accentColor: '#b87638', roughness: 0.6 },
   { id: 'minecraft:magma', name: 'Magma Block', category: 'Glass & Light', topPattern: 'magma', sidePattern: 'magma', emissive: true, emissiveColor: '#d65611', accentColor: '#c94f18', roughness: 0.85 },
 
   // Nether & End
@@ -545,10 +551,159 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:dark_prismarine', name: 'Dark Prismarine', category: 'Nether & End', topPattern: 'dark_prismarine', sidePattern: 'dark_prismarine', accentColor: '#335c4d', roughness: 0.76 },
 ];
 
+export function isTopFrontVerticalId(rawId: string): boolean {
+  const bracketIdx = rawId.indexOf('[');
+  const baseId = bracketIdx === -1 ? rawId : rawId.slice(0, bracketIdx);
+  const s = baseId.replace(/^minecraft:/, '');
+  return s === 'barrel' || s === 'shulker_box' || s.endsWith('_shulker_box');
+}
+
+function isHopperId(rawId: string): boolean {
+  const bracketIdx = rawId.indexOf('[');
+  const baseId = bracketIdx === -1 ? rawId : rawId.slice(0, bracketIdx);
+  return baseId === 'minecraft:hopper';
+}
+
+function isLeverId(rawId: string): boolean {
+  const bracketIdx = rawId.indexOf('[');
+  const baseId = bracketIdx === -1 ? rawId : rawId.slice(0, bracketIdx);
+  return baseId === 'minecraft:lever';
+}
+
+function matchesAxisRotatableName(baseId: string): boolean {
+  const s = baseId.replace(/^minecraft:/, '');
+  return (
+    s.endsWith('_log') ||
+    s.endsWith('_wood') ||
+    s.endsWith('_stem') ||
+    s.endsWith('_hyphae') ||
+    s === 'bamboo_block' ||
+    s === 'stripped_bamboo_block' ||
+    s === 'basalt' ||
+    s === 'polished_basalt' ||
+    s === 'deepslate' ||
+    s === 'infested_deepslate' ||
+    s === 'ochre_froglight' ||
+    s === 'verdant_froglight' ||
+    s === 'pearlescent_froglight' ||
+    s === 'bone_block' ||
+    s === 'quartz_pillar' ||
+    s === 'purpur_pillar' ||
+    s === 'hay_block' ||
+    s === 'creaking_heart' ||
+    s === 'chain' ||
+    s === 'iron_chain' ||
+    s.endsWith('copper_chain')
+  );
+}
+
+function normalizeDirectionFlags(def: BlockDefinition): BlockDefinition {
+  const s = def.id.replace(/^minecraft:/, '');
+  const next: BlockDefinition = { ...def };
+
+  if (def.axisRotatable || matchesAxisRotatableName(def.id)) {
+    next.axisRotatable = true;
+    return next;
+  }
+
+  // 6-way directional cubes (front face on +Z or lid on +Y for barrel/shulker_box)
+  if (
+    s === 'piston' ||
+    s === 'sticky_piston' ||
+    s === 'observer' ||
+    s === 'dispenser' ||
+    s === 'dropper' ||
+    s === 'crafter' ||
+    s === 'barrel' ||
+    s === 'shulker_box' ||
+    s.endsWith('_shulker_box') ||
+    s === 'command_block' ||
+    s === 'repeating_command_block' ||
+    s === 'chain_command_block' ||
+    s === 'jigsaw' ||
+    s === 'piston_arm_collision' ||
+    s === 'sticky_piston_arm_collision'
+  ) {
+    next.rotatable = true;
+    next.verticalRotatable = true;
+    return next;
+  }
+
+  // Wall + floor + ceiling mountable (rods & amethyst crystals)
+  if (
+    s === 'lightning_rod' ||
+    s === 'end_rod' ||
+    s === 'small_amethyst_bud' ||
+    s === 'medium_amethyst_bud' ||
+    s === 'large_amethyst_bud' ||
+    s === 'amethyst_cluster'
+  ) {
+    next.wallMountable = true;
+    next.ceilingMountable = true;
+    return next;
+  }
+
+  // Wall + floor mountable torches & tripwire hook
+  if (
+    s === 'copper_torch' ||
+    s === 'unlit_redstone_torch' ||
+    s === 'underwater_torch' ||
+    s === 'colored_torch_rg' ||
+    s === 'colored_torch_bp' ||
+    s === 'wall_torch' ||
+    s === 'soul_wall_torch' ||
+    s === 'redstone_wall_torch' ||
+    s === 'tripwire_hook'
+  ) {
+    next.wallMountable = true;
+    return next;
+  }
+
+  // Horizontal 4-way directional blocks (incl. cocoa, hopper, rails, workstations, shelves, statues, campfire, etc.)
+  if (
+    s === 'cocoa' ||
+    s === 'hopper' ||
+    s === 'lit_furnace' ||
+    s === 'lit_blast_furnace' ||
+    s === 'lit_smoker' ||
+    s === 'copper_chest' ||
+    s === 'stonecutter' ||
+    s === 'stonecutter_block' ||
+    s === 'grindstone' ||
+    s === 'lectern' ||
+    s === 'bell' ||
+    s === 'campfire' ||
+    s === 'soul_campfire' ||
+    s === 'powered_repeater' ||
+    s === 'powered_comparator' ||
+    s.startsWith('shelf_') ||
+    s.includes('copper_golem_statue') ||
+    s === 'decorated_pot' ||
+    s === 'dried_ghast' ||
+    s === 'sniffer_egg' ||
+    s === 'calibrated_sculk_sensor' ||
+    s === 'big_dripleaf' ||
+    s === 'small_dripleaf' ||
+    s === 'rail' ||
+    s === 'golden_rail' ||
+    s === 'detector_rail' ||
+    s === 'activator_rail' ||
+    s === 'pink_petals' ||
+    s === 'wildflowers' ||
+    s === 'leaf_litter' ||
+    s === 'end_portal_frame' ||
+    s.endsWith('_trapdoor')
+  ) {
+    next.rotatable = true;
+  }
+
+  return next;
+}
+
 export const BLOCK_CATALOG: BlockDefinition[] = [
   ...BASE_BLOCK_CATALOG,
   ...buildExtraBlocksCatalog(new Set(BASE_BLOCK_CATALOG.map((b) => b.id))),
-];
+].map(normalizeDirectionFlags);
 
 export const BLOCK_MAP = new Map<string, BlockDefinition>(
   BLOCK_CATALOG.map((b) => [b.id, b]),
@@ -563,30 +718,18 @@ export function isAxisRotatableId(rawId: string): boolean {
   const baseId = bracketIdx === -1 ? rawId : rawId.slice(0, bracketIdx);
   const def = BLOCK_MAP.get(baseId);
   if (def?.axisRotatable) return true;
-  const s = baseId.replace(/^minecraft:/, '');
-  return (
-    s.endsWith('_log') ||
-    s.endsWith('_wood') ||
-    s.endsWith('_stem') ||
-    s.endsWith('_hyphae') ||
-    s === 'bamboo_block' ||
-    s === 'stripped_bamboo_block' ||
-    s === 'basalt' ||
-    s === 'polished_basalt' ||
-    s === 'bone_block' ||
-    s === 'quartz_pillar' ||
-    s === 'purpur_pillar' ||
-    s === 'hay_block' ||
-    s === 'chain' ||
-    s === 'iron_chain' ||
-    s.endsWith('copper_chain')
-  );
+  return matchesAxisRotatableName(baseId);
 }
 
 export function parseBlockSpec(rawId: string): BlockSpec {
   const bracketIdx = rawId.indexOf('[');
   if (bracketIdx === -1) {
-    return { baseId: rawId, facing: 'north', wall: 'floor', half: 'bottom', vertical: 'none', axis: 'y' };
+    const defaultVertical: BlockVertical = isTopFrontVerticalId(rawId)
+      ? 'up'
+      : isHopperId(rawId)
+      ? 'down'
+      : 'none';
+    return { baseId: rawId, facing: 'north', wall: 'floor', half: 'bottom', vertical: defaultVertical, axis: 'y' };
   }
   const baseId = rawId.slice(0, bracketIdx);
   const meta = rawId.slice(bracketIdx + 1, rawId.lastIndexOf(']'));
@@ -595,11 +738,17 @@ export function parseBlockSpec(rawId: string): BlockSpec {
   const halfMatch = meta.match(/half=(bottom|top)/);
   const axisMatch = meta.match(/axis=(x|y|z)/);
 
-  const rawFacing = facingMatch ? facingMatch[1] : 'north';
+  const rawFacing = facingMatch ? facingMatch[1] : null;
   const vertical: BlockVertical =
-    rawFacing === 'up' || rawFacing === 'down' ? rawFacing : 'none';
+    rawFacing === 'up' || rawFacing === 'down'
+      ? rawFacing
+      : !rawFacing && isTopFrontVerticalId(baseId)
+      ? 'up'
+      : !rawFacing && isHopperId(baseId)
+      ? 'down'
+      : 'none';
   const facing: BlockFacing =
-    rawFacing === 'up' || rawFacing === 'down' ? 'north' : (rawFacing as BlockFacing);
+    !rawFacing || rawFacing === 'up' || rawFacing === 'down' ? 'north' : (rawFacing as BlockFacing);
 
   return {
     baseId,
@@ -623,6 +772,25 @@ export function formatBlockSpec(
   if (isAxisRotatableId(baseId)) {
     return axis !== 'y' ? `${baseId}[axis=${axis}]` : baseId;
   }
+  if (isHopperId(baseId)) {
+    if (vertical === 'down' || vertical === 'up') return baseId;
+    return `${baseId}[facing=${facing}]`;
+  }
+  if (isTopFrontVerticalId(baseId)) {
+    if (vertical === 'up') return baseId;
+    if (vertical === 'down') return `${baseId}[facing=down]`;
+    return `${baseId}[facing=${facing}]`;
+  }
+  if (isLeverId(baseId)) {
+    const isEW = facing === 'east' || facing === 'west';
+    if (wall === 'floor') {
+      return isEW ? `${baseId}[facing=east]` : baseId;
+    }
+    if (wall === 'ceiling') {
+      return isEW ? `${baseId}[wall=ceiling,facing=east]` : `${baseId}[wall=ceiling]`;
+    }
+    return `${baseId}[wall=${wall}]`;
+  }
   if (def?.wallMountable && wall !== 'floor') {
     if (wall === 'ceiling' && !def.ceilingMountable) {
       return baseId;
@@ -644,8 +812,10 @@ export function formatBlockSpec(
 /**
  * Rotates an existing placed block spec 90° clockwise around the Y axis.
  * Logs/pillars cycle axis Y -> X -> Z -> Y.
+ * Wall-mountable blocks cycle floor -> N -> E -> S -> W (-> ceiling) -> floor.
+ * Hoppers cycle down -> N -> E -> S -> W -> down.
  * Stairs cycle upright N->E->S->W then upside-down N->E->S->W.
- * Vertical redstone cubes cycle N->E->S->W->UP->DOWN.
+ * Vertical cubes cycle N->E->S->W->UP->DOWN.
  */
 export function rotateBlockSpecCW(rawId: string): string {
   const { baseId, facing, wall, half, vertical, axis } = parseBlockSpec(rawId);
@@ -656,19 +826,41 @@ export function rotateBlockSpecCW(rawId: string): string {
     const nextAxis = AXIS_CYCLE[(AXIS_CYCLE.indexOf(axis) + 1) % 3];
     return formatBlockSpec(baseId, facing, wall, half, vertical, nextAxis);
   }
-  if (wall !== 'floor' && wall !== 'ceiling') {
-    const nextWall = FACING_CYCLE[(FACING_CYCLE.indexOf(wall) + 1) % 4];
-    return `${baseId}[wall=${nextWall}]`;
+  if (isHopperId(baseId)) {
+    if (vertical === 'down' || vertical === 'up') {
+      return formatBlockSpec(baseId, 'north', wall, half, 'none', axis);
+    }
+    const idx = FACING_CYCLE.indexOf(facing);
+    if (idx < 3) {
+      return formatBlockSpec(baseId, FACING_CYCLE[idx + 1], wall, half, 'none', axis);
+    }
+    return formatBlockSpec(baseId, 'north', wall, half, 'down', axis);
   }
-  if (def.shape === 'stairs') {
+  if (isLeverId(baseId)) {
+    const isEW = facing === 'east' || facing === 'west';
+    if (wall === 'floor') {
+      return isEW ? `${baseId}[wall=north]` : `${baseId}[facing=east]`;
+    }
+    if (wall === 'ceiling') {
+      return isEW ? baseId : `${baseId}[wall=ceiling,facing=east]`;
+    }
+    const idx = FACING_CYCLE.indexOf(wall);
+    if (idx < 3) return `${baseId}[wall=${FACING_CYCLE[idx + 1]}]`;
+    return `${baseId}[wall=ceiling]`;
+  }
+  if (def.wallMountable) {
+    if (wall === 'floor') return `${baseId}[wall=north]`;
+    if (wall === 'ceiling') return baseId;
+    const idx = FACING_CYCLE.indexOf(wall);
+    if (idx < 3) return `${baseId}[wall=${FACING_CYCLE[idx + 1]}]`;
+    return def.ceilingMountable ? `${baseId}[wall=ceiling]` : baseId;
+  }
+  if (def.shape === 'stairs' || def.shape === 'trapdoor') {
     const idx = FACING_CYCLE.indexOf(facing);
     if (idx < 3) {
       return formatBlockSpec(baseId, FACING_CYCLE[idx + 1], wall, half);
     }
     return formatBlockSpec(baseId, 'north', wall, half === 'bottom' ? 'top' : 'bottom');
-  }
-  if (def.shape === 'slab' || def.shape === 'trapdoor') {
-    return formatBlockSpec(baseId, facing, wall, half === 'bottom' ? 'top' : 'bottom');
   }
   if (def.verticalRotatable) {
     if (vertical === 'up') return formatBlockSpec(baseId, 'north', wall, 'bottom', 'down');
@@ -676,6 +868,9 @@ export function rotateBlockSpecCW(rawId: string): string {
     const idx = FACING_CYCLE.indexOf(facing);
     if (idx < 3) return formatBlockSpec(baseId, FACING_CYCLE[idx + 1], wall, 'bottom', 'none');
     return formatBlockSpec(baseId, 'north', wall, 'bottom', 'up');
+  }
+  if (def.shape === 'slab' && !def.rotatable) {
+    return formatBlockSpec(baseId, facing, wall, half === 'bottom' ? 'top' : 'bottom');
   }
   if (def.rotatable) {
     const nextFacing = FACING_CYCLE[(FACING_CYCLE.indexOf(facing) + 1) % 4];
@@ -1709,12 +1904,12 @@ function getCanvasForPattern(key: TextureKey): HTMLCanvasElement {
   ctx.imageSmoothingEnabled = false;
   if (!tryDrawRealTex(ctx, key)) {
     const realName = getRealTexName(key);
-    if (realName) {
+    if (realName && !isNamedRealTexFailed(realName)) {
       // Never flash old fake procedural art for blocks that have an authentic Minecraft 26.3 PNG.
       ctx.clearRect(0, 0, 16, 16);
       ensureRealTexLoaded(key, () => upgradeCachedCanvas(key));
     } else {
-      // Technical/entity blocks with no PNG in Minecraft 26.3 (e.g. barrier, allow, deny, skulls).
+      // Technical/entity blocks with no PNG in Minecraft 26.3 (or failed CDN fetch fallback).
       drawPattern(ctx, key);
     }
   }
@@ -1769,6 +1964,8 @@ function getCanvasForNamedTex(texName: string): HTMLCanvasElement {
       rctx.clearRect(0, 0, canvas.width, canvas.height);
       rctx.drawImage(real, 0, 0);
     }
+  } else if (isNamedRealTexFailed(texName)) {
+    drawPattern(ctx, texName);
   } else {
     ctx.clearRect(0, 0, 16, 16);
     ensureNamedRealTex(texName, (img) => upgradeNamedCanvas(texName, img));
@@ -2032,14 +2229,16 @@ function isCutoutBlockDef(def: BlockDefinition): boolean {
     id.includes('kelp') ||
     id.includes('seagrass') ||
     id.includes('dripstone') ||
-    id.includes('roots') ||
+    id === 'minecraft:mangrove_roots' ||
+    (id.includes('roots') && !id.includes('muddy')) ||
     id.includes('bush') ||
     id.includes('dry_grass') ||
     id.includes('amethyst_bud') ||
     id === 'minecraft:amethyst_cluster' ||
     id === 'minecraft:cactus_flower' ||
     id === 'minecraft:scaffolding' ||
-    id === 'minecraft:conduit'
+    id === 'minecraft:conduit' ||
+    id === 'minecraft:redstone_wire'
   );
 }
 
@@ -2048,6 +2247,11 @@ function makeMaterialFromMap(
   def: BlockDefinition,
 ): THREE.MeshStandardMaterial {
   const isCutout = isCutoutBlockDef(def);
+  const isPortalLiquid =
+    def.id === 'minecraft:portal' ||
+    def.id === 'minecraft:nether_portal' ||
+    def.id === 'minecraft:end_portal' ||
+    def.id === 'minecraft:end_gateway';
   const isTranslucent =
     !isCutout &&
     (Boolean(def.transparent) ||
@@ -2058,7 +2262,7 @@ function makeMaterialFromMap(
       def.id === 'minecraft:flowing_water' ||
       def.id === 'minecraft:slime_block' ||
       def.id === 'minecraft:honey_block' ||
-      def.id.includes('portal'));
+      isPortalLiquid);
   const isTrapdoor = def.shape === 'trapdoor';
   const isOverlay =
     def.shape === 'rail' ||
@@ -2086,8 +2290,8 @@ function makeMaterialFromMap(
     opacity,
     alphaTest: isCutout ? 0.5 : 0,
     depthWrite: !isTranslucent,
-    // Closed 3D trapdoor boxes must use FrontSide culling so inner back-faces never z-fight through holes or with the ground.
-    side: (isCutout && !isTrapdoor) || (isTranslucent && def.shape === 'pane') ? THREE.DoubleSide : THREE.FrontSide,
+    // Cutout blocks (incl. trapdoor window openings) and glass panes need DoubleSide so inner edges remain visible.
+    side: isCutout || (isTranslucent && def.shape === 'pane') ? THREE.DoubleSide : THREE.FrontSide,
     polygonOffset: isOverlay,
     polygonOffsetFactor: isOverlay ? -1 : 0,
     polygonOffsetUnits: isOverlay ? -1 : 0,
@@ -2144,7 +2348,9 @@ export function getBlockMaterial(
       const topName = realFaces.top ?? sideName;
       const botName = realFaces.bottom ?? topName;
       const frontName = realFaces.front ?? sideName;
-      const needsMulti = topName !== sideName || botName !== sideName || frontName !== sideName;
+      const backName = realFaces.back ?? sideName;
+      const needsMulti =
+        topName !== sideName || botName !== sideName || frontName !== sideName || backName !== sideName;
       if (!needsMulti) {
         const single = makeMaterialForNamed(sideName, def, maxAnisotropy);
         materialCache.set(baseId, single);
@@ -2154,7 +2360,15 @@ export function getBlockMaterial(
       const topMat = makeMaterialForNamed(topName, def, maxAnisotropy);
       const botMat = botName === topName ? topMat : makeMaterialForNamed(botName, def, maxAnisotropy);
       const frontMat = frontName === sideName ? sideMat : makeMaterialForNamed(frontName, def, maxAnisotropy);
-      const faces = [sideMat, sideMat, topMat, botMat, frontMat, sideMat];
+      const backMat =
+        backName === sideName
+          ? sideMat
+          : backName === frontName
+          ? frontMat
+          : backName === botName
+          ? botMat
+          : makeMaterialForNamed(backName, def, maxAnisotropy);
+      const faces = [sideMat, sideMat, topMat, botMat, frontMat, backMat];
       materialCache.set(baseId, faces);
       return faces;
     }
@@ -2229,7 +2443,28 @@ const SHARED_CHEST_HALF_BASE_GEO = new THREE.BoxGeometry(0.93, 0.56, 0.86);
 const SHARED_CHEST_HALF_LID_GEO = new THREE.BoxGeometry(0.93, 0.28, 0.86);
 const SHARED_CHEST_HALF_RIM_GEO = new THREE.BoxGeometry(0.94, 0.05, 0.88);
 const SHARED_CHEST_LATCH_GEO = new THREE.BoxGeometry(0.14, 0.22, 0.08);
-const SHARED_DOOR_SLAB_GEO = new THREE.BoxGeometry(1, 2, 0.18);
+const SHARED_DOOR_SLAB_GEO = (() => {
+  const g = new THREE.BoxGeometry(1, 2, 0.18);
+  const uv = g.attributes.uv as THREE.BufferAttribute;
+  // Thin edge faces sample crisp 3px border strip from 16x32 door sheet instead of squishing full door front.
+  const setRect = (faceIdx: number, x1: number, y1: number, x2: number, y2: number, tw: number, th: number) => {
+    const u0 = x1 / tw;
+    const u1 = x2 / tw;
+    const v0 = 1 - y2 / th;
+    const v1 = 1 - y1 / th;
+    const base = faceIdx * 4;
+    uv.setXY(base + 0, u0, v1);
+    uv.setXY(base + 1, u1, v1);
+    uv.setXY(base + 2, u0, v0);
+    uv.setXY(base + 3, u1, v0);
+  };
+  setRect(0, 0, 0, 3, 32, 16, 32); // +x edge
+  setRect(1, 13, 0, 16, 32, 16, 32); // -x edge
+  setRect(2, 0, 0, 16, 3, 16, 32); // +y top edge
+  setRect(3, 0, 29, 16, 32, 16, 32); // -y bottom edge
+  uv.needsUpdate = true;
+  return g;
+})();
 const SHARED_DOOR_PROXY_GEO = new THREE.BoxGeometry(1, 2, 1);
 const SHARED_BUTTON_GEO = makeScaledBox(0.38, 0.14, 0.26);
 const SHARED_PLATE_GEO = makeScaledBox(0.88, 0.08, 0.88);
@@ -2432,10 +2667,66 @@ const SHARED_LECTERN_BASE_GEO = makeUVBox(16, 2, 16, {
   py: [0, 0, 16, 16], ny: [0, 0, 16, 16],
   pz: [0, 6, 16, 8], nz: [0, 14, 16, 16],
 });
-const SHARED_LECTERN_POST_GEO = makeUVBox(8, 13, 8, {
-  px: [2, 8, 15, 16], nx: [2, 8, 15, 16],
-  pz: [8, 3, 16, 16], nz: [0, 0, 8, 13],
-});
+function setBoxFaceUVRot(
+  geo: THREE.BoxGeometry,
+  faceIdx: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  rotDeg: 0 | 90 | 180 | 270,
+  texSize = 16,
+) {
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const u0 = x1 / texSize;
+  const u1 = x2 / texSize;
+  const v0 = 1 - y2 / texSize;
+  const v1 = 1 - y1 / texSize;
+  const base = faceIdx * 4;
+  if (rotDeg === 0) {
+    uv.setXY(base + 0, u0, v1);
+    uv.setXY(base + 1, u1, v1);
+    uv.setXY(base + 2, u0, v0);
+    uv.setXY(base + 3, u1, v0);
+  } else if (rotDeg === 90) {
+    uv.setXY(base + 0, u0, v0);
+    uv.setXY(base + 1, u0, v1);
+    uv.setXY(base + 2, u1, v0);
+    uv.setXY(base + 3, u1, v1);
+  } else if (rotDeg === 180) {
+    uv.setXY(base + 0, u1, v0);
+    uv.setXY(base + 1, u0, v0);
+    uv.setXY(base + 2, u1, v1);
+    uv.setXY(base + 3, u0, v1);
+  } else {
+    uv.setXY(base + 0, u1, v1);
+    uv.setXY(base + 1, u1, v0);
+    uv.setXY(base + 2, u0, v1);
+    uv.setXY(base + 3, u0, v0);
+  }
+  uv.needsUpdate = true;
+}
+
+// Exact vanilla template_piston.json UV orientation:
+// +Z (face 4) = platform (piston_top / piston_top_sticky), -Z (face 5) = bottom (piston_bottom),
+// all 4 sides (+X, -X, +Y, -Y) = piston_side with top 4px wooden lip flush against +Z.
+const SHARED_PISTON_GEO = (() => {
+  const g = new THREE.BoxGeometry(1, 1, 1);
+  setBoxFaceUVRot(g, 0, 0, 0, 16, 16, 270); // +X
+  setBoxFaceUVRot(g, 1, 0, 0, 16, 16, 90);  // -X
+  setBoxFaceUVRot(g, 2, 0, 0, 16, 16, 180); // +Y
+  setBoxFaceUVRot(g, 3, 0, 0, 16, 16, 0);   // -Y
+  return g;
+})();
+
+const SHARED_LECTERN_POST_GEO = (() => {
+  const g = makeUVBox(8, 13, 8, {
+    pz: [8, 3, 16, 16], nz: [0, 0, 8, 13],
+  });
+  setBoxFaceUVRot(g, 0, 2, 16, 15, 8, 90); // east (+x)
+  setBoxFaceUVRot(g, 1, 2, 8, 15, 16, 90); // west (-x)
+  return g;
+})();
 const SHARED_LECTERN_TOP_GEO = makeUVBox(15.96, 4, 13, {
   px: [0, 4, 13, 8], nx: [0, 4, 13, 8],
   py: [0, 1, 16, 14], ny: [0, 0, 16, 13],
@@ -2506,6 +2797,16 @@ const SHARED_LANTERN_UV_RING2_GEO = (() => {
   setPlaneUV(g, 11, 10, 14, 12);
   return g;
 })();
+const SHARED_LIGHTNING_ROD_HEAD_GEO = makeUVBox(4, 4, 4, {
+  px: [0, 0, 4, 4], nx: [0, 0, 4, 4],
+  py: [0, 0, 4, 4], ny: [0, 0, 4, 4],
+  pz: [0, 0, 4, 4], nz: [0, 0, 4, 4],
+});
+const SHARED_LIGHTNING_ROD_SHAFT_GEO = makeUVBox(2, 12, 2, {
+  px: [0, 4, 2, 16], nx: [0, 4, 2, 16],
+  py: [0, 4, 2, 6], ny: [0, 4, 2, 6],
+  pz: [0, 4, 2, 16], nz: [0, 4, 2, 16],
+});
 const SHARED_CANDLE_BODY_GEO = makeUVBox(2, 6, 2, {
   px: [0, 8, 2, 14], nx: [0, 8, 2, 14],
   py: [0, 6, 2, 8], ny: [0, 14, 2, 16],
@@ -2606,10 +2907,6 @@ const SHARED_STATUE_ARM_GEO = new THREE.BoxGeometry(2.5 / 16, 8 / 16, 3 / 16);
 const SHARED_STATUE_ROD_GEO = new THREE.BoxGeometry(2 / 16, 4 / 16, 2 / 16);
 
 const SHARED_IRON_DARK_MAT = new THREE.MeshStandardMaterial({ color: '#343942', roughness: 0.42, metalness: 0.78 });
-const SHARED_COPPER_FRAME_MAT = new THREE.MeshStandardMaterial({ color: '#c06b4f', roughness: 0.42, metalness: 0.75 });
-const SHARED_COPPER_EXPOSED_MAT = new THREE.MeshStandardMaterial({ color: '#a17d67', roughness: 0.5, metalness: 0.62 });
-const SHARED_COPPER_WEATHERED_MAT = new THREE.MeshStandardMaterial({ color: '#6b9d83', roughness: 0.58, metalness: 0.45 });
-const SHARED_COPPER_OXIDIZED_MAT = new THREE.MeshStandardMaterial({ color: '#52a38a', roughness: 0.62, metalness: 0.35 });
 const SHARED_PILLOW_MAT = new THREE.MeshStandardMaterial({ color: '#f3f4f6', roughness: 0.92 });
 const SHARED_CHEST_WOOD_MAT = new THREE.MeshStandardMaterial({ color: '#a36d2d', roughness: 0.78 });
 const SHARED_CHEST_TRIM_MAT = new THREE.MeshStandardMaterial({ color: '#3d2810', roughness: 0.85 });
@@ -2631,6 +2928,227 @@ const SHARED_LANTERN_COPPER_MAT = new THREE.MeshStandardMaterial({ color: '#64f5
 const SHARED_REDSTONE_DUST_MAT = new THREE.MeshStandardMaterial({ color: '#d91a0d', emissive: '#8f0a04', emissiveIntensity: 0.45, roughness: 0.65 });
 const SHARED_COBBLE_BASE_MAT = new THREE.MeshStandardMaterial({ color: '#767676', roughness: 0.92 });
 const SHARED_HOPPER_MAT = new THREE.MeshStandardMaterial({ color: '#474c54', roughness: 0.45, metalness: 0.72 });
+
+const SHARED_PANE_POST_EDGE_GEO = makeUVBox(2, 16, 2, {
+  px: [7, 0, 9, 16], nx: [7, 0, 9, 16],
+  py: [7, 7, 9, 9], ny: [7, 7, 9, 9],
+  pz: [7, 0, 9, 16], nz: [7, 0, 9, 16],
+});
+const SHARED_PANE_ARM_Z_UV_GEO = makeUVBox(2, 16, 7, {
+  px: [0, 0, 7, 16], nx: [0, 0, 7, 16],
+  py: [7, 0, 9, 7], ny: [7, 0, 9, 7],
+  pz: [7, 0, 9, 16], nz: [7, 0, 9, 16],
+});
+const SHARED_PANE_ARM_X_UV_GEO = makeUVBox(7, 16, 2, {
+  px: [7, 0, 9, 16], nx: [7, 0, 9, 16],
+  py: [7, 0, 9, 7], ny: [7, 0, 9, 7],
+  pz: [0, 0, 7, 16], nz: [0, 0, 7, 16],
+});
+const SHARED_COMPOSTER_WALL_NS_GEO = makeUVBox(12, 16, 2, {
+  px: [2, 0, 4, 16], nx: [2, 0, 4, 16],
+  py: [2, 0, 14, 2], ny: [2, 0, 14, 2],
+  pz: [2, 0, 14, 16], nz: [2, 0, 14, 16],
+});
+const SHARED_COMPOSTER_WALL_EW_GEO = makeUVBox(2, 16, 16, {
+  px: [0, 0, 16, 16], nx: [0, 0, 16, 16],
+  py: [0, 0, 2, 16], ny: [0, 0, 2, 16],
+  pz: [0, 0, 2, 16], nz: [0, 0, 2, 16],
+});
+const SHARED_CAULDRON_WALL_NS_GEO = makeUVBox(12, 13, 2, {
+  px: [0, 0, 2, 13], nx: [0, 0, 2, 13],
+  py: [2, 0, 14, 2], ny: [2, 0, 14, 2],
+  pz: [2, 0, 14, 13], nz: [2, 0, 14, 13],
+});
+const SHARED_CAULDRON_WALL_EW_GEO = makeUVBox(2, 13, 16, {
+  px: [0, 0, 16, 13], nx: [0, 0, 16, 13],
+  py: [0, 0, 2, 16], ny: [0, 0, 2, 16],
+  pz: [0, 0, 2, 13], nz: [0, 0, 2, 13],
+});
+const SHARED_CAULDRON_FLOOR_GEO = new THREE.BoxGeometry(12 / 16, 1 / 16, 12 / 16);
+const SHARED_HOPPER_RIM_NS_GEO = makeUVBox(12, 5, 2, {
+  py: [2, 0, 14, 2], ny: [2, 0, 14, 2], pz: [2, 0, 14, 5], nz: [2, 0, 14, 5],
+});
+const SHARED_HOPPER_RIM_EW_GEO = makeUVBox(2, 5, 16, {
+  px: [0, 0, 16, 5], nx: [0, 0, 16, 5], py: [0, 0, 2, 16], ny: [0, 0, 2, 16], pz: [0, 0, 2, 5], nz: [0, 0, 2, 5],
+});
+const SHARED_HOPPER_PLATE_GEO = makeUVBox(16, 1, 16, {
+  px: [0, 5, 16, 6], nx: [0, 5, 16, 6], py: [0, 0, 16, 16], ny: [0, 0, 16, 16], pz: [0, 5, 16, 6], nz: [0, 5, 16, 6],
+});
+const SHARED_HOPPER_FUNNEL_GEO = makeUVBox(8, 6, 8, {
+  px: [4, 6, 12, 12], nx: [4, 6, 12, 12], ny: [4, 4, 12, 12], pz: [4, 6, 12, 12], nz: [4, 6, 12, 12],
+});
+const SHARED_HOPPER_SPOUT_GEO = makeUVBox(4, 4, 4, {
+  px: [6, 12, 10, 16], nx: [6, 12, 10, 16], ny: [6, 6, 10, 10], pz: [6, 12, 10, 16], nz: [6, 12, 10, 16],
+});
+const SHARED_VANILLA_LEVER_BASE_GEO = makeUVBox(6, 3, 8, {
+  px: [4, 0, 12, 3], nx: [4, 0, 12, 3],
+  py: [5, 4, 11, 12], ny: [5, 4, 11, 12],
+  pz: [5, 0, 11, 3], nz: [5, 0, 11, 3],
+});
+const SHARED_VANILLA_LEVER_ROD_GEO = makeUVBox(2, 10, 2, {
+  px: [7, 6, 9, 16], nx: [7, 6, 9, 16],
+  py: [7, 6, 9, 8], ny: [7, 6, 9, 8],
+  pz: [7, 6, 9, 16], nz: [7, 6, 9, 16],
+});
+const SHARED_VANILLA_END_ROD_BASE_GEO = makeUVBox(4, 1, 4, {
+  px: [2, 6, 6, 7], nx: [2, 6, 6, 7],
+  py: [2, 2, 6, 6], ny: [2, 2, 6, 6],
+  pz: [2, 6, 6, 7], nz: [2, 6, 6, 7],
+});
+const SHARED_VANILLA_END_ROD_SHAFT_GEO = makeUVBox(2, 15, 2, {
+  px: [0, 0, 2, 15], nx: [0, 0, 2, 15],
+  py: [2, 0, 4, 2], ny: [2, 0, 4, 2],
+  pz: [0, 0, 2, 15], nz: [0, 0, 2, 15],
+});
+const SHARED_POT_WALL_EW_GEO = makeUVBox(1, 6, 6, {
+  px: [5, 10, 11, 16], nx: [5, 10, 11, 16],
+  py: [5, 5, 6, 11], ny: [5, 5, 6, 11],
+  pz: [5, 10, 6, 16], nz: [10, 10, 11, 16],
+});
+const SHARED_POT_WALL_NS_GEO = makeUVBox(4, 6, 1, {
+  py: [6, 5, 10, 6], ny: [6, 10, 10, 11],
+  pz: [6, 10, 10, 16], nz: [6, 10, 10, 16],
+});
+const SHARED_POT_DIRT_GEO = makeUVBox(4, 4, 4, {
+  py: [6, 6, 10, 10], ny: [6, 12, 10, 16],
+});
+const SHARED_CACTUS_TB_GEO = new THREE.BoxGeometry(16 / 16, 16 / 16, 16 / 16);
+const SHARED_CACTUS_NS_GEO = new THREE.PlaneGeometry(1, 1);
+const SHARED_ANVIL_V_BASE_GEO = (() => {
+  const g = makeUVBox(12, 4, 12, { pz: [2, 12, 14, 16], nz: [2, 12, 14, 16] });
+  setBoxFaceUVRot(g, 0, 4, 2, 0, 14, 270);
+  setBoxFaceUVRot(g, 1, 0, 2, 4, 14, 90);
+  setBoxFaceUVRot(g, 2, 2, 2, 14, 14, 180);
+  setBoxFaceUVRot(g, 3, 2, 2, 14, 14, 180);
+  return g;
+})();
+const SHARED_ANVIL_V_NECK_GEO = (() => {
+  const g = makeUVBox(8, 1, 10, { pz: [4, 11, 12, 12], nz: [4, 11, 12, 12] });
+  setBoxFaceUVRot(g, 0, 5, 3, 4, 13, 270);
+  setBoxFaceUVRot(g, 1, 4, 3, 5, 13, 90);
+  setBoxFaceUVRot(g, 2, 4, 3, 12, 13, 180);
+  return g;
+})();
+const SHARED_ANVIL_V_MID_GEO = (() => {
+  const g = makeUVBox(4, 5, 8, { pz: [6, 6, 10, 11], nz: [6, 6, 10, 11] });
+  setBoxFaceUVRot(g, 0, 10, 4, 5, 12, 270);
+  setBoxFaceUVRot(g, 1, 5, 4, 10, 12, 90);
+  return g;
+})();
+const SHARED_ANVIL_V_TOP_GEO = (() => {
+  const g = makeUVBox(10, 6, 16, { pz: [3, 0, 13, 6], nz: [3, 0, 13, 6] });
+  setBoxFaceUVRot(g, 0, 16, 0, 10, 16, 270);
+  setBoxFaceUVRot(g, 1, 10, 0, 16, 16, 90);
+  setBoxFaceUVRot(g, 2, 3, 0, 13, 16, 180);
+  setBoxFaceUVRot(g, 3, 3, 0, 13, 16, 180);
+  return g;
+})();
+const SHARED_CAMPFIRE_LOG_Z_GEO = (() => {
+  const g = makeUVBox(4, 4, 16, { pz: [0, 4, 4, 8], nz: [0, 4, 4, 8], px: [0, 0, 16, 4], nx: [16, 0, 0, 4] });
+  setBoxFaceUVRot(g, 2, 0, 0, 16, 4, 90);
+  setBoxFaceUVRot(g, 3, 0, 0, 16, 4, 90);
+  return g;
+})();
+const SHARED_CAMPFIRE_LOG_X_GEO = (() => {
+  const g = makeUVBox(16, 4, 4, { px: [0, 4, 4, 8], nx: [0, 4, 4, 8], pz: [0, 0, 16, 4], nz: [16, 0, 0, 4] });
+  setBoxFaceUVRot(g, 2, 0, 0, 16, 4, 180);
+  setBoxFaceUVRot(g, 3, 0, 4, 16, 8, 0);
+  return g;
+})();
+const SHARED_CAMPFIRE_FIRE_GEO = new THREE.PlaneGeometry(1, 1);
+
+function makeChestPartGeo(
+  w: number,
+  h: number,
+  d: number,
+  u: number,
+  v: number,
+  kind: 'lid' | 'base' | 'latch',
+): THREE.BoxGeometry {
+  const g = new THREE.BoxGeometry(w / 16, h / 16, d / 16);
+  if (kind === 'latch') {
+    // Upright latch (2x4x1 single, 1x4x1 double)
+    setBoxFaceUV(g, 0, u, v + d, u + d, v + d + h, 64); // +X
+    setBoxFaceUV(g, 1, u + d + w, v + d, u + d + w + d, v + d + h, 64); // -X
+    setBoxFaceUV(g, 2, u + d, v, u + d + w, v + d, 64); // +Y
+    setBoxFaceUV(g, 3, u + d + w, v, u + d + w + w, v + d, 64); // -Y
+    setBoxFaceUV(g, 4, u + d, v + d, u + d + w, v + d + h, 64); // +Z front
+    setBoxFaceUV(g, 5, u + d + w + d, v + d, u + d + w + d + w, v + d + h, 64); // -Z back
+    return g;
+  }
+  // Exact official Minecraft 64x64 entity chest sheet layout:
+  //   Horizontal strip: [u..u+d] = +X side (seam on normal_left), [u+d..u+d+w] = BACK (-Z),
+  //                     [u+d+w..u+d+w+d] = -X side (seam on normal_right), [u+d+w+d..u+d+w+d+w] = FRONT (+Z, latch notch)
+  //   Top/bottom rects: [u+d..u+d+w] = lower face (lid inner / base outer),
+  //                     [u+d+w..u+d+w+w] = upper face (lid outer top / base inner cavity)
+  //   Vertical flip on sides so notch edges meet at the lid/base seam.
+  const yTop = v + d + h;
+  const yBot = v + d;
+  setBoxFaceUV(g, 0, u, yTop, u + d, yBot, 64); // +X
+  setBoxFaceUV(g, 1, u + d + w, yTop, u + d + w + d, yBot, 64); // -X
+  setBoxFaceUV(g, 2, u + d + w + w, v, u + d + w, v + d, 64); // +Y (lid outer top / base inside)
+  setBoxFaceUV(g, 3, u + d + w, v, u + d, v + d, 64); // -Y (lid inside / base outer bottom)
+  setBoxFaceUV(g, 4, u + d + w + d, yTop, u + d + w + d + w, yBot, 64); // +Z FRONT (has latch notch)
+  setBoxFaceUV(g, 5, u + d, yTop, u + d + w, yBot, 64); // -Z BACK
+  return g;
+}
+const SHARED_CHEST_S_BASE_GEO = makeChestPartGeo(14, 10, 14, 0, 19, 'base');
+const SHARED_CHEST_S_LID_GEO = makeChestPartGeo(14, 5, 14, 0, 0, 'lid');
+const SHARED_CHEST_S_LATCH_GEO = makeChestPartGeo(2, 4, 1, 0, 0, 'latch');
+const SHARED_CHEST_D_BASE_GEO = makeChestPartGeo(15, 10, 14, 0, 19, 'base');
+const SHARED_CHEST_D_LID_GEO = makeChestPartGeo(15, 5, 14, 0, 0, 'lid');
+const SHARED_CHEST_D_LATCH_GEO = makeChestPartGeo(1, 4, 1, 0, 0, 'latch');
+
+const entityChestMatCache = new Map<string, THREE.MeshStandardMaterial>();
+function getEntityChestMaterial(relPath: string, maxAnisotropy = 4): THREE.MeshStandardMaterial {
+  const cached = entityChestMatCache.get(relPath);
+  if (cached) return cached;
+
+  const isCopper = relPath.includes('copper');
+  const isEnder = relPath.includes('ender');
+  const isTrapped = relPath.includes('trapped');
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d')!;
+  ctx.imageSmoothingEnabled = false;
+
+  // Clean fallback color until the real 64x64 entity sheet loads
+  ctx.fillStyle = isEnder ? '#1f2b2b' : isCopper ? '#c06b4f' : isTrapped ? '#a86b28' : '#b27a34';
+  ctx.fillRect(0, 0, 64, 64);
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.magFilter = THREE.NearestFilter;
+  tex.minFilter = THREE.NearestFilter;
+  tex.generateMipmaps = false;
+  tex.anisotropy = maxAnisotropy;
+  tex.needsUpdate = true;
+
+  const paintImg = (img: HTMLImageElement) => {
+    ctx.clearRect(0, 0, 64, 64);
+    ctx.drawImage(img, 0, 0, 64, 64);
+    tex.needsUpdate = true;
+  };
+
+  const existing = getRealEntityImage(relPath);
+  if (existing) {
+    paintImg(existing);
+  } else if (!isRealEntityFailed(relPath)) {
+    ensureRealEntityLoaded(relPath, paintImg);
+  }
+
+  const mat = new THREE.MeshStandardMaterial({
+    map: tex,
+    roughness: isCopper ? 0.42 : isEnder ? 0.55 : 0.78,
+    metalness: isCopper ? 0.65 : isEnder ? 0.15 : 0.0,
+    envMapIntensity: isCopper ? 0.55 : 0.18,
+  });
+  entityChestMatCache.set(relPath, mat);
+  return mat;
+}
+
+const SHARED_DOUBLE_PLANT_PROXY_GEO = new THREE.BoxGeometry(1, 2, 1);
 
 const tintMatCache = new Map<string, THREE.MeshStandardMaterial>();
 function getTintMat(hex: string): THREE.MeshStandardMaterial {
@@ -2676,13 +3194,24 @@ export function buildBlockObject(
     shortBaseId === 'scaffolding';
 
   if (shape === 'cube' && !isCustomCube) {
-    const mesh = new THREE.Mesh(SHARED_UNIT_GEO, getBlockMaterial(baseId, maxAnisotropy));
+    const isPiston = shortBaseId === 'piston' || shortBaseId === 'sticky_piston';
+    const mesh = new THREE.Mesh(
+      isPiston ? SHARED_PISTON_GEO : SHARED_UNIT_GEO,
+      getBlockMaterial(baseId, maxAnisotropy),
+    );
     mesh.position.set(x, y + 0.5, z);
     mesh.castShadow = castShadow;
     mesh.receiveShadow = castShadow;
     if (isAxisRotatableId(baseId)) {
       if (axis === 'x') mesh.rotation.z = Math.PI / 2;
       else if (axis === 'z') mesh.rotation.x = Math.PI / 2;
+    } else if (isTopFrontVerticalId(baseId)) {
+      if (vertical === 'down') {
+        mesh.rotation.x = Math.PI;
+      } else if (vertical === 'none') {
+        mesh.rotation.order = 'YXZ';
+        mesh.rotation.set(Math.PI / 2, facingToRotationY(facing), 0);
+      }
     } else if (def.verticalRotatable && vertical !== 'none') {
       mesh.rotation.x = vertical === 'up' ? -Math.PI / 2 : Math.PI / 2;
     } else if (def.rotatable) {
@@ -2713,9 +3242,17 @@ export function buildBlockObject(
     connectKey: connect.key,
   };
 
-  // Invisible raycast proxy covering cell (2 blocks tall for doors, 2 blocks long for beds!)
-  if (shape === 'door') {
-    const proxy = new THREE.Mesh(SHARED_DOOR_PROXY_GEO, SHARED_PROXY_MAT);
+  const isDoublePlant =
+    shortBaseId === 'sunflower' ||
+    shortBaseId === 'lilac' ||
+    shortBaseId === 'rose_bush' ||
+    shortBaseId === 'peony' ||
+    shortBaseId === 'tall_grass' ||
+    shortBaseId === 'large_fern';
+
+  // Invisible raycast proxy covering cell (2 blocks tall for doors & double plants, 2 blocks long for beds!)
+  if (shape === 'door' || isDoublePlant) {
+    const proxy = new THREE.Mesh(SHARED_DOUBLE_PLANT_PROXY_GEO, SHARED_PROXY_MAT);
     proxy.position.set(0, 0.5, 0);
     proxy.userData = { blockKey: key, blockId: rawId, x, y, z, isProxy: true };
     group.add(proxy);
@@ -2940,19 +3477,34 @@ export function buildBlockObject(
     plate.receiveShadow = castShadow;
     visual.add(plate);
   } else if (shape === 'lever') {
+    const cobbleMat = getNamedOpaqueMaterial('cobblestone', maxAnisotropy);
+    const leverMat = getNamedCutoutMaterial('lever', maxAnisotropy);
     const mount = new THREE.Group();
-    const base = new THREE.Mesh(SHARED_LEVER_BASE_GEO, SHARED_COBBLE_BASE_MAT);
-    base.position.set(0, 0.09, 0);
-    const rod = new THREE.Mesh(SHARED_LEVER_ROD_GEO, SHARED_TORCH_STICK_MAT);
-    rod.position.set(0, 0.34, 0.08);
-    rod.rotation.x = 0.55;
-    mount.add(base, rod);
+    const base = new THREE.Mesh(SHARED_VANILLA_LEVER_BASE_GEO, cobbleMat);
+    base.position.set(0, 1.5 / 16, 0);
+    base.castShadow = castShadow;
+    const pivot = new THREE.Group();
+    pivot.position.set(0, 1 / 16, 0);
+    pivot.rotation.x = Math.PI / 4;
+    const rod = new THREE.Mesh(SHARED_VANILLA_LEVER_ROD_GEO, leverMat);
+    rod.position.set(0, 5 / 16, 0);
+    rod.castShadow = castShadow;
+    pivot.add(rod);
+    mount.add(base, pivot);
 
     if (wall === 'floor') {
       mount.position.set(0, -0.5, 0);
+      if (isLeverId(baseId)) {
+        mount.rotation.y = facingToRotationY(facing);
+      }
     } else if (wall === 'ceiling') {
       mount.position.set(0, 0.5, 0);
-      mount.rotation.x = Math.PI;
+      if (isLeverId(baseId)) {
+        mount.rotation.order = 'YXZ';
+        mount.rotation.set(Math.PI, facingToRotationY(facing), 0);
+      } else {
+        mount.rotation.x = Math.PI;
+      }
     } else if (wall === 'east') {
       mount.position.set(-0.5, 0, 0);
       mount.rotation.z = -Math.PI / 2;
@@ -2975,12 +3527,16 @@ export function buildBlockObject(
       plane.position.set(0, -0.49, 0);
       visual.add(plane);
     } else {
-      const bar1 = new THREE.Mesh(SHARED_WIRE_BAR_GEO, SHARED_REDSTONE_DUST_MAT);
-      bar1.position.set(0, -0.47, 0);
-      const bar2 = new THREE.Mesh(SHARED_WIRE_BAR_GEO, SHARED_REDSTONE_DUST_MAT);
-      bar2.position.set(0, -0.47, 0);
-      bar2.rotation.y = Math.PI / 2;
-      visual.add(bar1, bar2);
+      const dustMat = getNamedCutoutMaterial('redstone_dust_dot', maxAnisotropy, {
+        emissive: true,
+        emissiveColor: '#7a0602',
+        emissiveIntensity: 0.35,
+        polygonOffset: true,
+      });
+      const plane = new THREE.Mesh(SHARED_GROUND_OVERLAY_GEO, dustMat);
+      plane.rotation.x = -Math.PI / 2;
+      plane.position.set(0, -0.492, 0);
+      visual.add(plane);
     }
   } else if (shape === 'repeater' || shape === 'comparator') {
     visual.rotation.y = facingToRotationY(facing);
@@ -3013,17 +3569,41 @@ export function buildBlockObject(
       visual.add(t1, t2, t3);
     }
   } else if (shape === 'hopper') {
-    const top = new THREE.Mesh(SHARED_HOPPER_TOP_GEO, SHARED_HOPPER_MAT);
-    top.position.set(0, 0.32, 0);
-    const mid = new THREE.Mesh(SHARED_HOPPER_MID_GEO, SHARED_HOPPER_MAT);
-    mid.position.set(0, -0.02, 0);
-    const bot = new THREE.Mesh(SHARED_HOPPER_BOT_GEO, SHARED_HOPPER_MAT);
-    bot.position.set(0, -0.34, 0);
-    visual.add(top, mid, bot);
+    const outM = getNamedOpaqueMaterial('hopper_outside', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
+    const topM = getNamedOpaqueMaterial('hopper_top', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
+    const inM = getNamedOpaqueMaterial('hopper_inside', maxAnisotropy, { roughness: 0.55, metalness: 0.65 });
+    const plate = new THREE.Mesh(SHARED_HOPPER_PLATE_GEO, [outM, outM, inM, inM, outM, outM]);
+    plate.position.set(0, -0.5 + 10.5 / 16, 0);
+    const rimEW = [outM, outM, topM, outM, outM, outM];
+    const rW = new THREE.Mesh(SHARED_HOPPER_RIM_EW_GEO, rimEW);
+    rW.position.set(-7 / 16, -0.5 + 13.5 / 16, 0);
+    const rE = new THREE.Mesh(SHARED_HOPPER_RIM_EW_GEO, rimEW);
+    rE.position.set(7 / 16, -0.5 + 13.5 / 16, 0);
+    const rimNS = [outM, outM, topM, outM, outM, outM];
+    const rN = new THREE.Mesh(SHARED_HOPPER_RIM_NS_GEO, rimNS);
+    rN.position.set(0, -0.5 + 13.5 / 16, -7 / 16);
+    const rS = new THREE.Mesh(SHARED_HOPPER_RIM_NS_GEO, rimNS);
+    rS.position.set(0, -0.5 + 13.5 / 16, 7 / 16);
+    const funnel = new THREE.Mesh(SHARED_HOPPER_FUNNEL_GEO, [outM, outM, inM, inM, outM, outM]);
+    funnel.position.set(0, -0.5 + 7 / 16, 0);
+    const spout = new THREE.Mesh(SHARED_HOPPER_SPOUT_GEO, [outM, outM, inM, inM, outM, outM]);
+    if (vertical === 'down' || vertical === 'up') {
+      spout.position.set(0, -0.5 + 2 / 16, 0);
+    } else {
+      // Sideways hopper spout points forward (-Z in local space rotated by facing)
+      visual.rotation.y = facingToRotationY(facing);
+      spout.position.set(0, -0.5 + 6 / 16, -6 / 16);
+    }
+    plate.castShadow = castShadow;
+    funnel.castShadow = castShadow;
+    spout.castShadow = castShadow;
+    visual.add(plate, rW, rE, rN, rS, funnel, spout);
   } else if (shape === 'bed') {
     visual.rotation.y = facingToRotationY(facing);
-    const woodMat = getBlockMaterial('minecraft:oak_planks', maxAnisotropy);
-    const blanketMat = getTintMat(def.variantColor ?? '#b52822');
+    const woodMat = getNamedOpaqueMaterial('oak_planks', maxAnisotropy, { roughness: 0.85 });
+    const bedColorName = shortBaseId === 'bed' ? 'red' : shortBaseId.replace(/_bed$/, '');
+    const blanketMat = getNamedOpaqueMaterial(`${bedColorName}_wool`, maxAnisotropy, { roughness: 0.94 });
+    const sheetMat = getNamedOpaqueMaterial('white_wool', maxAnisotropy, { roughness: 0.94 });
 
     // Authentic 2-block-long Minecraft bed spanning foot (z = 0) to head (z = -1)
     const base = new THREE.Mesh(SHARED_BED_BASE_GEO, woodMat);
@@ -3036,12 +3616,12 @@ export function buildBlockObject(
     blanket.castShadow = castShadow;
     blanket.receiveShadow = castShadow;
 
-    const headSheet = new THREE.Mesh(SHARED_BED_HEAD_SHEET_GEO, SHARED_PILLOW_MAT);
+    const headSheet = new THREE.Mesh(SHARED_BED_HEAD_SHEET_GEO, sheetMat);
     headSheet.position.set(0, -0.04, -1.26);
     headSheet.castShadow = castShadow;
     headSheet.receiveShadow = castShadow;
 
-    const pillow = new THREE.Mesh(SHARED_BED_PILLOW_GEO, SHARED_PILLOW_MAT);
+    const pillow = new THREE.Mesh(SHARED_BED_PILLOW_GEO, sheetMat);
     pillow.position.set(0, 0.08, -1.26);
     pillow.castShadow = castShadow;
 
@@ -3118,41 +3698,38 @@ export function buildBlockObject(
     visual.rotation.y = facingToRotationY(facing);
     const isEnder = shortBaseId === 'ender_chest';
     const isCopper = shortBaseId === 'copper_chest';
-    const bodyMat = isEnder ? SHARED_ENDER_CHEST_BODY_MAT : isCopper ? SHARED_COPPER_FRAME_MAT : SHARED_CHEST_WOOD_MAT;
-    const trimMat = isEnder ? SHARED_ENDER_CHEST_TRIM_MAT : isCopper ? SHARED_COPPER_CHEST_TRIM_MAT : SHARED_CHEST_TRIM_MAT;
-    const latchMat = isEnder ? SHARED_ENDER_LATCH_MAT : SHARED_LATCH_MAT;
-    if (chestConnect === 'none' || isEnder) {
-      const base = new THREE.Mesh(SHARED_CHEST_BASE_GEO, bodyMat);
-      base.position.set(0, -0.22, 0);
+    const isTrapped = shortBaseId === 'trapped_chest';
+    const chestKind = isEnder ? 'ender' : isCopper ? 'copper' : isTrapped ? 'trapped' : 'normal';
+    const isDouble = chestConnect !== 'none' && !isEnder;
+    const sheetPath = isDouble
+      ? `chest/${chestKind}_${chestConnect === 'posX' ? 'left' : 'right'}.png`
+      : `chest/${chestKind}.png`;
+    const realChestMat = getEntityChestMaterial(sheetPath, maxAnisotropy);
+    if (!isDouble) {
+      const base = new THREE.Mesh(SHARED_CHEST_S_BASE_GEO, realChestMat);
+      base.position.set(0, -0.5 + 5 / 16, 0);
       base.castShadow = castShadow;
       base.receiveShadow = castShadow;
-      const lid = new THREE.Mesh(SHARED_CHEST_LID_GEO, bodyMat);
-      lid.position.set(0, 0.2, 0);
+      const lid = new THREE.Mesh(SHARED_CHEST_S_LID_GEO, realChestMat);
+      lid.position.set(0, -0.5 + 12.5 / 16, 0);
       lid.castShadow = castShadow;
       lid.receiveShadow = castShadow;
-      const rim = new THREE.Mesh(SHARED_CHEST_RIM_GEO, trimMat);
-      rim.position.set(0, 0.06, 0);
-      const latch = new THREE.Mesh(SHARED_CHEST_LATCH_GEO, latchMat);
-      latch.position.set(0, 0.05, 0.44);
-      visual.add(base, lid, rim, latch);
+      const latch = new THREE.Mesh(SHARED_CHEST_S_LATCH_GEO, realChestMat);
+      latch.position.set(0, -0.5 + 9.5 / 16, 7.5 / 16);
+      visual.add(base, lid, latch);
     } else {
       const dir = chestConnect === 'posX' ? 1 : -1;
-      const base = new THREE.Mesh(SHARED_CHEST_HALF_BASE_GEO, bodyMat);
-      base.position.set(dir * 0.035, -0.22, 0);
+      const base = new THREE.Mesh(SHARED_CHEST_D_BASE_GEO, realChestMat);
+      base.position.set(dir * (0.5 / 16), -0.5 + 5 / 16, 0);
       base.castShadow = castShadow;
       base.receiveShadow = castShadow;
-      const lid = new THREE.Mesh(SHARED_CHEST_HALF_LID_GEO, bodyMat);
-      lid.position.set(dir * 0.035, 0.2, 0);
+      const lid = new THREE.Mesh(SHARED_CHEST_D_LID_GEO, realChestMat);
+      lid.position.set(dir * (0.5 / 16), -0.5 + 12.5 / 16, 0);
       lid.castShadow = castShadow;
       lid.receiveShadow = castShadow;
-      const rim = new THREE.Mesh(SHARED_CHEST_HALF_RIM_GEO, trimMat);
-      rim.position.set(dir * 0.03, 0.06, 0);
-      visual.add(base, lid, rim);
-      if (chestConnect === 'posX') {
-        const latch = new THREE.Mesh(SHARED_CHEST_LATCH_GEO, latchMat);
-        latch.position.set(0.5, 0.05, 0.44);
-        visual.add(latch);
-      }
+      const latch = new THREE.Mesh(SHARED_CHEST_D_LATCH_GEO, realChestMat);
+      latch.position.set(dir * (7.5 / 16), -0.5 + 9.5 / 16, 7.5 / 16);
+      visual.add(base, lid, latch);
     }
   } else if (shape === 'slab') {
   if (shortBaseId === 'stonecutter_block') {
@@ -3177,6 +3754,7 @@ export function buildBlockObject(
       m.receiveShadow = castShadow;
       visual.add(m);
     } else if (shortBaseId === 'end_portal_frame') {
+      visual.rotation.y = facingToRotationY(facing);
       const sideM = getNamedOpaqueMaterial('end_portal_frame_side', maxAnisotropy);
       const topM = getNamedOpaqueMaterial('end_portal_frame_top', maxAnisotropy);
       const botM = getNamedOpaqueMaterial('end_stone', maxAnisotropy);
@@ -3198,6 +3776,7 @@ export function buildBlockObject(
       visual.add(m);
     } else if (shortBaseId === 'sculk_sensor' || shortBaseId === 'calibrated_sculk_sensor') {
       const isCal = shortBaseId === 'calibrated_sculk_sensor';
+      if (isCal) visual.rotation.y = facingToRotationY(facing);
       const sideM = getNamedOpaqueMaterial(isCal ? 'calibrated_sculk_sensor_input_side' : 'sculk_sensor_side', maxAnisotropy);
       const topM = getNamedOpaqueMaterial(isCal ? 'calibrated_sculk_sensor_top' : 'sculk_sensor_top', maxAnisotropy);
       const botM = getNamedOpaqueMaterial('sculk_sensor_bottom', maxAnisotropy);
@@ -3263,6 +3842,7 @@ export function buildBlockObject(
       sheet.receiveShadow = castShadow;
       visual.add(sheet);
     } else if (isFlatGroundOverlayId(baseId)) {
+      if (def.rotatable) visual.rotation.y = facingToRotationY(facing);
       // Flat ground overlay (leaf_litter, wildflowers, pink_petals, sculk_vein, pale_moss_carpet, lily_pad, frogspawn, glow_lichen, resin_clump)
       const mat = getBlockMaterial(baseId, maxAnisotropy);
       const plane = new THREE.Mesh(SHARED_GROUND_OVERLAY_GEO, mat);
@@ -3317,36 +3897,43 @@ export function buildBlockObject(
         visual.add(a);
       }
     } else {
-      const mat = getBlockMaterial(baseId, maxAnisotropy);
-      const post = new THREE.Mesh(SHARED_PANE_POST_GEO, mat);
+      const realFaces = getBlockRealFaces(baseId);
+      const paneTex = realFaces?.side ?? 'glass';
+      const edgeTex = realFaces?.top ?? 'glass_pane_top';
+      const glassM = makeMaterialForNamed(paneTex, def, maxAnisotropy);
+      const edgeM = makeMaterialForNamed(edgeTex, def, maxAnisotropy);
+      const post = new THREE.Mesh(SHARED_PANE_POST_EDGE_GEO, edgeM);
       post.castShadow = castShadow;
       visual.add(post);
+      const zMats = [glassM, glassM, edgeM, edgeM, edgeM, edgeM];
+      const xMats = [edgeM, edgeM, edgeM, edgeM, glassM, glassM];
       if (connect.n) {
-        const a = new THREE.Mesh(SHARED_PANE_ARM_Z_GEO, mat);
+        const a = new THREE.Mesh(SHARED_PANE_ARM_Z_UV_GEO, zMats);
         a.position.set(0, 0, -0.28125);
         a.castShadow = castShadow;
         visual.add(a);
       }
       if (connect.s) {
-        const a = new THREE.Mesh(SHARED_PANE_ARM_Z_GEO, mat);
+        const a = new THREE.Mesh(SHARED_PANE_ARM_Z_UV_GEO, zMats);
         a.position.set(0, 0, 0.28125);
         a.castShadow = castShadow;
         visual.add(a);
       }
       if (connect.e) {
-        const a = new THREE.Mesh(SHARED_PANE_ARM_X_GEO, mat);
+        const a = new THREE.Mesh(SHARED_PANE_ARM_X_UV_GEO, xMats);
         a.position.set(0.28125, 0, 0);
         a.castShadow = castShadow;
         visual.add(a);
       }
       if (connect.w) {
-        const a = new THREE.Mesh(SHARED_PANE_ARM_X_GEO, mat);
+        const a = new THREE.Mesh(SHARED_PANE_ARM_X_UV_GEO, xMats);
         a.position.set(-0.28125, 0, 0);
         a.castShadow = castShadow;
         visual.add(a);
       }
     }
   } else if (shape === 'rail') {
+    visual.rotation.y = facingToRotationY(facing);
     const mat = getBlockMaterial(baseId, maxAnisotropy);
     const rail = new THREE.Mesh(SHARED_RAIL_GEO, mat);
     rail.rotation.x = -Math.PI / 2;
@@ -3433,6 +4020,7 @@ export function buildBlockObject(
       s2.rotation.y = -Math.PI / 4;
       visual.add(leafTop, frontLip, leftLip, rightLip, s1, s2);
     } else if (shortId === 'small_dripleaf') {
+      visual.rotation.y = facingToRotationY(facing);
       const topM = getNamedCutoutMaterial('small_dripleaf_top', maxAnisotropy);
       const stemM = getNamedCutoutMaterial('small_dripleaf_stem_top', maxAnisotropy);
       const l1 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_LEAF_GEO, topM);
@@ -3472,10 +4060,15 @@ export function buildBlockObject(
       visual.add(b1, b2, t1, t2);
       if (shortId === 'sunflower') {
         const faceMat = getNamedCutoutMaterial('sunflower_front', maxAnisotropy);
+        const backMat = getNamedCutoutMaterial('sunflower_back', maxAnisotropy);
         const head = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, faceMat);
         head.position.set(0, 1.04, 0.14);
         head.rotation.x = -0.35;
-        visual.add(head);
+        const headBack = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, backMat);
+        headBack.position.set(0, 1.04, 0.13);
+        headBack.rotation.x = -0.35;
+        headBack.rotation.y = Math.PI;
+        visual.add(head, headBack);
       }
     } else if (shortId === 'cactus_flower') {
       const mat = getBlockMaterial(baseId, maxAnisotropy);
@@ -3495,6 +4088,13 @@ export function buildBlockObject(
       p2.rotation.y = -Math.PI / 4;
       p2.position.set(0, -0.02, 0);
       visual.add(p1, p2);
+      if (shortId.includes('amethyst_bud') || shortId === 'amethyst_cluster') {
+        if (wall === 'ceiling') visual.rotation.x = Math.PI;
+        else if (wall === 'east') visual.rotation.z = -Math.PI / 2;
+        else if (wall === 'west') visual.rotation.z = Math.PI / 2;
+        else if (wall === 'south') visual.rotation.x = Math.PI / 2;
+        else if (wall === 'north') visual.rotation.x = -Math.PI / 2;
+      }
     }
   } else if (shape === 'fence') {
     const mat = getBlockMaterial(baseId, maxAnisotropy);
@@ -3640,6 +4240,8 @@ export function buildBlockObject(
     const p2 = new THREE.Mesh(SHARED_CHAIN_PLANE2_GEO, mat);
     p2.rotation.y = -Math.PI / 4;
     visual.add(p1, p2);
+    if (axis === 'x') visual.rotation.z = Math.PI / 2;
+    else if (axis === 'z') visual.rotation.x = Math.PI / 2;
   } else if (shape === 'end_rod') {
     if (baseId === 'minecraft:brewing_stand') {
       const baseMat = new THREE.MeshStandardMaterial({
@@ -3657,11 +4259,22 @@ export function buildBlockObject(
       p2.rotation.y = -Math.PI / 4;
       visual.add(base, p1, p2);
     } else {
-      const base = new THREE.Mesh(SHARED_END_ROD_BASE_GEO, SHARED_LATCH_MAT);
-      base.position.set(0, -0.44, 0);
-      const shaft = new THREE.Mesh(SHARED_END_ROD_SHAFT_GEO, getTintMat(def.variantColor ?? '#f5f0f5'));
-      shaft.position.set(0, 0.04, 0);
+      const rodMat = getNamedOpaqueMaterial('end_rod', maxAnisotropy, {
+        roughness: 0.3,
+        emissive: true,
+        emissiveColor: '#ffffff',
+        emissiveIntensity: 0.45,
+      });
+      const base = new THREE.Mesh(SHARED_VANILLA_END_ROD_BASE_GEO, rodMat);
+      base.position.set(0, -0.5 + 0.5 / 16, 0);
+      const shaft = new THREE.Mesh(SHARED_VANILLA_END_ROD_SHAFT_GEO, rodMat);
+      shaft.position.set(0, -0.5 + 8.5 / 16, 0);
       visual.add(base, shaft);
+      if (wall === 'ceiling') visual.rotation.x = Math.PI;
+      else if (wall === 'east') visual.rotation.z = -Math.PI / 2;
+      else if (wall === 'west') visual.rotation.z = Math.PI / 2;
+      else if (wall === 'south') visual.rotation.x = Math.PI / 2;
+      else if (wall === 'north') visual.rotation.x = -Math.PI / 2;
     }
   } else if (shape === 'rod') {
     if (baseId === 'minecraft:brewing_stand') {
@@ -3679,6 +4292,25 @@ export function buildBlockObject(
       p2.position.set(0, -0.02, 0);
       p2.rotation.y = -Math.PI / 4;
       visual.add(base, p1, p2);
+    } else if (shortBaseId === 'lightning_rod') {
+      const mat = getNamedOpaqueMaterial('lightning_rod', maxAnisotropy, {
+        roughness: 0.35,
+        metalness: 0.72,
+      });
+      const shaft = new THREE.Mesh(SHARED_LIGHTNING_ROD_SHAFT_GEO, mat);
+      shaft.position.set(0, -0.5 + 6 / 16, 0);
+      shaft.castShadow = castShadow;
+      shaft.receiveShadow = castShadow;
+      const head = new THREE.Mesh(SHARED_LIGHTNING_ROD_HEAD_GEO, mat);
+      head.position.set(0, -0.5 + 14 / 16, 0);
+      head.castShadow = castShadow;
+      head.receiveShadow = castShadow;
+      visual.add(shaft, head);
+      if (wall === 'ceiling') visual.rotation.x = Math.PI;
+      else if (wall === 'east') visual.rotation.z = -Math.PI / 2;
+      else if (wall === 'west') visual.rotation.z = Math.PI / 2;
+      else if (wall === 'south') visual.rotation.x = Math.PI / 2;
+      else if (wall === 'north') visual.rotation.x = -Math.PI / 2;
     } else {
       const mat = getBlockMaterial(baseId, maxAnisotropy);
       const shaft = new THREE.Mesh(SHARED_ROD_GEO, mat);
@@ -3694,28 +4326,40 @@ export function buildBlockObject(
       const botM = getNamedOpaqueMaterial('composter_bottom', maxAnisotropy);
       const base = new THREE.Mesh(SHARED_COMPOSTER_BASE_GEO, botM);
       base.position.set(0, -0.5 + 1 / 16, 0);
-      const wallMats = [sideM, sideM, topM, botM, sideM, sideM];
-      const wN = new THREE.Mesh(SHARED_COMPOSTER_WALL_GEO, wallMats); wN.position.set(0, 0, -7 / 16);
-      const wS = new THREE.Mesh(SHARED_COMPOSTER_WALL_GEO, wallMats); wS.position.set(0, 0, 7 / 16);
-      const wE = new THREE.Mesh(SHARED_COMPOSTER_WALL_GEO, wallMats); wE.position.set(7 / 16, 0, 0); wE.rotation.y = Math.PI / 2;
-      const wW = new THREE.Mesh(SHARED_COMPOSTER_WALL_GEO, wallMats); wW.position.set(-7 / 16, 0, 0); wW.rotation.y = Math.PI / 2;
-      visual.add(base, wN, wS, wE, wW);
+      const wEWMats = [sideM, sideM, topM, botM, sideM, sideM];
+      const wNSMats = [sideM, sideM, topM, botM, sideM, sideM];
+      const wW = new THREE.Mesh(SHARED_COMPOSTER_WALL_EW_GEO, wEWMats); wW.position.set(-7 / 16, 0, 0);
+      const wE = new THREE.Mesh(SHARED_COMPOSTER_WALL_EW_GEO, wEWMats); wE.position.set(7 / 16, 0, 0);
+      const wN = new THREE.Mesh(SHARED_COMPOSTER_WALL_NS_GEO, wNSMats); wN.position.set(0, 0, -7 / 16);
+      const wS = new THREE.Mesh(SHARED_COMPOSTER_WALL_NS_GEO, wNSMats); wS.position.set(0, 0, 7 / 16);
+      visual.add(base, wW, wE, wN, wS);
     } else {
-      const sideM = getNamedOpaqueMaterial('cauldron_side', maxAnisotropy);
-      const topM = getNamedOpaqueMaterial('cauldron_top', maxAnisotropy);
-      const botM = getNamedOpaqueMaterial('cauldron_bottom', maxAnisotropy);
-      const wallMats = [sideM, sideM, topM, botM, sideM, sideM];
-      const base = new THREE.Mesh(SHARED_CAULDRON_BASE_GEO, botM);
-      base.position.set(0, -0.35, 0);
-      const wN = new THREE.Mesh(SHARED_CAULDRON_WALL_GEO, wallMats); wN.position.set(0, -0.04, -0.43);
-      const wS = new THREE.Mesh(SHARED_CAULDRON_WALL_GEO, wallMats); wS.position.set(0, -0.04, 0.43);
-      const wE = new THREE.Mesh(SHARED_CAULDRON_WALL_GEO, wallMats); wE.position.set(0.43, -0.04, 0); wE.rotation.y = Math.PI / 2;
-      const wW = new THREE.Mesh(SHARED_CAULDRON_WALL_GEO, wallMats); wW.position.set(-0.43, -0.04, 0); wW.rotation.y = Math.PI / 2;
-      visual.add(base, wN, wS, wE, wW);
+      const sideM = getNamedOpaqueMaterial('cauldron_side', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
+      const topM = getNamedOpaqueMaterial('cauldron_top', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
+      const botM = getNamedOpaqueMaterial('cauldron_bottom', maxAnisotropy, { roughness: 0.45, metalness: 0.7 });
+      const inM = getNamedOpaqueMaterial('cauldron_inner', maxAnisotropy, { roughness: 0.55, metalness: 0.6 });
+      const base = new THREE.Mesh(SHARED_CAULDRON_FLOOR_GEO, [sideM, sideM, inM, botM, sideM, sideM]);
+      base.position.set(0, -0.5 + 3.5 / 16, 0);
+      const wW = new THREE.Mesh(SHARED_CAULDRON_WALL_EW_GEO, [inM, sideM, topM, botM, sideM, sideM]);
+      wW.position.set(-7 / 16, -0.5 + 9.5 / 16, 0);
+      const wE = new THREE.Mesh(SHARED_CAULDRON_WALL_EW_GEO, [sideM, inM, topM, botM, sideM, sideM]);
+      wE.position.set(7 / 16, -0.5 + 9.5 / 16, 0);
+      const wN = new THREE.Mesh(SHARED_CAULDRON_WALL_NS_GEO, [sideM, sideM, topM, botM, inM, sideM]);
+      wN.position.set(0, -0.5 + 9.5 / 16, -7 / 16);
+      const wS = new THREE.Mesh(SHARED_CAULDRON_WALL_NS_GEO, [sideM, sideM, topM, botM, sideM, inM]);
+      wS.position.set(0, -0.5 + 9.5 / 16, 7 / 16);
+      visual.add(base, wW, wE, wN, wS);
       if (shortBaseId === 'water_cauldron') {
         const fill = new THREE.Mesh(
           SHARED_CAULDRON_FILL_GEO,
-          new THREE.MeshStandardMaterial({ color: '#3f76e4', roughness: 0.25, metalness: 0.05 }),
+          new THREE.MeshStandardMaterial({
+            map: getThreeNamedTexture('water_still', maxAnisotropy),
+            transparent: true,
+            opacity: 0.85,
+            depthWrite: false,
+            roughness: 0.18,
+            metalness: 0.05,
+          }),
         );
         fill.rotation.x = -Math.PI / 2;
         fill.position.set(0, -0.5 + 14 / 16, 0);
@@ -3773,16 +4417,41 @@ export function buildBlockObject(
       desk.castShadow = castShadow;
       visual.add(base, post, desk);
     } else {
-      const mat = getBlockMaterial(baseId, maxAnisotropy);
-      const b = new THREE.Mesh(SHARED_ANVIL_BASE_GEO, mat); b.position.set(0, -0.37, 0);
-      const m = new THREE.Mesh(SHARED_ANVIL_MID_GEO, mat); m.position.set(0, -0.09, 0);
-      const t = new THREE.Mesh(SHARED_ANVIL_TOP_GEO, mat); t.position.set(0, 0.25, 0);
-      visual.add(b, m, t);
+      const bodyM = getNamedOpaqueMaterial('anvil', maxAnisotropy, { roughness: 0.45, metalness: 0.75 });
+      const topTex =
+        shortBaseId === 'damaged_anvil'
+          ? 'damaged_anvil_top'
+          : shortBaseId === 'chipped_anvil'
+          ? 'chipped_anvil_top'
+          : 'anvil_top';
+      const topM = getNamedOpaqueMaterial(topTex, maxAnisotropy, { roughness: 0.45, metalness: 0.75 });
+      const b = new THREE.Mesh(SHARED_ANVIL_V_BASE_GEO, bodyM);
+      b.position.set(0, -0.5 + 2 / 16, 0);
+      const n = new THREE.Mesh(SHARED_ANVIL_V_NECK_GEO, bodyM);
+      n.position.set(0, -0.5 + 4.5 / 16, 0);
+      const m = new THREE.Mesh(SHARED_ANVIL_V_MID_GEO, bodyM);
+      m.position.set(0, -0.5 + 7.5 / 16, 0);
+      const t = new THREE.Mesh(SHARED_ANVIL_V_TOP_GEO, [bodyM, bodyM, topM, bodyM, bodyM, bodyM]);
+      t.position.set(0, -0.5 + 13 / 16, 0);
+      b.castShadow = castShadow;
+      m.castShadow = castShadow;
+      t.castShadow = castShadow;
+      visual.add(b, n, m, t);
     }
   } else if (shape === 'flower_pot') {
-    const pot = new THREE.Mesh(SHARED_POT_EXACT_GEO, getTintMat('#9c5a43'));
-    pot.position.set(0, -0.3125, 0);
-    visual.add(pot);
+    const potM = getNamedOpaqueMaterial('flower_pot', maxAnisotropy);
+    const dirtM = getNamedOpaqueMaterial('dirt', maxAnisotropy);
+    const wW = new THREE.Mesh(SHARED_POT_WALL_EW_GEO, potM);
+    wW.position.set(-2.5 / 16, -0.5 + 3 / 16, 0);
+    const wE = new THREE.Mesh(SHARED_POT_WALL_EW_GEO, potM);
+    wE.position.set(2.5 / 16, -0.5 + 3 / 16, 0);
+    const wN = new THREE.Mesh(SHARED_POT_WALL_NS_GEO, potM);
+    wN.position.set(0, -0.5 + 3 / 16, -2.5 / 16);
+    const wS = new THREE.Mesh(SHARED_POT_WALL_NS_GEO, potM);
+    wS.position.set(0, -0.5 + 3 / 16, 2.5 / 16);
+    const dirt = new THREE.Mesh(SHARED_POT_DIRT_GEO, [potM, potM, dirtM, potM, potM, potM]);
+    dirt.position.set(0, -0.5 + 2 / 16, 0);
+    visual.add(wW, wE, wN, wS, dirt);
     const plantTex = getPottedPlantTex(baseId);
     if (plantTex) {
       const plantMat = getNamedCutoutMaterial(plantTex, maxAnisotropy);
@@ -3799,11 +4468,25 @@ export function buildBlockObject(
       visual.add(sprout);
     }
   } else if (shape === 'cactus') {
-    const mat = getBlockMaterial(baseId, maxAnisotropy);
-    const col = new THREE.Mesh(SHARED_CACTUS_GEO, mat);
-    col.castShadow = castShadow;
-    col.receiveShadow = castShadow;
-    visual.add(col);
+    const sideM = getNamedCutoutMaterial('cactus_side', maxAnisotropy);
+    const topM = getNamedOpaqueMaterial('cactus_top', maxAnisotropy);
+    const botM = getNamedOpaqueMaterial('cactus_bottom', maxAnisotropy);
+    const tbCap = new THREE.Mesh(SHARED_CACTUS_TB_GEO, [
+      SHARED_PROXY_MAT, SHARED_PROXY_MAT, topM, botM, SHARED_PROXY_MAT, SHARED_PROXY_MAT,
+    ]);
+    const pN = new THREE.Mesh(SHARED_CACTUS_NS_GEO, sideM);
+    pN.position.set(0, 0, -7 / 16);
+    pN.rotation.y = Math.PI;
+    const pS = new THREE.Mesh(SHARED_CACTUS_NS_GEO, sideM);
+    pS.position.set(0, 0, 7 / 16);
+    const pE = new THREE.Mesh(SHARED_CACTUS_NS_GEO, sideM);
+    pE.position.set(7 / 16, 0, 0);
+    pE.rotation.y = Math.PI / 2;
+    const pW = new THREE.Mesh(SHARED_CACTUS_NS_GEO, sideM);
+    pW.position.set(-7 / 16, 0, 0);
+    pW.rotation.y = -Math.PI / 2;
+    pN.castShadow = castShadow; pS.castShadow = castShadow; pE.castShadow = castShadow; pW.castShadow = castShadow;
+    visual.add(tbCap, pN, pS, pE, pW);
   } else if (shape === 'cake') {
     const mat = getBlockMaterial(baseId, maxAnisotropy);
     const cake = new THREE.Mesh(SHARED_CAKE_GEO, mat);
@@ -3821,9 +4504,12 @@ export function buildBlockObject(
     }
   } else if (shape === 'banner') {
     visual.rotation.y = facingToRotationY(facing);
-    const pole = new THREE.Mesh(SHARED_BANNER_POLE_GEO, SHARED_TORCH_STICK_MAT);
+    const poleMat = getNamedOpaqueMaterial('oak_planks', maxAnisotropy);
+    const woolColor = shortBaseId.replace(/_wall_banner$/, '').replace(/_banner$/, '');
+    const clothMat = getNamedOpaqueMaterial(`${woolColor}_wool`, maxAnisotropy, { roughness: 0.94 });
+    const pole = new THREE.Mesh(SHARED_BANNER_POLE_GEO, poleMat);
     pole.position.set(0, 0.25, -0.1);
-    const cloth = new THREE.Mesh(SHARED_BANNER_CLOTH_GEO, getTintMat(def.variantColor ?? '#e9ecec'));
+    const cloth = new THREE.Mesh(SHARED_BANNER_CLOTH_GEO, clothMat);
     cloth.position.set(0, 0.36, 0.02);
     visual.add(pole, cloth);
   } else if (shape === 'sign' || shape === 'hanging_sign') {
@@ -3841,14 +4527,35 @@ export function buildBlockObject(
       visual.add(c1, c2, board);
     }
   } else if (shape === 'campfire') {
-    const l1 = new THREE.Mesh(SHARED_CAMPFIRE_LOG_GEO, SHARED_CHEST_WOOD_MAT); l1.position.set(0, -0.38, -0.18);
-    const l2 = new THREE.Mesh(SHARED_CAMPFIRE_LOG_GEO, SHARED_CHEST_WOOD_MAT); l2.position.set(0, -0.38, 0.18);
-    const l3 = new THREE.Mesh(SHARED_CAMPFIRE_LOG_GEO, SHARED_CHEST_WOOD_MAT); l3.position.set(-0.18, -0.22, 0); l3.rotation.y = Math.PI / 2;
-    const l4 = new THREE.Mesh(SHARED_CAMPFIRE_LOG_GEO, SHARED_CHEST_WOOD_MAT); l4.position.set(0.18, -0.22, 0); l4.rotation.y = Math.PI / 2;
-    const fire = new THREE.Mesh(SHARED_TORCH_FLAME_GEO, def.soul ? SHARED_FLAME_SOUL_MAT : SHARED_FLAME_NORMAL_MAT);
-    fire.scale.set(2.2, 2.2, 2.2);
-    fire.position.set(0, -0.05, 0);
-    visual.add(l1, l2, l3, l4, fire);
+    visual.rotation.y = facingToRotationY(facing);
+    const logM = getNamedOpaqueMaterial('campfire_log', maxAnisotropy);
+    const litTex = def.soul ? 'soul_campfire_log_lit' : 'campfire_log_lit';
+    const litM = getNamedOpaqueMaterial(litTex, maxAnisotropy, {
+      emissive: true,
+      emissiveColor: def.soul ? '#3ce2f2' : '#ff8a1c',
+      emissiveIntensity: 0.45,
+    });
+    const fireTex = def.soul ? 'soul_campfire_fire' : 'campfire_fire';
+    const fireM = getNamedCutoutMaterial(fireTex, maxAnisotropy, {
+      emissive: true,
+      emissiveColor: def.soul ? '#48f2ff' : '#ff9926',
+      emissiveIntensity: 0.92,
+    });
+    const lW = new THREE.Mesh(SHARED_CAMPFIRE_LOG_Z_GEO, [litM, logM, logM, logM, logM, logM]);
+    lW.position.set(-5 / 16, -0.5 + 2 / 16, 0);
+    const lE = new THREE.Mesh(SHARED_CAMPFIRE_LOG_Z_GEO, [logM, litM, logM, logM, logM, logM]);
+    lE.position.set(5 / 16, -0.5 + 2 / 16, 0);
+    const lN = new THREE.Mesh(SHARED_CAMPFIRE_LOG_X_GEO, [logM, logM, logM, litM, litM, litM]);
+    lN.position.set(0, -0.5 + 5 / 16, -5 / 16);
+    const lS = new THREE.Mesh(SHARED_CAMPFIRE_LOG_X_GEO, [logM, logM, logM, litM, litM, litM]);
+    lS.position.set(0, -0.5 + 5 / 16, 5 / 16);
+    const f1 = new THREE.Mesh(SHARED_CAMPFIRE_FIRE_GEO, fireM);
+    f1.position.set(0, 0, 0);
+    f1.rotation.y = Math.PI / 4;
+    const f2 = new THREE.Mesh(SHARED_CAMPFIRE_FIRE_GEO, fireM);
+    f2.position.set(0, 0, 0);
+    f2.rotation.y = -Math.PI / 4;
+    visual.add(lW, lE, lN, lS, f1, f2);
   } else if (shape === 'head') {
     visual.rotation.y = facingToRotationY(facing);
     if (baseId === 'minecraft:cocoa') {
@@ -3909,13 +4616,17 @@ export function buildBlockObject(
       rim.position.set(0, 0.5, 0);
       visual.add(body, neck, rim);
     } else if (shortBaseId.includes('copper_golem_statue')) {
-      const sMat = shortBaseId.includes('oxidized')
-        ? SHARED_COPPER_OXIDIZED_MAT
+      const statueTex = shortBaseId.includes('oxidized')
+        ? 'oxidized_copper'
         : shortBaseId.includes('weathered')
-        ? SHARED_COPPER_WEATHERED_MAT
+        ? 'weathered_copper'
         : shortBaseId.includes('exposed')
-        ? SHARED_COPPER_EXPOSED_MAT
-        : SHARED_COPPER_FRAME_MAT;
+        ? 'exposed_copper'
+        : 'copper_block';
+      const sMat = getNamedOpaqueMaterial(statueTex, maxAnisotropy, {
+        roughness: shortBaseId.includes('oxidized') ? 0.62 : shortBaseId.includes('weathered') ? 0.58 : shortBaseId.includes('exposed') ? 0.5 : 0.42,
+        metalness: shortBaseId.includes('oxidized') ? 0.35 : shortBaseId.includes('weathered') ? 0.45 : shortBaseId.includes('exposed') ? 0.62 : 0.75,
+      });
       const torso = new THREE.Mesh(SHARED_STATUE_PEDESTAL_GEO, sMat);
       torso.position.set(0, -0.5 + 3 / 16, 0);
       const head = new THREE.Mesh(SHARED_STATUE_HEAD_GEO, sMat);
@@ -3998,6 +4709,177 @@ export function getBlockThumbnail(rawId: string): string | null {
   const shortId = baseId.replace(/^minecraft:/, '');
   const realFaces = getBlockRealFaces(baseId);
   const pottedPlantTex = getPottedPlantTex(baseId);
+
+  // Official Minecraft 26.3 item icons for technical blocks (barrier, structure_void, light_block)
+  const itemIconMap: Record<string, string> = {
+    barrier: 'barrier.png',
+    structure_void: 'structure_void.png',
+    light_block: 'light_15.png',
+  };
+  const itemIconFile = itemIconMap[shortId];
+  if (itemIconFile) {
+    const img = getRealItemImage(itemIconFile);
+    if (img) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 48;
+      canvas.height = 48;
+      const ctx = canvas.getContext('2d')!;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(img, 4, 4, 40, 40);
+      const dataUrl = canvas.toDataURL('image/png');
+      thumbCache.set(baseId, dataUrl);
+      return dataUrl;
+    }
+    if (!isRealItemFailed(itemIconFile)) {
+      ensureRealItemLoaded(itemIconFile, () => thumbCache.delete(baseId));
+      return null;
+    }
+  }
+
+  // Authentic entity-sheet chest thumbnails (normal, trapped, ender, copper)
+  if (shape === 'chest') {
+    const kind =
+      shortId === 'ender_chest'
+        ? 'ender'
+        : shortId === 'copper_chest'
+        ? 'copper'
+        : shortId === 'trapped_chest'
+        ? 'trapped'
+        : 'normal';
+    const rel = `chest/${kind}.png`;
+    const img = getRealEntityImage(rel);
+    if (img) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 48;
+      canvas.height = 48;
+      const ctx = canvas.getContext('2d')!;
+      ctx.imageSmoothingEnabled = false;
+      // Helper to crop a region from 64x64 chest sheet with optional vertical flip (lid/base sides are stored inverted in MC)
+      const drawFlipped = (sx: number, sy: number, sw: number, sh: number, dx: number, dy: number, dw: number, dh: number, flipY: boolean) => {
+        ctx.save();
+        if (flipY) {
+          ctx.translate(dx, dy + dh);
+          ctx.scale(1, -1);
+          ctx.drawImage(img, sx, sy, sw, sh, 0, 0, dw, dh);
+        } else {
+          ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
+        }
+        ctx.restore();
+      };
+      // Outer top of lid: (28, 0, 14, 14)
+      ctx.save();
+      ctx.transform(1.14, 0.57, -1.14, 0.57, 24, 6);
+      ctx.drawImage(img, 28, 0, 14, 14, 0, 0, 14, 14);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(0, 0, 14, 14);
+      ctx.restore();
+      // Left-front face (lid + base): lid front (42,14,14,5), base front (42,33,14,10)
+      ctx.save();
+      ctx.transform(1.14, 0.57, 0, 1.14, 8, 14);
+      drawFlipped(42, 14, 14, 5, 0, 0, 14, 5, true);
+      drawFlipped(42, 33, 14, 10, 0, 5, 14, 10, true);
+      ctx.drawImage(img, 1, 1, 2, 4, 6, 3, 2, 4); // latch
+      ctx.fillStyle = 'rgba(0,0,0,0.06)';
+      ctx.fillRect(0, 0, 14, 15);
+      ctx.restore();
+      // Right side face (lid + base): lid side (0,14,14,5), base side (0,33,14,10)
+      ctx.save();
+      ctx.transform(1.14, -0.57, 0, 1.14, 24, 22);
+      drawFlipped(0, 14, 14, 5, 0, 0, 14, 5, true);
+      drawFlipped(0, 33, 14, 10, 0, 5, 14, 10, true);
+      ctx.fillStyle = 'rgba(0,0,0,0.26)';
+      ctx.fillRect(0, 0, 14, 15);
+      ctx.restore();
+      const dataUrl = canvas.toDataURL('image/png');
+      thumbCache.set(baseId, dataUrl);
+      return dataUrl;
+    }
+    if (!isRealEntityFailed(rel)) {
+      ensureRealEntityLoaded(rel, () => thumbCache.delete(baseId));
+      return null;
+    }
+  }
+
+  // Authentic entity-skin thumbnails for all mob & player heads/skulls
+  const headSkinMap: Record<string, { path: string; size: number; front: [number, number, number, number]; top: [number, number, number, number]; side: [number, number, number, number]; hatFront?: [number, number, number, number]; hatTop?: [number, number, number, number]; hatSide?: [number, number, number, number]; snout?: [number, number, number, number] }> = {
+    skeleton_skull: { path: 'skeleton/skeleton.png', size: 8, front: [8, 8, 8, 8], top: [8, 0, 8, 8], side: [16, 8, 8, 8] },
+    wither_skeleton_skull: { path: 'skeleton/wither_skeleton.png', size: 8, front: [8, 8, 8, 8], top: [8, 0, 8, 8], side: [16, 8, 8, 8] },
+    zombie_head: { path: 'zombie/zombie.png', size: 8, front: [8, 8, 8, 8], top: [8, 0, 8, 8], side: [16, 8, 8, 8] },
+    creeper_head: { path: 'creeper/creeper.png', size: 8, front: [8, 8, 8, 8], top: [8, 0, 8, 8], side: [16, 8, 8, 8] },
+    piglin_head: { path: 'piglin/piglin.png', size: 8, front: [8, 8, 8, 8], top: [8, 0, 8, 8], side: [16, 8, 8, 8], snout: [31, 1, 4, 4] },
+    player_head: { path: 'player/wide/steve.png', size: 8, front: [8, 8, 8, 8], top: [8, 0, 8, 8], side: [16, 8, 8, 8], hatFront: [40, 8, 8, 8], hatTop: [40, 0, 8, 8], hatSide: [48, 8, 8, 8] },
+    dragon_head: { path: 'enderdragon/dragon.png', size: 16, front: [128, 46, 16, 16], top: [128, 30, 16, 16], side: [144, 46, 16, 16] },
+  };
+  const headSpec = headSkinMap[shortId];
+  if (headSpec) {
+    const img = getRealEntityImage(headSpec.path);
+    if (img) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 48;
+      canvas.height = 48;
+      const ctx = canvas.getContext('2d')!;
+      ctx.imageSmoothingEnabled = false;
+      const sc = 14 / headSpec.size;
+      // Top
+      ctx.save();
+      ctx.transform(sc, sc * 0.5, -sc, sc * 0.5, 24, 12);
+      ctx.drawImage(img, ...headSpec.top, 0, 0, headSpec.size, headSpec.size);
+      if (headSpec.hatTop) ctx.drawImage(img, ...headSpec.hatTop, 0, 0, headSpec.size, headSpec.size);
+      ctx.fillStyle = 'rgba(255,255,255,0.08)';
+      ctx.fillRect(0, 0, headSpec.size, headSpec.size);
+      ctx.restore();
+      // Left (front face)
+      ctx.save();
+      ctx.transform(sc, sc * 0.5, 0, sc * 1.15, 10, 19);
+      ctx.drawImage(img, ...headSpec.front, 0, 0, headSpec.size, headSpec.size);
+      if (headSpec.hatFront) ctx.drawImage(img, ...headSpec.hatFront, 0, 0, headSpec.size, headSpec.size);
+      if (headSpec.snout) ctx.drawImage(img, ...headSpec.snout, 2, 4, 4, 4);
+      ctx.restore();
+      // Right (side)
+      ctx.save();
+      ctx.transform(sc, -sc * 0.5, 0, sc * 1.15, 24, 26);
+      ctx.drawImage(img, ...headSpec.side, 0, 0, headSpec.size, headSpec.size);
+      if (headSpec.hatSide) ctx.drawImage(img, ...headSpec.hatSide, 0, 0, headSpec.size, headSpec.size);
+      ctx.fillStyle = 'rgba(0,0,0,0.26)';
+      ctx.fillRect(0, 0, headSpec.size, headSpec.size);
+      ctx.restore();
+      const dataUrl = canvas.toDataURL('image/png');
+      thumbCache.set(baseId, dataUrl);
+      return dataUrl;
+    }
+    if (!isRealEntityFailed(headSpec.path)) {
+      ensureRealEntityLoaded(headSpec.path, () => thumbCache.delete(baseId));
+      return null;
+    }
+  }
+
+  // Authentic decorated_pot thumbnail using official entity sheets
+  if (shortId === 'decorated_pot') {
+    const baseImg = getRealEntityImage('decorated_pot/decorated_pot_base.png');
+    const sideImg = getRealEntityImage('decorated_pot/decorated_pot_side.png');
+    if (baseImg && sideImg) {
+      const canvas = document.createElement('canvas');
+      canvas.width = 48;
+      canvas.height = 48;
+      const ctx = canvas.getContext('2d')!;
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(sideImg, 1, 0, 14, 16, 10, 14, 28, 28);
+      ctx.drawImage(baseImg, 6, 17, 6, 3, 18, 9, 12, 6);
+      ctx.drawImage(baseImg, 0, 0, 8, 3, 15, 6, 18, 5);
+      const dataUrl = canvas.toDataURL('image/png');
+      thumbCache.set(baseId, dataUrl);
+      return dataUrl;
+    }
+    if (!isRealEntityFailed('decorated_pot/decorated_pot_base.png')) {
+      ensureRealEntityLoaded('decorated_pot/decorated_pot_base.png', () => thumbCache.delete(baseId));
+    }
+    if (!isRealEntityFailed('decorated_pot/decorated_pot_side.png')) {
+      ensureRealEntityLoaded('decorated_pot/decorated_pot_side.png', () => thumbCache.delete(baseId));
+    }
+    if (!isRealEntityFailed('decorated_pot/decorated_pot_base.png') && !isRealEntityFailed('decorated_pot/decorated_pot_side.png')) {
+      return null;
+    }
+  }
 
   // Doors use paired 16x32 authentic door PNGs
   if (shape === 'door') {
@@ -4093,6 +4975,7 @@ export function getBlockThumbnail(rawId: string): string | null {
       shape === 'sign' ||
       shape === 'hanging_sign' ||
       shape === 'flower_pot' ||
+      shape === 'redstone_wire' ||
       shortId === 'brewing_stand' ||
       shortId === 'tripwire_hook' ||
       shortId === 'tripwire' ||
@@ -4136,6 +5019,10 @@ export function getBlockThumbnail(rawId: string): string | null {
     } else if (shape === 'chain') {
       // Exact cropped [0,0,3,16] vertical chain strip
       ctx.drawImage(sideC, 0, 0, 3, 16, 18, 4, 12, 40);
+    } else if (shortId === 'lightning_rod') {
+      // Exact cropped head [0,0,4,4] and shaft [0,4,2,12] from template_lightning_rod.json
+      ctx.drawImage(sideC, 0, 0, 4, 4, 17, 6, 14, 12);
+      ctx.drawImage(sideC, 0, 4, 2, 12, 20, 18, 8, 24);
     } else if (shortId === 'sea_pickle') {
       // Exact cropped [4,5,8,11] body + [1,0,3,5] top nub
       ctx.drawImage(sideC, 1, 0, 2, 5, 21, 7, 6, 12);
@@ -4187,12 +5074,14 @@ export function getBlockThumbnail(rawId: string): string | null {
       }
     } else if (shortId === 'enchanting_table' || shortId === 'end_portal_frame') {
       const hScale = shortId === 'enchanting_table' ? 0.94 : 1.02;
+      const cropY = shortId === 'enchanting_table' ? 4 : 3;
+      const cropH = shortId === 'enchanting_table' ? 12 : 13;
       const t = topC ?? sideC;
       const yTop = shortId === 'enchanting_table' ? 10 : 8;
       ctx.save(); ctx.transform(1.125, 0.5625, -1.125, 0.5625, 24, yTop); ctx.drawImage(t, 0, 0, 16, 16, 0, 0, 16, 16); ctx.restore();
-      ctx.save(); ctx.transform(1.125, 0.5625, 0, hScale, 6, yTop + 9); ctx.drawImage(sideC, 0, 4, 16, 12, 0, 0, 16, 16);
+      ctx.save(); ctx.transform(1.125, 0.5625, 0, hScale, 6, yTop + 9); ctx.drawImage(sideC, 0, cropY, 16, cropH, 0, 0, 16, 16);
       ctx.fillStyle = 'rgba(0,0,0,0.12)'; ctx.fillRect(0, 0, 16, 16); ctx.restore();
-      ctx.save(); ctx.transform(1.125, -0.5625, 0, hScale, 24, yTop + 18); ctx.drawImage(sideC, 0, 4, 16, 12, 0, 0, 16, 16);
+      ctx.save(); ctx.transform(1.125, -0.5625, 0, hScale, 24, yTop + 18); ctx.drawImage(sideC, 0, cropY, 16, cropH, 0, 0, 16, 16);
       ctx.fillStyle = 'rgba(0,0,0,0.28)'; ctx.fillRect(0, 0, 16, 16); ctx.restore();
     } else if (shortId === 'daylight_detector' || shortId === 'daylight_detector_inverted') {
       const t = topC ?? sideC;
@@ -4220,6 +5109,24 @@ export function getBlockThumbnail(rawId: string): string | null {
       ctx.drawImage(sideC, 8, 8, 32, 32);
       ctx.fillStyle = '#3b2410'; ctx.fillRect(12, 10, 24, 10);
       ctx.strokeStyle = '#6f4b25'; ctx.lineWidth = 3; ctx.strokeRect(10, 9, 28, 12);
+    } else if (shape === 'campfire') {
+      const fireName = shortId === 'soul_campfire' ? 'soul_campfire_fire' : 'campfire_fire';
+      registerNamedThumbDep('campfire_log', baseId);
+      registerNamedThumbDep(fireName, baseId);
+      const logReady = isNamedRealTexReady('campfire_log') || isNamedRealTexFailed('campfire_log');
+      const fireReady = isNamedRealTexReady(fireName) || isNamedRealTexFailed(fireName);
+      if (!logReady || !fireReady) {
+        if (!logReady) ensureNamedRealTex('campfire_log');
+        if (!fireReady) ensureNamedRealTex(fireName);
+        return null;
+      }
+      const logC = getRealTexCanvas('campfire_log');
+      const fireC = getRealTexCanvas(fireName);
+      if (fireC) ctx.drawImage(fireC, 0, 0, 16, 16, 8, 4, 32, 32);
+      if (logC) {
+        ctx.drawImage(logC, 0, 0, 16, 4, 6, 30, 36, 10);
+        ctx.drawImage(logC, 0, 4, 16, 4, 10, 24, 28, 9);
+      }
     } else if (shape === 'cauldron') {
       const col = def.variantColor ?? '#404045';
       ctx.drawImage(sideC, 8, 10, 32, 30);
@@ -4320,6 +5227,8 @@ export function getBlockThumbnail(rawId: string): string | null {
       ctx.drawImage(sideC, 8, 8, 32, 34); ctx.restore();
       ctx.save(); ctx.beginPath(); ctx.rect(8, 10, 32, 5); ctx.clip();
       ctx.drawImage(t, 8, 10, 32, 12); ctx.restore();
+    } else if (shortId === 'piston' || shortId === 'sticky_piston') {
+      drawIsoCube(ctx, frontC ?? sideC, sideC, sideC);
     } else if (shortId === 'dried_ghast' || shape === 'cube' || shape === 'head') {
       drawIsoCube(ctx, topC ?? sideC, frontC ?? sideC, sideC);
     } else {
@@ -4351,7 +5260,8 @@ export function getBlockThumbnail(rawId: string): string | null {
     if (def.frontPattern) keysToCheck.push(def.frontPattern);
     let pending = false;
     for (const k of keysToCheck) {
-      if (getRealTexName(k) && !isRealTexReady(k)) {
+      const realName = getRealTexName(k);
+      if (realName && !isRealTexReady(k) && !isNamedRealTexFailed(realName)) {
         ensureRealTexLoaded(k, () => upgradeCachedCanvas(k));
         pending = true;
       }
@@ -4378,12 +5288,44 @@ export function getBlockThumbnail(rawId: string): string | null {
     ctx.fillStyle = '#ef2318'; ctx.fillRect(21, 10, 6, 28); ctx.fillRect(10, 21, 28, 6);
   } else if (shape === 'bed') {
     const color = def.variantColor ?? '#b52822';
-    ctx.fillStyle = '#6f552f'; ctx.fillRect(7, 13, 34, 18);
-    ctx.fillStyle = color; ctx.fillRect(7, 22, 34, 11);
-    ctx.fillStyle = shade(color, 22); ctx.fillRect(7, 20, 34, 4);
-    ctx.fillStyle = '#f8fafc'; ctx.fillRect(9, 17, 14, 7);
-    ctx.fillStyle = '#cbd5e1'; ctx.fillRect(9, 22, 14, 2);
-    ctx.fillStyle = '#8b683b'; ctx.fillRect(6, 31, 36, 4); ctx.fillRect(7, 35, 5, 6); ctx.fillRect(36, 35, 5, 6);
+    const dyeName = shortId === 'bed' ? 'red' : shortId.replace(/_bed$/, '').replace(/^silver$/, 'light_gray');
+    const woolTex = `${dyeName}_wool`;
+    registerNamedThumbDep(woolTex, baseId);
+    registerNamedThumbDep('white_wool', baseId);
+    registerNamedThumbDep('oak_planks', baseId);
+    const woolReady = isNamedRealTexReady(woolTex) || isNamedRealTexFailed(woolTex);
+    const whiteReady = isNamedRealTexReady('white_wool') || isNamedRealTexFailed('white_wool');
+    const oakReady = isNamedRealTexReady('oak_planks') || isNamedRealTexFailed('oak_planks');
+    if (!woolReady || !whiteReady || !oakReady) {
+      if (!woolReady) ensureNamedRealTex(woolTex);
+      if (!whiteReady) ensureNamedRealTex('white_wool');
+      if (!oakReady) ensureNamedRealTex('oak_planks');
+      return null;
+    }
+    const woolC = getRealTexCanvas(woolTex);
+    const whiteC = getRealTexCanvas('white_wool');
+    const oakC = getRealTexCanvas('oak_planks');
+    if (oakC) {
+      ctx.save(); ctx.beginPath(); ctx.rect(6, 30, 36, 4); ctx.rect(7, 34, 5, 6); ctx.rect(36, 34, 5, 6); ctx.clip();
+      ctx.drawImage(oakC, 6, 16, 36, 26); ctx.restore();
+    } else {
+      ctx.fillStyle = '#8b683b'; ctx.fillRect(6, 30, 36, 4); ctx.fillRect(7, 34, 5, 6); ctx.fillRect(36, 34, 5, 6);
+    }
+    if (woolC) {
+      ctx.save(); ctx.beginPath(); ctx.rect(18, 20, 23, 11); ctx.clip();
+      ctx.drawImage(woolC, 12, 16, 32, 20); ctx.restore();
+      ctx.fillStyle = 'rgba(255,255,255,0.12)'; ctx.fillRect(18, 20, 23, 3);
+    } else {
+      ctx.fillStyle = color; ctx.fillRect(18, 20, 23, 11);
+    }
+    if (whiteC) {
+      ctx.save(); ctx.beginPath(); ctx.rect(7, 17, 12, 14); ctx.clip();
+      ctx.drawImage(whiteC, 6, 16, 20, 20); ctx.restore();
+      ctx.fillStyle = 'rgba(0,0,0,0.08)'; ctx.fillRect(7, 25, 12, 6);
+    } else {
+      ctx.fillStyle = '#f8fafc'; ctx.fillRect(7, 17, 12, 14);
+    }
+    ctx.strokeStyle = 'rgba(15,23,42,0.45)'; ctx.lineWidth = 1.5; ctx.strokeRect(7, 17, 34, 14);
   } else if (shape === 'chest') {
     if (shortId === 'ender_chest') {
       ctx.fillStyle = '#0b1414'; ctx.fillRect(8, 11, 32, 28);
@@ -4478,11 +5420,42 @@ export function getBlockThumbnail(rawId: string): string | null {
       ctx.fillStyle = '#b46e55'; ctx.fillRect(16, 7, 16, 4);
       ctx.strokeStyle = 'rgba(15,23,42,0.45)'; ctx.lineWidth = 1.5; ctx.strokeRect(11, 14, 26, 26);
     } else if (shortId.includes('copper_golem_statue')) {
-      const col = shortId.includes('oxidized') ? '#52a38a' : shortId.includes('weathered') ? '#6b9d83' : shortId.includes('exposed') ? '#a17d67' : '#c06b4f';
-      ctx.fillStyle = shade(col, -20); ctx.fillRect(15, 29, 18, 12);
-      ctx.fillStyle = col; ctx.fillRect(14, 15, 20, 15);
-      ctx.fillStyle = shade(col, 14); ctx.fillRect(10, 20, 5, 13); ctx.fillRect(33, 20, 5, 13);
-      ctx.fillStyle = col; ctx.fillRect(21, 8, 6, 8);
+      const texName = shortId.includes('oxidized')
+        ? 'oxidized_copper'
+        : shortId.includes('weathered')
+        ? 'weathered_copper'
+        : shortId.includes('exposed')
+        ? 'exposed_copper'
+        : 'copper_block';
+      registerNamedThumbDep(texName, baseId);
+      const ready = isNamedRealTexReady(texName) || isNamedRealTexFailed(texName);
+      if (!ready) {
+        ensureNamedRealTex(texName);
+        return null;
+      }
+      const texC = getRealTexCanvas(texName);
+      if (texC) {
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(15, 29, 18, 12);
+        ctx.rect(14, 15, 20, 15);
+        ctx.rect(10, 20, 5, 13);
+        ctx.rect(33, 20, 5, 13);
+        ctx.rect(21, 8, 6, 8);
+        ctx.clip();
+        ctx.drawImage(texC, 8, 8, 34, 34);
+        ctx.restore();
+        ctx.strokeStyle = 'rgba(15,23,42,0.45)';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(14, 15, 20, 15);
+        ctx.strokeRect(15, 29, 18, 12);
+      } else {
+        const col = shortId.includes('oxidized') ? '#52a38a' : shortId.includes('weathered') ? '#6b9d83' : shortId.includes('exposed') ? '#a17d67' : '#c06b4f';
+        ctx.fillStyle = shade(col, -20); ctx.fillRect(15, 29, 18, 12);
+        ctx.fillStyle = col; ctx.fillRect(14, 15, 20, 15);
+        ctx.fillStyle = shade(col, 14); ctx.fillRect(10, 20, 5, 13); ctx.fillRect(33, 20, 5, 13);
+        ctx.fillStyle = col; ctx.fillRect(21, 8, 6, 8);
+      }
     } else {
       const c = getCanvasForPattern(def.sidePattern);
       ctx.drawImage(c, 10, 10, 28, 28);

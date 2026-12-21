@@ -23,6 +23,7 @@ import { CodePanel } from './CodePanel';
 import { CreateNewModal } from './CreateNewModal';
 import { ProjectsModal } from './ProjectsModal';
 import {
+  BLOCK_MAP,
   facingToBedOffset,
   formatBlockSpec,
   isAxisRotatableId,
@@ -31,6 +32,8 @@ import {
   parseBlockSpec,
   rotateBlockSpecCW,
   type BlockFacing,
+  type BlockVertical,
+  type BlockWallMount,
 } from '../lib/blocks';
 import {
   deleteLocalProject,
@@ -109,6 +112,8 @@ export function BuilderWorkspace({
 
   const [selectedBlockId, setSelectedBlockId] = useState<string>(DEFAULT_BLOCK_ID);
   const [facing, setFacing] = useState<BlockFacing>('north');
+  const [manualVertical, setManualVertical] = useState<BlockVertical>('none');
+  const [manualWall, setManualWall] = useState<BlockWallMount>('floor');
   const [autoFace, setAutoFace] = useState<boolean>(true);
   const [mode, setMode] = useState<BuilderMode>('place');
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
@@ -154,24 +159,138 @@ export function BuilderWorkspace({
 
   const rotateFacing = useCallback(() => {
     setAutoFace(false);
+    const selDef = BLOCK_MAP.get(selectedBlockId);
+    const isLever = selectedBlockId === 'minecraft:lever';
+    const isHopper = selectedBlockId === 'minecraft:hopper';
+    const isVerticalBlock = Boolean(selDef?.verticalRotatable);
+
+    if (isLever) {
+      const isEW = facing === 'east' || facing === 'west';
+      if (manualWall === 'floor') {
+        if (!isEW) {
+          setFacing('east');
+          showToast('Manual lever: FLOOR (E-W)');
+        } else {
+          setManualWall('north');
+          setFacing('north');
+          showToast('Manual lever: WALL NORTH');
+        }
+        return;
+      }
+      if (manualWall === 'ceiling') {
+        if (!isEW) {
+          setFacing('east');
+          showToast('Manual lever: CEILING (E-W)');
+        } else {
+          setManualWall('floor');
+          setFacing('north');
+          showToast('Manual lever: FLOOR (N-S)');
+        }
+        return;
+      }
+      const wIdx = FACING_ORDER.indexOf(manualWall);
+      if (wIdx < 3) {
+        const nextW = FACING_ORDER[wIdx + 1];
+        setManualWall(nextW);
+        showToast(`Manual lever: WALL ${nextW.toUpperCase()}`);
+      } else {
+        setManualWall('ceiling');
+        setFacing('north');
+        showToast('Manual lever: CEILING (N-S)');
+      }
+      return;
+    }
+
+    if (selDef?.wallMountable) {
+      if (manualWall === 'floor') {
+        setManualWall('north');
+        showToast('Manual mount: NORTH');
+        return;
+      }
+      if (manualWall === 'ceiling') {
+        setManualWall('floor');
+        showToast('Manual mount: FLOOR');
+        return;
+      }
+      const wIdx = FACING_ORDER.indexOf(manualWall);
+      if (wIdx < 3) {
+        const nextW = FACING_ORDER[wIdx + 1];
+        setManualWall(nextW);
+        showToast(`Manual mount: ${nextW.toUpperCase()}`);
+      } else if (selDef.ceilingMountable) {
+        setManualWall('ceiling');
+        showToast('Manual mount: CEILING');
+      } else {
+        setManualWall('floor');
+        showToast('Manual mount: FLOOR');
+      }
+      return;
+    }
+
+    if (isHopper) {
+      if (manualVertical === 'down') {
+        setManualVertical('none');
+        setFacing('north');
+        showToast('Manual direction: NORTH');
+        return;
+      }
+      if (facing === 'west') {
+        setManualVertical('down');
+        showToast('Manual direction: DOWN');
+        return;
+      }
+    }
+    if (isVerticalBlock) {
+      if (manualVertical === 'up') {
+        setManualVertical('down');
+        showToast('Manual direction: DOWN');
+        return;
+      }
+      if (manualVertical === 'down') {
+        setManualVertical('none');
+        setFacing('north');
+        showToast('Manual facing: NORTH');
+        return;
+      }
+      if (facing === 'west') {
+        setManualVertical('up');
+        showToast('Manual direction: UP');
+        return;
+      }
+    }
+    setManualVertical('none');
     setFacing((prev) => {
       const next = FACING_ORDER[(FACING_ORDER.indexOf(prev) + 1) % FACING_ORDER.length];
       showToast(`Manual facing: ${next.toUpperCase()}`);
       return next;
     });
-  }, [showToast]);
+  }, [facing, manualVertical, manualWall, selectedBlockId, showToast]);
 
   const toggleAutoFace = useCallback(() => {
     setAutoFace((prev) => {
       const next = !prev;
+      if (next) {
+        setManualVertical('none');
+        setManualWall('floor');
+      }
+      const selDef = BLOCK_MAP.get(selectedBlockId);
+      const isDir = Boolean(selDef?.verticalRotatable) || selectedBlockId === 'minecraft:hopper';
+      const dirLabel =
+        !next && selDef?.wallMountable
+          ? selectedBlockId === 'minecraft:lever' && (manualWall === 'floor' || manualWall === 'ceiling')
+            ? `${manualWall.toUpperCase()} (${facing === 'east' || facing === 'west' ? 'E-W' : 'N-S'})`
+            : manualWall.toUpperCase()
+          : !next && isDir && manualVertical !== 'none'
+          ? manualVertical.toUpperCase()
+          : facing.toUpperCase();
       showToast(
         next
           ? 'Auto-Face ON — blocks follow your camera view.'
-          : `Auto-Face OFF — locked to ${facing.toUpperCase()}.`,
+          : `Auto-Face OFF — locked to ${dirLabel}.`,
       );
       return next;
     });
-  }, [facing, showToast]);
+  }, [facing, manualVertical, manualWall, selectedBlockId, showToast]);
 
   const codeVisible = isMobile ? mobileTab === 'code' : !codeCollapsed;
   const deferredBlocks = useDeferredValue(blocks);
@@ -206,9 +325,29 @@ export function BuilderWorkspace({
   const handlePlaceBlock = useCallback(
     (x: number, y: number, z: number, ctx: PlacementContext) => {
       const key = makeBlockKey(x, y, z);
-      const wall = normalToWallMount(ctx.normal[0], ctx.normal[1], ctx.normal[2]);
-      const usedFacing = autoFace ? ctx.facing : facing;
-      const usedVertical = autoFace ? ctx.vertical : 'none';
+      const selDef = BLOCK_MAP.get(selectedBlockId);
+      const hitWall = normalToWallMount(ctx.normal[0], ctx.normal[1], ctx.normal[2]);
+      const usedWall: BlockWallMount =
+        selDef?.wallMountable && !autoFace ? manualWall : hitWall;
+      let usedFacing = autoFace ? ctx.facing : facing;
+      let usedVertical = autoFace
+        ? ctx.vertical
+        : selDef?.verticalRotatable || selectedBlockId === 'minecraft:hopper'
+        ? manualVertical
+        : 'none';
+
+      // Match real Minecraft placement for side-attached cocoa and directional hoppers
+      if (autoFace && selectedBlockId === 'minecraft:cocoa' && hitWall !== 'floor' && hitWall !== 'ceiling') {
+        usedFacing = hitWall;
+      } else if (autoFace && selectedBlockId === 'minecraft:hopper') {
+        if (hitWall === 'floor' || hitWall === 'ceiling') {
+          usedVertical = 'down';
+        } else {
+          usedVertical = 'none';
+          const opp: Record<BlockFacing, BlockFacing> = { north: 'south', south: 'north', east: 'west', west: 'east' };
+          usedFacing = opp[hitWall];
+        }
+      }
 
       if (isBedBlockId(selectedBlockId)) {
         const [dx, dz] = facingToBedOffset(usedFacing);
@@ -224,13 +363,13 @@ export function BuilderWorkspace({
         }
       }
 
-      const spec = formatBlockSpec(selectedBlockId, usedFacing, wall, ctx.half, usedVertical, ctx.axis);
+      const spec = formatBlockSpec(selectedBlockId, usedFacing, usedWall, ctx.half, usedVertical, ctx.axis);
       commitBlocks((prev) => {
         if (prev[key] === spec) return prev;
         return { ...prev, [key]: spec };
       });
     },
-    [autoFace, commitBlocks, facing, selectedBlockId, showToast],
+    [autoFace, commitBlocks, facing, manualVertical, manualWall, selectedBlockId, showToast],
   );
 
   const handleRotateBlock = useCallback(
@@ -265,6 +404,9 @@ export function BuilderWorkspace({
       const spec = parseBlockSpec(rotated);
       if (isAxisRotatableId(rotated)) {
         showToast(`Rotated axis: ${spec.axis.toUpperCase()}`);
+      } else if (spec.baseId === 'minecraft:lever' && (spec.wall === 'floor' || spec.wall === 'ceiling')) {
+        const orient = spec.facing === 'east' || spec.facing === 'west' ? 'E-W' : 'N-S';
+        showToast(`Rotated lever: ${spec.wall.toUpperCase()} (${orient})`);
       } else if (spec.wall !== 'floor') {
         showToast(`Rotated mount: ${spec.wall.toUpperCase()}`);
       } else if (spec.vertical !== 'none') {
@@ -563,6 +705,13 @@ export function BuilderWorkspace({
 
   const handleSelectBlock = useCallback((id: string) => {
     setSelectedBlockId(id);
+    const nextDef = BLOCK_MAP.get(id);
+    if (id === 'minecraft:hopper') {
+      setManualVertical('down');
+    } else if (!nextDef?.verticalRotatable) {
+      setManualVertical('none');
+    }
+    setManualWall('floor');
     if (modeRef.current === 'delete' || modeRef.current === 'paste') {
       setMode('place');
     }
@@ -869,13 +1018,35 @@ export function BuilderWorkspace({
               title={
                 selectedKeys.length > 0
                   ? `Rotate ${selectedKeys.length} selected block(s) 90° (R)`
-                  : `Manual rotate facing: ${facing.toUpperCase()} (R)`
+                  : `Manual rotate facing: ${(
+                      BLOCK_MAP.get(selectedBlockId)?.wallMountable
+                        ? selectedBlockId === 'minecraft:lever' && (manualWall === 'floor' || manualWall === 'ceiling')
+                          ? `${manualWall} ${facing === 'east' || facing === 'west' ? 'E-W' : 'N-S'}`
+                          : manualWall
+                        : (BLOCK_MAP.get(selectedBlockId)?.verticalRotatable ||
+                            selectedBlockId === 'minecraft:hopper') &&
+                          manualVertical !== 'none'
+                        ? manualVertical
+                        : facing
+                    ).toUpperCase()} (R)`
               }
               className="flex cursor-pointer items-center gap-1 rounded-lg border border-purple-500/50 bg-purple-500/15 px-2 py-1.5 text-xs font-semibold text-purple-200 whitespace-nowrap hover:bg-purple-500/25"
             >
               <RotateCw className="h-3.5 w-3.5 text-purple-300" />
               <span className="hidden lg:inline capitalize">
-                {selectedKeys.length > 0 ? `Rotate (${selectedKeys.length})` : autoFace ? 'Turn' : facing}
+                {selectedKeys.length > 0
+                  ? `Rotate (${selectedKeys.length})`
+                  : autoFace
+                  ? 'Turn'
+                  : BLOCK_MAP.get(selectedBlockId)?.wallMountable
+                  ? selectedBlockId === 'minecraft:lever' && (manualWall === 'floor' || manualWall === 'ceiling')
+                    ? `${manualWall} ${facing === 'east' || facing === 'west' ? 'E-W' : 'N-S'}`
+                    : manualWall
+                  : (BLOCK_MAP.get(selectedBlockId)?.verticalRotatable ||
+                      selectedBlockId === 'minecraft:hopper') &&
+                    manualVertical !== 'none'
+                  ? manualVertical
+                  : facing}
               </span>
             </button>
           </div>
@@ -1001,6 +1172,8 @@ export function BuilderWorkspace({
                   blocks={blocks}
                   selectedBlockId={selectedBlockId}
                   facing={facing}
+                  manualVertical={manualVertical}
+                  manualWall={manualWall}
                   autoFace={autoFace}
                   mode={mode}
                   selectedKeys={selectedKeys}
@@ -1109,6 +1282,8 @@ export function BuilderWorkspace({
                 blocks={blocks}
                 selectedBlockId={selectedBlockId}
                 facing={facing}
+                manualVertical={manualVertical}
+                manualWall={manualWall}
                 autoFace={autoFace}
                 mode={mode}
                 selectedKeys={selectedKeys}

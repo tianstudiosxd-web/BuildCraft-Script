@@ -387,7 +387,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
       add({ id: `minecraft:${pfx}cut_copper_slab`, name: `${nm}Cut Copper Slab`, category: 'Slabs', shape: 'slab', topPattern: cut, sidePattern: cut, accentColor: st.base, roughness: st.rough, metalness: st.metal });
       add({ id: `minecraft:${pfx}chiseled_copper`, name: `${nm}Chiseled Copper`, category: 'Minerals', topPattern: chi, sidePattern: chi, accentColor: st.base, roughness: st.rough, metalness: st.metal });
       add({ id: `minecraft:${pfx}copper_grate`, name: `${nm}Copper Grate`, category: 'Minerals', transparent: true, topPattern: grt, sidePattern: grt, accentColor: st.base, roughness: st.rough, metalness: st.metal });
-      add({ id: `minecraft:${pfx}copper_bulb`, name: `${nm}Copper Bulb`, category: 'Glass & Light', emissive: true, emissiveColor: '#ffc864', topPattern: blb, sidePattern: blb, accentColor: st.base, roughness: st.rough, metalness: st.metal });
+      add({ id: `minecraft:${pfx}copper_bulb`, name: `${nm}Copper Bulb`, category: 'Glass & Light', topPattern: blb, sidePattern: blb, accentColor: st.base, roughness: st.rough, metalness: st.metal });
       add({ id: `minecraft:${pfx}copper_door`, name: `${nm}Copper Door`, category: 'Doors', shape: 'door', rotatable: true, doorWindow: true, topPattern: dor, sidePattern: dor, accentColor: st.base, variantColor: st.dark, roughness: st.rough, metalness: st.metal });
       add({ id: `minecraft:${pfx}copper_trapdoor`, name: `${nm}Copper Trapdoor`, category: 'Doors', shape: 'trapdoor', transparent: true, topPattern: trp, sidePattern: trp, accentColor: st.base, variantColor: st.dark, roughness: st.rough, metalness: st.metal });
     }
@@ -803,7 +803,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     ['structure_void', 'Structure Void', 'Decor', 'cube', 'ex_sp_barrier', '#d948c7', false],
     ['invisible_bedrock', 'Invisible Bedrock', 'Stone', 'cube', 'bedrock', '#707070', false],
     ['camera', 'Camera Block', 'Decor', 'cube', 'iron_block', '#525259', false],
-    ['end_gateway', 'End Gateway', 'Nether & End', 'cube', ePort, '#0a0f12', true],
+    ['end_gateway', 'End Gateway', 'Nether & End', 'cube', ePort, '#0a0f12', false],
     ['frosted_ice_cracked', 'Cracked Frosted Ice', 'Nature', 'cube', frostIce, '#b8d7ff', false],
     ['reinforced_glass', 'Hardened Glass', 'Glass & Light', 'cube', 'glass', '#d9f2fa', false],
     ['chemistry_table', 'Compound Creator', 'Decor', 'cube', 'iron_block', '#8c949e', false],
@@ -988,8 +988,8 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
       shape,
       rotatable: shape === 'sign' || shape === 'hanging_sign' || shape === 'banner' || shape === 'pane',
       transparent: shape === 'pane' || id.includes('glass') || shape === 'torch',
-      emissive: id.includes('torch') || id.includes('lantern'),
-      emissiveColor: id.includes('soul') ? '#3ce2f2' : id.includes('redstone') ? '#ff2b1c' : id.includes('copper_torch') ? '#57f2a0' : id.includes('torch') || id.includes('lantern') ? '#ffae34' : undefined,
+      emissive: !id.startsWith('potted_') && (id.includes('torch') || id.includes('lantern')),
+      emissiveColor: id.startsWith('potted_') ? undefined : id.includes('soul') ? '#3ce2f2' : id.includes('redstone') ? '#ff2b1c' : id.includes('copper_torch') ? '#57f2a0' : id.includes('torch') || id.includes('lantern') ? '#ffae34' : undefined,
       topPattern: tex,
       sidePattern: tex,
       accentColor: accent,

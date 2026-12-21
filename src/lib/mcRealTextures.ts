@@ -2,6 +2,8 @@
 // Every entry in REAL_TEX_MAP has been verified against the real 26.3 asset tree (zero 404s).
 
 const MC_TEX_BASE = 'https://assets.mcasset.cloud/26.3/assets/minecraft/textures/block/';
+const MC_ENTITY_BASE = 'https://assets.mcasset.cloud/26.3/assets/minecraft/textures/entity/';
+const MC_ITEM_BASE = 'https://assets.mcasset.cloud/26.3/assets/minecraft/textures/item/';
 
 export const REAL_TEX_MAP: Record<string, string> = {
   "acacia_planks": "acacia_planks",
@@ -379,7 +381,7 @@ export const REAL_TEX_MAP: Record<string, string> = {
   "ex_resin_clump": "resin_clump",
   "ex_rooted_dirt": "rooted_dirt",
   "ex_sapling_acacia": "acacia_sapling",
-  "ex_sapling_bamboo": "mangrove_propagule",
+  "ex_sapling_bamboo": "bamboo_stage0",
   "ex_sapling_birch": "birch_sapling",
   "ex_sapling_cherry": "cherry_sapling",
   "ex_sapling_crimson": "crimson_fungus",
@@ -487,7 +489,6 @@ export const REAL_TEX_MAP: Record<string, string> = {
   "ex_sp_detector_rail": "detector_rail",
   "ex_sp_enchanting_side": "enchanting_table_side",
   "ex_sp_enchanting_top": "enchanting_table_top",
-  "ex_sp_ender_chest_front": "obsidian",
   "ex_sp_fletching_top": "fletching_table_top",
   "ex_sp_grindstone": "grindstone_side",
   "ex_sp_jigsaw": "jigsaw_side",
@@ -499,8 +500,8 @@ export const REAL_TEX_MAP: Record<string, string> = {
   "ex_sp_powered_rail": "powered_rail",
   "ex_sp_rail": "rail",
   "ex_sp_repeating_command_block": "repeating_command_block_side",
-  "ex_sp_respawn_anchor_side": "respawn_anchor_side4",
-  "ex_sp_respawn_anchor_top": "respawn_anchor_top",
+  "ex_sp_respawn_anchor_side": "respawn_anchor_side0",
+  "ex_sp_respawn_anchor_top": "respawn_anchor_top_off",
   "ex_sp_scaffolding_side": "scaffolding_side",
   "ex_sp_scaffolding_top": "scaffolding_top",
   "ex_sp_smithing_top": "smithing_table_top",
@@ -689,12 +690,14 @@ const BIOME_TINTS: Record<string, string> = {
   leaf_litter: '#a37544',
   melon_stem: '#77ab2f',
   pumpkin_stem: '#77ab2f',
+  redstone_dust_dot: '#d91a0d',
 };
 
 export interface BlockRealFaces {
   top?: string;
   side?: string;
   front?: string;
+  back?: string;
   bottom?: string;
 }
 
@@ -745,9 +748,14 @@ for (const wood of WOOD_TYPES) {
   DYNAMIC_BLOCK_REAL_TEX_MAP[`${wood}_wall_hanging_sign`] = { side: `${wood}_planks`, top: `${wood}_planks`, bottom: `${wood}_planks` };
 }
 
-// All 16 stained glass panes use their own glass face + *_pane_top.png edge
+// All 16 stained glass panes (and hardened variants) use their own glass face + *_pane_top.png edge
 for (const dye of DYE_COLORS) {
   DYNAMIC_BLOCK_REAL_TEX_MAP[`${dye}_stained_glass_pane`] = {
+    side: `${dye}_stained_glass`,
+    top: `${dye}_stained_glass_pane_top`,
+    bottom: `${dye}_stained_glass_pane_top`,
+  };
+  DYNAMIC_BLOCK_REAL_TEX_MAP[`hard_${dye}_stained_glass_pane`] = {
     side: `${dye}_stained_glass`,
     top: `${dye}_stained_glass_pane_top`,
     bottom: `${dye}_stained_glass_pane_top`,
@@ -761,6 +769,7 @@ export const BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {
 
   // Glass pane
   glass_pane: { side: 'glass', top: 'glass_pane_top', bottom: 'glass_pane_top' },
+  hard_glass_pane: { side: 'glass', top: 'glass_pane_top', bottom: 'glass_pane_top' },
 
   // Uncolored candle
   candle: { side: 'candle', top: 'candle' },
@@ -775,19 +784,25 @@ export const BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {
   cactus_flower: { side: 'cactus_flower', top: 'cactus_flower' },
   pink_petals: { side: 'pink_petals', top: 'pink_petals' },
   pale_moss_carpet: { side: 'pale_moss_carpet', top: 'pale_moss_carpet', bottom: 'pale_moss_carpet' },
+  pale_hanging_moss: { side: 'pale_hanging_moss', top: 'pale_hanging_moss' },
   azalea: { side: 'azalea_side', top: 'azalea_top', bottom: 'azalea_plant' },
   flowering_azalea: { side: 'flowering_azalea_side', top: 'flowering_azalea_top', bottom: 'azalea_plant' },
+  cactus: { side: 'cactus_side', top: 'cactus_top', bottom: 'cactus_bottom' },
+  mangrove_roots: { side: 'mangrove_roots_side', top: 'mangrove_roots_top', bottom: 'mangrove_roots_top' },
+  muddy_mangrove_roots: { side: 'muddy_mangrove_roots_side', top: 'muddy_mangrove_roots_top', bottom: 'muddy_mangrove_roots_top' },
   melon_stem: { side: 'melon_stem', top: 'melon_stem' },
   pumpkin_stem: { side: 'pumpkin_stem', top: 'pumpkin_stem' },
   torchflower_crop: { side: 'torchflower_crop_stage1', top: 'torchflower_crop_stage1' },
   kelp_plant: { side: 'kelp_plant', top: 'kelp_plant' },
   tall_seagrass: { side: 'tall_seagrass_top', top: 'tall_seagrass_top' },
   big_dripleaf_stem: { side: 'big_dripleaf_stem', top: 'big_dripleaf_stem' },
-  chorus_flower_dead: { side: 'chorus_flower_dead', top: 'chorus_flower_dead', bottom: 'chorus_flower_dead' },
-  cave_vines: { side: 'cave_vines_plant', top: 'cave_vines_plant' },
+  chorus_flower: { side: 'chorus_flower', top: 'chorus_flower', bottom: 'chorus_plant' },
+  chorus_flower_dead: { side: 'chorus_flower_dead', top: 'chorus_flower_dead', bottom: 'chorus_plant' },
+  cave_vines: { side: 'cave_vines', top: 'cave_vines' },
   cave_vines_body_with_berries: { side: 'cave_vines_plant_lit', top: 'cave_vines_plant_lit' },
   cave_vines_head_with_berries: { side: 'cave_vines_lit', top: 'cave_vines_lit' },
   cocoa: { side: 'cocoa_stage2', top: 'cocoa_stage2' },
+  flowing_water: { side: 'water_flow', top: 'water_flow', bottom: 'water_flow' },
 
   // Amethyst buds & cluster (distinct stages)
   small_amethyst_bud: { side: 'small_amethyst_bud', top: 'small_amethyst_bud' },
@@ -821,6 +836,7 @@ export const BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {
   oxidized_copper_chain: { side: 'oxidized_copper_chain', top: 'oxidized_copper_chain' },
 
   copper_torch: { side: 'copper_torch', top: 'copper_torch' },
+  lightning_rod: { side: 'lightning_rod', top: 'lightning_rod' },
 
   // Regular torches & lanterns
   torch: { side: 'torch', top: 'torch' },
@@ -844,24 +860,86 @@ export const BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {
   powered_comparator: { side: 'comparator_on', top: 'comparator_on' },
 
   // Sculk family
+  sculk_catalyst: { side: 'sculk_catalyst_side', top: 'sculk_catalyst_top', bottom: 'sculk_catalyst_bottom' },
   sculk_vein: { side: 'sculk_vein', top: 'sculk_vein' },
   sculk_sensor: { side: 'sculk_sensor_side', top: 'sculk_sensor_top', bottom: 'sculk_sensor_bottom' },
   calibrated_sculk_sensor: { side: 'calibrated_sculk_sensor_input_side', top: 'calibrated_sculk_sensor_top', bottom: 'sculk_sensor_bottom' },
   sculk_shrieker: { side: 'sculk_shrieker_side', top: 'sculk_shrieker_top', bottom: 'sculk_shrieker_bottom' },
 
+  // Authentic per-face Stone / Quartz / Sandstone / Froglight / Column / Redstone blocks
+  blackstone: { side: 'blackstone', top: 'blackstone_top', bottom: 'blackstone_top' },
+  blackstone_slab: { side: 'blackstone', top: 'blackstone_top', bottom: 'blackstone_top' },
+  blackstone_stairs: { side: 'blackstone', top: 'blackstone_top', bottom: 'blackstone_top' },
+  double_blackstone_slab: { side: 'blackstone', top: 'blackstone_top', bottom: 'blackstone_top' },
+  deepslate: { side: 'deepslate', top: 'deepslate_top', bottom: 'deepslate_top' },
+  reinforced_deepslate: { side: 'reinforced_deepslate_side', top: 'reinforced_deepslate_top', bottom: 'reinforced_deepslate_bottom' },
+  quartz_block: { side: 'quartz_block_side', top: 'quartz_block_top', bottom: 'quartz_block_top' },
+  quartz_slab: { side: 'quartz_block_side', top: 'quartz_block_top', bottom: 'quartz_block_top' },
+  quartz_stairs: { side: 'quartz_block_side', top: 'quartz_block_top', bottom: 'quartz_block_top' },
+  double_quartz_slab: { side: 'quartz_block_side', top: 'quartz_block_top', bottom: 'quartz_block_top' },
+  quartz_pillar: { side: 'quartz_pillar_side', top: 'quartz_pillar_top', bottom: 'quartz_pillar_top' },
+  chiseled_quartz_block: { side: 'chiseled_quartz_block', top: 'chiseled_quartz_block_top', bottom: 'chiseled_quartz_block_top' },
+  smooth_quartz: { side: 'quartz_block_bottom', top: 'quartz_block_bottom', bottom: 'quartz_block_bottom' },
+  smooth_quartz_slab: { side: 'quartz_block_bottom', top: 'quartz_block_bottom', bottom: 'quartz_block_bottom' },
+  smooth_quartz_stairs: { side: 'quartz_block_bottom', top: 'quartz_block_bottom', bottom: 'quartz_block_bottom' },
+  sandstone: { side: 'sandstone', top: 'sandstone_top', bottom: 'sandstone_bottom' },
+  sandstone_slab: { side: 'sandstone', top: 'sandstone_top', bottom: 'sandstone_bottom' },
+  sandstone_stairs: { side: 'sandstone', top: 'sandstone_top', bottom: 'sandstone_bottom' },
+  double_sandstone_slab: { side: 'sandstone', top: 'sandstone_top', bottom: 'sandstone_bottom' },
+  chiseled_sandstone: { side: 'chiseled_sandstone', top: 'sandstone_top', bottom: 'sandstone_top' },
+  cut_sandstone: { side: 'cut_sandstone', top: 'sandstone_top', bottom: 'sandstone_top' },
+  cut_sandstone_slab: { side: 'cut_sandstone', top: 'sandstone_top', bottom: 'sandstone_top' },
+  smooth_sandstone: { side: 'sandstone_top', top: 'sandstone_top', bottom: 'sandstone_top' },
+  smooth_sandstone_slab: { side: 'sandstone_top', top: 'sandstone_top', bottom: 'sandstone_top' },
+  smooth_sandstone_stairs: { side: 'sandstone_top', top: 'sandstone_top', bottom: 'sandstone_top' },
+  red_sandstone: { side: 'red_sandstone', top: 'red_sandstone_top', bottom: 'red_sandstone_bottom' },
+  red_sandstone_slab: { side: 'red_sandstone', top: 'red_sandstone_top', bottom: 'red_sandstone_bottom' },
+  red_sandstone_stairs: { side: 'red_sandstone', top: 'red_sandstone_top', bottom: 'red_sandstone_bottom' },
+  double_red_sandstone_slab: { side: 'red_sandstone', top: 'red_sandstone_top', bottom: 'red_sandstone_bottom' },
+  chiseled_red_sandstone: { side: 'chiseled_red_sandstone', top: 'red_sandstone_top', bottom: 'red_sandstone_top' },
+  cut_red_sandstone: { side: 'cut_red_sandstone', top: 'red_sandstone_top', bottom: 'red_sandstone_top' },
+  cut_red_sandstone_slab: { side: 'cut_red_sandstone', top: 'red_sandstone_top', bottom: 'red_sandstone_top' },
+  smooth_red_sandstone: { side: 'red_sandstone_top', top: 'red_sandstone_top', bottom: 'red_sandstone_top' },
+  smooth_red_sandstone_slab: { side: 'red_sandstone_top', top: 'red_sandstone_top', bottom: 'red_sandstone_top' },
+  smooth_red_sandstone_stairs: { side: 'red_sandstone_top', top: 'red_sandstone_top', bottom: 'red_sandstone_top' },
+  chiseled_tuff: { side: 'chiseled_tuff', top: 'chiseled_tuff_top', bottom: 'chiseled_tuff_top' },
+  chiseled_tuff_bricks: { side: 'chiseled_tuff_bricks', top: 'chiseled_tuff_bricks_top', bottom: 'chiseled_tuff_bricks_top' },
+  dried_kelp_block: { side: 'dried_kelp_side', top: 'dried_kelp_top', bottom: 'dried_kelp_bottom' },
+  lodestone: { side: 'lodestone_side', top: 'lodestone_top', bottom: 'lodestone_top' },
+  target: { side: 'target_side', top: 'target_top', bottom: 'target_top' },
+  creaking_heart: { side: 'creaking_heart', top: 'creaking_heart_top', bottom: 'creaking_heart_top' },
+  ochre_froglight: { side: 'ochre_froglight_side', top: 'ochre_froglight_top', bottom: 'ochre_froglight_top' },
+  verdant_froglight: { side: 'verdant_froglight_side', top: 'verdant_froglight_top', bottom: 'verdant_froglight_top' },
+  pearlescent_froglight: { side: 'pearlescent_froglight_side', top: 'pearlescent_froglight_top', bottom: 'pearlescent_froglight_top' },
+  piston: { side: 'piston_side', top: 'piston_side', bottom: 'piston_side', front: 'piston_top', back: 'piston_bottom' },
+  sticky_piston: { side: 'piston_side', top: 'piston_side', bottom: 'piston_side', front: 'piston_top_sticky', back: 'piston_bottom' },
+  observer: { side: 'observer_side', top: 'observer_top', bottom: 'observer_top', front: 'observer_front', back: 'observer_back' },
+  command_block: { side: 'command_block_side', top: 'command_block_side', bottom: 'command_block_side', front: 'command_block_front', back: 'command_block_back' },
+  repeating_command_block: { side: 'repeating_command_block_side', top: 'repeating_command_block_side', bottom: 'repeating_command_block_side', front: 'repeating_command_block_front', back: 'repeating_command_block_back' },
+  chain_command_block: { side: 'chain_command_block_side', top: 'chain_command_block_side', bottom: 'chain_command_block_side', front: 'chain_command_block_front', back: 'chain_command_block_back' },
+  jigsaw: { side: 'jigsaw_side', top: 'jigsaw_lock', bottom: 'jigsaw_side', front: 'jigsaw_top', back: 'jigsaw_bottom' },
+  trial_spawner: { side: 'trial_spawner_side_inactive', top: 'trial_spawner_top_inactive', bottom: 'trial_spawner_bottom' },
+  vault: { side: 'vault_side_off', top: 'vault_top', bottom: 'vault_bottom', front: 'vault_front_off' },
+  respawn_anchor: { side: 'respawn_anchor_side0', top: 'respawn_anchor_top_off', bottom: 'respawn_anchor_bottom' },
+
   // Workstations & multi-face blocks
+  barrel: { side: 'barrel_side', top: 'barrel_top', bottom: 'barrel_bottom' },
   lit_furnace: { side: 'furnace_side', top: 'furnace_top', bottom: 'furnace_top', front: 'furnace_front_on' },
   blast_furnace: { side: 'blast_furnace_side', top: 'blast_furnace_top', bottom: 'blast_furnace_top', front: 'blast_furnace_front' },
+  lit_blast_furnace: { side: 'blast_furnace_side', top: 'blast_furnace_top', bottom: 'blast_furnace_top', front: 'blast_furnace_front_on' },
   smoker: { side: 'smoker_side', top: 'smoker_top', bottom: 'smoker_bottom', front: 'smoker_front' },
-  fletching_table: { side: 'fletching_table_side', top: 'fletching_table_top', bottom: 'birch_planks', front: 'fletching_table_front' },
-  smithing_table: { side: 'smithing_table_side', top: 'smithing_table_top', bottom: 'smithing_table_bottom', front: 'smithing_table_front' },
+  lit_smoker: { side: 'smoker_side', top: 'smoker_top', bottom: 'smoker_bottom', front: 'smoker_front_on' },
+  crafting_table: { side: 'crafting_table_side', top: 'crafting_table_top', bottom: 'oak_planks', front: 'crafting_table_front' },
+  cartography_table: { side: 'cartography_table_side2', top: 'cartography_table_top', bottom: 'dark_oak_planks', front: 'cartography_table_side3', back: 'cartography_table_side1' },
+  fletching_table: { side: 'fletching_table_side', top: 'fletching_table_top', bottom: 'birch_planks', front: 'fletching_table_front', back: 'fletching_table_front' },
+  smithing_table: { side: 'smithing_table_side', top: 'smithing_table_top', bottom: 'smithing_table_bottom', front: 'smithing_table_front', back: 'smithing_table_front' },
   loom: { side: 'loom_side', top: 'loom_top', bottom: 'loom_bottom', front: 'loom_front' },
   lectern: { side: 'lectern_sides', top: 'lectern_top', bottom: 'lectern_base', front: 'lectern_front' },
   chiseled_bookshelf: { side: 'chiseled_bookshelf_side', top: 'chiseled_bookshelf_top', bottom: 'chiseled_bookshelf_top', front: 'chiseled_bookshelf_occupied' },
   jukebox: { side: 'jukebox_side', top: 'jukebox_top', bottom: 'jukebox_side' },
   beehive: { side: 'beehive_side', top: 'beehive_end', bottom: 'beehive_end', front: 'beehive_front' },
   bee_nest: { side: 'bee_nest_side', top: 'bee_nest_top', bottom: 'bee_nest_bottom', front: 'bee_nest_front' },
-  crafter: { side: 'crafter_east', top: 'crafter_top', bottom: 'crafter_bottom', front: 'crafter_north' },
+  crafter: { side: 'crafter_east', top: 'crafter_top', bottom: 'crafter_bottom', front: 'crafter_north', back: 'crafter_south' },
   stonecutter: { side: 'stonecutter_side', top: 'stonecutter_top', bottom: 'stonecutter_bottom' },
   stonecutter_block: { side: 'stonecutter_side', top: 'stonecutter_top', bottom: 'stonecutter_bottom' },
   composter: { side: 'composter_side', top: 'composter_top', bottom: 'composter_bottom' },
@@ -879,6 +957,7 @@ export const BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {
     top: 'sniffer_egg_not_cracked_top',
     bottom: 'sniffer_egg_not_cracked_bottom',
     front: 'sniffer_egg_not_cracked_north',
+    back: 'sniffer_egg_not_cracked_south',
   },
   chain: { side: 'iron_chain', top: 'iron_chain' },
   iron_chain: { side: 'iron_chain', top: 'iron_chain' },
@@ -887,6 +966,9 @@ export const BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {
   water_cauldron: { side: 'cauldron_side', top: 'cauldron_top', bottom: 'cauldron_bottom' },
   lava_cauldron: { side: 'cauldron_side', top: 'cauldron_top', bottom: 'cauldron_bottom' },
   powder_snow_cauldron: { side: 'cauldron_side', top: 'cauldron_top', bottom: 'cauldron_bottom' },
+  campfire: { side: 'campfire_log', top: 'campfire_log_lit' },
+  soul_campfire: { side: 'campfire_log', top: 'soul_campfire_log_lit' },
+  redstone_wire: { side: 'redstone_dust_dot', top: 'redstone_dust_dot' },
   snow_layer: { side: 'snow', top: 'snow', bottom: 'snow' },
   waterlily: { side: 'lily_pad', top: 'lily_pad' },
   lily_pad: { side: 'lily_pad', top: 'lily_pad' },
@@ -905,6 +987,7 @@ export const BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {
   jack_o_lantern: { side: 'pumpkin_side', top: 'pumpkin_top', bottom: 'pumpkin_top', front: 'jack_o_lantern' },
   lit_pumpkin: { side: 'pumpkin_side', top: 'pumpkin_top', bottom: 'pumpkin_top', front: 'jack_o_lantern' },
   polished_basalt: { side: 'polished_basalt_side', top: 'polished_basalt_top', bottom: 'polished_basalt_top' },
+  stone_slab: { side: 'smooth_stone_slab_side', top: 'smooth_stone', bottom: 'smooth_stone' },
   smooth_stone_slab: { side: 'smooth_stone_slab_side', top: 'smooth_stone', bottom: 'smooth_stone' },
   daylight_detector: { side: 'daylight_detector_side', top: 'daylight_detector_top', bottom: 'daylight_detector_side' },
   daylight_detector_inverted: { side: 'daylight_detector_side', top: 'daylight_detector_inverted_top', bottom: 'daylight_detector_side' },
@@ -929,13 +1012,14 @@ export const BLOCK_REAL_TEX_MAP: Record<string, BlockRealFaces> = {
   test_block: { side: 'test_block_start', top: 'test_block_start', bottom: 'test_block_start' },
   bamboo: { side: 'bamboo_stalk', top: 'bamboo_stalk' },
   bamboo_sapling: { side: 'bamboo_stage0', top: 'bamboo_stage0' },
-  bamboo_fence: { side: 'bamboo_fence_particle', top: 'bamboo_fence_particle' },
-  bamboo_fence_gate: { side: 'bamboo_fence_gate_particle', top: 'bamboo_fence_gate_particle' },
+  bamboo_fence: { side: 'bamboo_fence', top: 'bamboo_fence' },
+  bamboo_fence_gate: { side: 'bamboo_fence_gate', top: 'bamboo_fence_gate' },
   dried_ghast: {
     side: 'dried_ghast_hydration_0_east',
     top: 'dried_ghast_hydration_0_top',
     bottom: 'dried_ghast_hydration_0_bottom',
     front: 'dried_ghast_hydration_0_north',
+    back: 'dried_ghast_hydration_0_south',
   },
   potted_azalea_bush: { side: 'potted_azalea_bush_side', top: 'potted_azalea_bush_top', bottom: 'flower_pot' },
   potted_flowering_azalea_bush: { side: 'potted_flowering_azalea_bush_side', top: 'potted_flowering_azalea_bush_top', bottom: 'flower_pot' },
@@ -1036,6 +1120,7 @@ function loadMcImage(texName: string): Promise<HTMLImageElement | null> {
     img.onerror = () => {
       failedNames.add(texName);
       inflightImages.delete(texName);
+      scheduleNotify();
       resolve(null);
     };
     img.src = MC_TEX_BASE + texName + '.png';
@@ -1297,7 +1382,7 @@ export function ensureNamedRealTex(texName: string, onReady?: (img: HTMLImageEle
  * Draws a full 16x32 authentic Minecraft door texture (top + bottom halves) onto a 16x32 canvas.
  */
 export function tryDrawRealDoorCanvas(baseId: string): HTMLCanvasElement | null {
-  const shortId = baseId.replace(/^minecraft:/, '');
+  const shortId = baseId.replace(/^minecraft:/, '').replace(/^waxed_/, '');
   const doorBase = shortId === 'wooden_door' ? 'oak_door' : shortId;
   const topName = doorBase + '_top';
   const botName = doorBase + '_bottom';
@@ -1317,7 +1402,7 @@ export function tryDrawRealDoorCanvas(baseId: string): HTMLCanvasElement | null 
 }
 
 export function ensureRealDoorLoaded(baseId: string, onReady?: () => void) {
-  const shortId = baseId.replace(/^minecraft:/, '');
+  const shortId = baseId.replace(/^minecraft:/, '').replace(/^waxed_/, '');
   const doorBase = shortId === 'wooden_door' ? 'oak_door' : shortId;
   const topName = doorBase + '_top';
   const botName = doorBase + '_bottom';
@@ -1329,3 +1414,110 @@ export function ensureRealDoorLoaded(baseId: string, onReady?: () => void) {
     }
   });
 }
+
+// --- Authentic Minecraft 26.3 entity chest sheet loader (64x64) ---
+const entityImages = new Map<string, HTMLImageElement>();
+const entityFailed = new Set<string>();
+const entityInflight = new Map<string, Promise<HTMLImageElement | null>>();
+
+export function getRealEntityImage(relPath: string): HTMLImageElement | null {
+  return entityImages.get(relPath) ?? null;
+}
+
+export function isRealEntityFailed(relPath: string): boolean {
+  return entityFailed.has(relPath);
+}
+
+export function ensureRealEntityLoaded(relPath: string, onReady?: (img: HTMLImageElement) => void) {
+  const cached = entityImages.get(relPath);
+  if (cached) {
+    if (onReady) onReady(cached);
+    return;
+  }
+  if (entityFailed.has(relPath)) return;
+  let p = entityInflight.get(relPath);
+  if (!p) {
+    p = new Promise<HTMLImageElement | null>((resolve) => {
+      if (typeof Image === 'undefined') {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.decoding = 'async';
+      img.onload = () => {
+        entityImages.set(relPath, img);
+        entityInflight.delete(relPath);
+        scheduleNotify();
+        resolve(img);
+      };
+      img.onerror = () => {
+        entityFailed.add(relPath);
+        entityInflight.delete(relPath);
+        scheduleNotify();
+        resolve(null);
+      };
+      img.src = MC_ENTITY_BASE + relPath;
+    });
+    entityInflight.set(relPath, p);
+  }
+  if (onReady) {
+    p.then((img) => {
+      if (img) onReady(img);
+    });
+  }
+}
+
+// Official Minecraft 26.3 item texture loader (barrier, structure_void, light_15)
+const itemImages = new Map<string, HTMLImageElement>();
+const itemFailed = new Set<string>();
+const itemInflight = new Map<string, Promise<HTMLImageElement | null>>();
+
+export function getRealItemImage(relPath: string): HTMLImageElement | null {
+  return itemImages.get(relPath) ?? null;
+}
+
+export function isRealItemFailed(relPath: string): boolean {
+  return itemFailed.has(relPath);
+}
+
+export function ensureRealItemLoaded(relPath: string, onReady?: (img: HTMLImageElement) => void) {
+  const cached = itemImages.get(relPath);
+  if (cached) {
+    if (onReady) onReady(cached);
+    return;
+  }
+  if (itemFailed.has(relPath)) return;
+  let p = itemInflight.get(relPath);
+  if (!p) {
+    p = new Promise<HTMLImageElement | null>((resolve) => {
+      if (typeof Image === 'undefined') {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.decoding = 'async';
+      img.onload = () => {
+        itemImages.set(relPath, img);
+        itemInflight.delete(relPath);
+        scheduleNotify();
+        resolve(img);
+      };
+      img.onerror = () => {
+        itemFailed.add(relPath);
+        itemInflight.delete(relPath);
+        scheduleNotify();
+        resolve(null);
+      };
+      img.src = MC_ITEM_BASE + relPath;
+    });
+    itemInflight.set(relPath, p);
+  }
+  if (onReady) {
+    p.then((img) => {
+      if (img) onReady(img);
+    });
+  }
+}
+

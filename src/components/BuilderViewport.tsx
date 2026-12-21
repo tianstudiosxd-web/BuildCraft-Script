@@ -16,6 +16,7 @@ import {
   type BlockFacing,
   type BlockHalf,
   type BlockVertical,
+  type BlockWallMount,
 } from '../lib/blocks';
 import { subscribeRealTextureUpdates } from '../lib/mcRealTextures';
 import { makeBlockKey, parseBlockKey, type BlockEntry } from '../lib/scriptGenerator';
@@ -35,6 +36,8 @@ interface BuilderViewportProps {
   blocks: Record<string, string>;
   selectedBlockId: string;
   facing: BlockFacing;
+  manualVertical: BlockVertical;
+  manualWall: BlockWallMount;
   autoFace: boolean;
   mode: BuilderMode;
   selectedKeys: string[];
@@ -76,6 +79,8 @@ export const BuilderViewport = memo(function BuilderViewport({
   blocks,
   selectedBlockId,
   facing,
+  manualVertical,
+  manualWall,
   autoFace,
   mode,
   selectedKeys,
@@ -102,6 +107,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     blocks,
     selectedBlockId,
     facing,
+    manualVertical,
+    manualWall,
     autoFace,
     mode,
     selectedKeys,
@@ -118,6 +125,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     blocks,
     selectedBlockId,
     facing,
+    manualVertical,
+    manualWall,
     autoFace,
     mode,
     selectedKeys,
@@ -234,19 +243,88 @@ export const BuilderViewport = memo(function BuilderViewport({
     const groundPlate = mcEnv.groundPlate;
     scene.add(mcEnv.group);
 
-    const gridHelper = new THREE.GridHelper(groundSize, groundSize, '#1a3016', '#274521');
-    gridHelper.position.set(-0.5, 0.018, -0.5);
-    gridHelper.renderOrder = 1;
-    const gridMaterials = Array.isArray(gridHelper.material)
-      ? gridHelper.material
-      : [gridHelper.material];
-    gridMaterials.forEach((m) => {
-      m.transparent = true;
-      m.opacity = 0.38;
-      m.depthWrite = false;
+    // High-contrast crisp tiled grid (avoids WebGL's 1px dark GridHelper disappearing against grass)
+    const createGridTileTexture = (
+      repeatCount: number,
+      outerLineWidth: number,
+      outerColor: string,
+      innerLineWidth: number,
+      innerColor: string,
+    ): THREE.CanvasTexture => {
+      const size = 128;
+      const canvas = document.createElement('canvas');
+      canvas.width = size;
+      canvas.height = size;
+      const ctx = canvas.getContext('2d');
+      if (ctx) {
+        ctx.clearRect(0, 0, size, size);
+        // Subtle dark border framing the bright line for readability in sun & shadow
+        ctx.strokeStyle = outerColor;
+        ctx.lineWidth = outerLineWidth;
+        ctx.strokeRect(0, 0, size, size);
+        ctx.strokeStyle = innerColor;
+        ctx.lineWidth = innerLineWidth;
+        ctx.strokeRect(0, 0, size, size);
+      }
+      const tex = new THREE.CanvasTexture(canvas);
+      tex.wrapS = THREE.RepeatWrapping;
+      tex.wrapT = THREE.RepeatWrapping;
+      tex.repeat.set(repeatCount, repeatCount);
+      tex.anisotropy = maxAniso;
+      tex.colorSpace = THREE.SRGBColorSpace;
+      tex.needsUpdate = true;
+      return tex;
+    };
+
+    const gridGroup = new THREE.Group();
+    gridGroup.position.set(-0.5, 0.02, -0.5);
+    gridGroup.renderOrder = 2;
+
+    const minorGridTex = createGridTileTexture(
+      groundSize,
+      10,
+      'rgba(10, 22, 10, 0.55)',
+      5,
+      'rgba(240, 255, 236, 0.78)',
+    );
+    const minorGridGeo = new THREE.PlaneGeometry(groundSize, groundSize);
+    minorGridGeo.rotateX(-Math.PI / 2);
+    const minorGridMat = new THREE.MeshBasicMaterial({
+      map: minorGridTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -1,
+      polygonOffsetUnits: -1,
     });
-    gridHelper.visible = propsRef.current.showGrid;
-    scene.add(gridHelper);
+    const minorGridMesh = new THREE.Mesh(minorGridGeo, minorGridMat);
+    minorGridMesh.renderOrder = 2;
+    gridGroup.add(minorGridMesh);
+
+    const majorGridTex = createGridTileTexture(
+      groundSize / 4,
+      12,
+      'rgba(10, 22, 10, 0.6)',
+      6,
+      'rgba(255, 250, 200, 0.92)',
+    );
+    const majorGridGeo = new THREE.PlaneGeometry(groundSize, groundSize);
+    majorGridGeo.rotateX(-Math.PI / 2);
+    const majorGridMat = new THREE.MeshBasicMaterial({
+      map: majorGridTex,
+      transparent: true,
+      depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+    });
+    const majorGridMesh = new THREE.Mesh(majorGridGeo, majorGridMat);
+    majorGridMesh.position.y = 0.002;
+    majorGridMesh.renderOrder = 3;
+    gridGroup.add(majorGridMesh);
+
+    gridGroup.visible = propsRef.current.showGrid;
+    scene.add(gridGroup);
 
     const originXGeo = new THREE.BoxGeometry(1.1, 0.02, 0.08);
     const originX = new THREE.Mesh(originXGeo, new THREE.MeshBasicMaterial({ color: '#ef4444' }));
@@ -441,15 +519,19 @@ export const BuilderViewport = memo(function BuilderViewport({
     }
 
     let lastOrbitFacing: BlockFacing | null = null;
+    let lastOrbitVertical: BlockVertical | null = null;
     controls.addEventListener('start', () => {
       camTransition = null;
     });
     controls.addEventListener('change', () => {
       if (propsRef.current.autoFace && propsRef.current.mode === 'place') {
         const nextFacing = getCameraFacing();
-        if (nextFacing !== lastOrbitFacing) {
+        const nextVertical = getEffectiveVertical(lastNormalY);
+        if (nextFacing !== lastOrbitFacing || nextVertical !== lastOrbitVertical) {
           lastOrbitFacing = nextFacing;
-          updateIndicatorStyle();
+          lastOrbitVertical = nextVertical;
+          lastVertical = nextVertical;
+          updateIndicatorStyle(undefined, nextVertical);
         }
       }
       requestRender();
@@ -541,6 +623,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     let lastHalf: BlockHalf = 'bottom';
     let lastVertical: BlockVertical = 'none';
+    let lastNormalY = 1;
     let lastAxis: BlockAxis = 'y';
     let lastLabelKey = '';
 
@@ -554,11 +637,19 @@ export const BuilderViewport = memo(function BuilderViewport({
     }
 
     function getEffectiveVertical(normalY: number): BlockVertical {
-      const def = BLOCK_MAP.get(propsRef.current.selectedBlockId);
-      if (!propsRef.current.autoFace || !def?.verticalRotatable) return 'none';
+      const id = propsRef.current.selectedBlockId;
+      if (id === 'minecraft:hopper') {
+        if (!propsRef.current.autoFace) return propsRef.current.manualVertical;
+        return Math.abs(normalY) < 0.5 ? 'none' : 'down';
+      }
+      const def = BLOCK_MAP.get(id);
+      if (!def?.verticalRotatable) return 'none';
+      if (!propsRef.current.autoFace) return propsRef.current.manualVertical;
       camera.getWorldDirection(_camDir);
-      if (normalY < -0.5) return 'down';
-      if (_camDir.y < -0.78) return 'up';
+      // Match real Minecraft placement: head faces UP when looking down at floor/top,
+      // DOWN when looking up or clicking an underside, otherwise sideways toward the camera.
+      if (normalY < -0.5 || _camDir.y > 0.45) return 'down';
+      if (_camDir.y < -0.45 || (normalY > 0.5 && _camDir.y < -0.3)) return 'up';
       return 'none';
     }
 
@@ -581,13 +672,19 @@ export const BuilderViewport = memo(function BuilderViewport({
       axisOverride?: BlockAxis,
     ) {
       const m = propsRef.current.mode;
-      const def = BLOCK_MAP.get(propsRef.current.selectedBlockId);
+      const selId = propsRef.current.selectedBlockId;
+      const def = BLOCK_MAP.get(selId);
       const isStair = def?.shape === 'stairs';
-      const isAxis = isAxisRotatableId(propsRef.current.selectedBlockId);
+      const isHopper = selId === 'minecraft:hopper';
+      const isAxis = isAxisRotatableId(selId);
       const curFacing = getEffectiveFacing();
       const curHalf: BlockHalf = m === 'place' && isStair ? (halfOverride ?? lastHalf) : 'bottom';
       const curVertical: BlockVertical =
-        m === 'place' && def?.verticalRotatable ? (verticalOverride ?? lastVertical) : 'none';
+        m === 'place' && (def?.verticalRotatable || isHopper)
+          ? propsRef.current.autoFace
+            ? (verticalOverride ?? lastVertical)
+            : propsRef.current.manualVertical
+          : 'none';
       const curAxis: BlockAxis = m === 'place' && isAxis ? (axisOverride ?? lastAxis) : 'y';
 
       const isBed = def?.shape === 'bed';
@@ -618,6 +715,29 @@ export const BuilderViewport = memo(function BuilderViewport({
       } else if (curVertical === 'down') {
         facingArrow.rotation.set(-Math.PI / 2, 0, 0);
         facingArrow.position.set(0, -0.36, 0);
+      } else if (def?.wallMountable && !propsRef.current.autoFace) {
+        const mw = propsRef.current.manualWall;
+        if (mw === 'ceiling') {
+          facingArrow.rotation.set(-Math.PI / 2, 0, 0);
+          facingArrow.position.set(0, 0.36, 0);
+        } else if (mw === 'floor') {
+          const rot = facingToRotationY(curFacing);
+          facingArrow.rotation.set(0, rot, 0);
+          const dist = 0.36;
+          facingArrow.position.set(-Math.sin(rot) * dist, -0.36, -Math.cos(rot) * dist);
+        } else {
+          const rot = facingToRotationY(mw);
+          facingArrow.rotation.set(0, rot + Math.PI, 0);
+          const dist = 0.36;
+          facingArrow.position.set(Math.sin(rot) * dist, 0, Math.cos(rot) * dist);
+        }
+      } else if (def?.verticalRotatable || selId === 'minecraft:cocoa') {
+        // Front face (piston head / observer face / dispenser mouth / cocoa stem / lid) sits on local +Z,
+        // facing toward the camera (or attached log) when rotated by facingToRotationY(curFacing).
+        const rot = facingToRotationY(curFacing);
+        facingArrow.rotation.set(0, rot + Math.PI, 0);
+        const dist = 0.36;
+        facingArrow.position.set(Math.sin(rot) * dist, 0, Math.cos(rot) * dist);
       } else {
         const rot = facingToRotationY(curFacing);
         facingArrow.rotation.set(0, rot, 0);
@@ -697,7 +817,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     }
 
     function setGridVisible(visible: boolean) {
-      gridHelper.visible = visible;
+      gridGroup.visible = visible;
       requestRender();
     }
 
@@ -822,6 +942,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
       lastHalf = target.ctx.half;
       lastVertical = target.ctx.vertical;
+      lastNormalY = target.ctx.normal[1];
       lastAxis = target.ctx.axis;
       updateIndicatorStyle(target.ctx.half, target.ctx.vertical, target.ctx.axis);
 
@@ -1010,7 +1131,12 @@ export const BuilderViewport = memo(function BuilderViewport({
       dom.removeEventListener('webglcontextlost', onContextLost);
       dom.removeEventListener('webglcontextrestored', onContextRestored);
       controls.dispose();
-      gridHelper.dispose();
+      minorGridGeo.dispose();
+      minorGridMat.dispose();
+      minorGridTex.dispose();
+      majorGridGeo.dispose();
+      majorGridMat.dispose();
+      majorGridTex.dispose();
       mcEnv.dispose();
       originXGeo.dispose();
       (originX.material as THREE.Material).dispose();
@@ -1066,7 +1192,7 @@ export const BuilderViewport = memo(function BuilderViewport({
   useEffect(() => {
     apiRef.current?.syncPasteGhost();
     apiRef.current?.updateIndicatorStyle();
-  }, [clipboard, mode, facing, autoFace, selectedBlockId]);
+  }, [clipboard, mode, facing, manualVertical, manualWall, autoFace, selectedBlockId]);
 
   useEffect(() => {
     apiRef.current?.setGridVisible(showGrid);
