@@ -171,9 +171,26 @@ export function ChestInventoryModal({
   const [hoveredTip, setHoveredTip] = useState<TooltipInfo | null>(null);
   const [selectedChestSlot, setSelectedChestSlot] = useState<number | null>(null);
   const [, setRenderRev] = useState(0);
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const mq = window.matchMedia?.('(pointer: coarse), (hover: none)');
+    return Boolean(mq?.matches || navigator.maxTouchPoints > 0);
+  });
+  const [touchStackMode, setTouchStackMode] = useState<'1' | '64'>('64');
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingThumbRef = useRef(false);
   const lastDestroyHeldAtRef = useRef<number>(0);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(pointer: coarse), (hover: none)');
+    const update = () => setIsTouchDevice(Boolean(mq.matches || navigator.maxTouchPoints > 0));
+    update();
+    mq.addEventListener?.('change', update);
+    return () => mq.removeEventListener?.('change', update);
+  }, []);
+
+  const isTouchSingleMode = isTouchDevice && touchStackMode === '1';
 
   // Re-render when 3D WebGL block thumbnails or real textures finish loading
   useEffect(() => {
@@ -317,8 +334,9 @@ export function ChestInventoryModal({
       quickInsertToChest(item, item.maxStack);
       return;
     }
+    const single = e.button === 2 || isTouchSingleMode;
     if (held && held.id === item.id) {
-      const add = e.button === 2 ? 1 : item.maxStack;
+      const add = single ? 1 : item.maxStack;
       setHeld({
         ...held,
         count: Math.min(item.maxStack, held.count + add),
@@ -331,7 +349,7 @@ export function ChestInventoryModal({
       name: item.name,
       icon: item.iconUrl,
       iconCode: item.iconCode,
-      count: e.button === 2 ? 1 : item.maxStack,
+      count: single ? 1 : item.maxStack,
       maxStack: item.maxStack,
       tint: item.tint,
     });
@@ -392,9 +410,10 @@ export function ChestInventoryModal({
       return;
     }
 
+    const single = isRightClick || isTouchSingleMode;
     if (held) {
       if (!current) {
-        const take = isRightClick ? 1 : held.count;
+        const take = single ? 1 : held.count;
         next[idx] = { id: held.id, name: held.name, icon: held.icon, count: take };
         onChangeItems(next);
         const left = held.count - take;
@@ -404,7 +423,7 @@ export function ChestInventoryModal({
       if (current.id === held.id) {
         const space = held.maxStack - current.count;
         if (space <= 0) return;
-        const add = isRightClick ? 1 : Math.min(space, held.count);
+        const add = single ? 1 : Math.min(space, held.count);
         next[idx] = { ...current, count: current.count + add };
         onChangeItems(next);
         const left = held.count - add;
@@ -431,8 +450,8 @@ export function ChestInventoryModal({
     if (!current) return;
     const meta = getCreativeItemById(current.id);
     const maxStack = meta?.maxStack ?? 64;
-    if (isRightClick && current.count > 1) {
-      const pick = Math.ceil(current.count / 2);
+    if ((isRightClick || isTouchSingleMode) && current.count > 1) {
+      const pick = isTouchSingleMode && !isRightClick ? 1 : Math.ceil(current.count / 2);
       const remain = current.count - pick;
       next[idx] = remain > 0 ? { ...current, count: remain } : null;
       onChangeItems(next);
@@ -690,20 +709,51 @@ export function ChestInventoryModal({
               </div>
             </div>
 
-            {/* Footer: item count + authentic Minecraft Java Destroy Item (X) slot */}
+            {/* Footer: item count + touch-only 1/64 mode toggle + Destroy Item (X) slot */}
             <div className="mt-1.5 flex items-center justify-between gap-2">
               <span className="font-mono text-[10px] font-bold text-[#404040]">
                 {filteredItems.length} / {CREATIVE_ITEMS.length} items
               </span>
-              <button
-                type="button"
-                aria-label="Destroy Item"
-                onClick={handleDestroySlotClick}
-                onDoubleClick={handleDestroySlotDoubleClick}
-                onContextMenu={(e) => {
-                  e.preventDefault();
-                  handleDestroySlotClick(e);
-                }}
+              <div className="flex items-center gap-1.5">
+                {isTouchDevice && (
+                  <button
+                    type="button"
+                    aria-label={`Touch quantity mode: ${touchStackMode}`}
+                    aria-pressed={touchStackMode === '1'}
+                    onClick={() => setTouchStackMode((m) => (m === '1' ? '64' : '1'))}
+                    onMouseEnter={() =>
+                      setHoveredTip({
+                        name: touchStackMode === '1' ? 'Mode: x1' : 'Mode: x64',
+                        id: 'tab:touch-mode',
+                        maxStack: 0,
+                      })
+                    }
+                    onMouseLeave={() => setHoveredTip(null)}
+                    className={`flex h-[30px] min-w-[44px] cursor-pointer items-center justify-center px-2 font-mono text-[12px] font-bold text-white active:translate-y-px ${
+                      touchStackMode === '1' ? 'brightness-110' : ''
+                    }`}
+                    style={{
+                      backgroundColor: touchStackMode === '1' ? '#3c8527' : '#6d6d6d',
+                      borderTop: `2px solid ${touchStackMode === '1' ? '#63c74d' : '#a6a6a6'}`,
+                      borderLeft: `2px solid ${touchStackMode === '1' ? '#63c74d' : '#a6a6a6'}`,
+                      borderRight: `2px solid ${touchStackMode === '1' ? '#255617' : '#3f3f3f'}`,
+                      borderBottom: `2px solid ${touchStackMode === '1' ? '#255617' : '#3f3f3f'}`,
+                      outline: '1px solid #000000',
+                      textShadow: '1px 1px 0 #1e1e1e',
+                    }}
+                  >
+                    {touchStackMode === '1' ? 'x1' : 'x64'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Destroy Item"
+                  onClick={handleDestroySlotClick}
+                  onDoubleClick={handleDestroySlotDoubleClick}
+                  onContextMenu={(e) => {
+                    e.preventDefault();
+                    handleDestroySlotClick(e);
+                  }}
                 onMouseEnter={() =>
                   setHoveredTip({
                     name: 'Destroy Item',
@@ -735,6 +785,7 @@ export function ChestInventoryModal({
                   />
                 </svg>
               </button>
+              </div>
             </div>
           </div>
 

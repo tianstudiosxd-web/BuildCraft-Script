@@ -39,7 +39,8 @@ type FallbackShape =
   | 'button'
   | 'trapdoor'
   | 'lightning_rod'
-  | 'copper_chest';
+  | 'copper_chest'
+  | 'straw_bed';
 
 const MC_CHEST_ENTITY_BASE = 'https://assets.mcasset.cloud/26.4/assets/minecraft/textures/entity/chest/';
 
@@ -57,6 +58,7 @@ const FLAT_SPRITE_PATTERN =
 function detectFallbackShape(shortId: string, iconCode: string): FallbackShape | null {
   if (!iconCode.startsWith('b:')) return null;
 
+  if (shortId === 'straw_bed') return 'straw_bed';
   if (shortId.endsWith('lightning_rod')) return 'lightning_rod';
   if (shortId.endsWith('_stairs')) return 'stairs';
   if (shortId.endsWith('_slab')) return 'slab';
@@ -399,6 +401,54 @@ function renderFallbackShape(
         ctx.fillStyle = 'rgba(0,0,0,0.26)';
         ctx.fillRect(0, 0, 14, 15);
         ctx.restore();
+        break;
+      }
+      case 'straw_bed': {
+        // Authentic Minecraft 26.4 64x64 UV layout from straw_bed_head.json & straw_bed_foot.json
+        // Scaled down (0.68) and shifted slightly along Z so the 2-block bed + frills center in 48x48.
+        const sc = 0.68;
+        const p = (x: number, y: number, z: number): [number, number] =>
+          projectIso(x - 0.5, y + 0.34, z, sc);
+
+        // Helper for flat straw frill plane facing +Y
+        const drawFrill = (
+          uv: [number, number, number, number],
+          x0: number,
+          z0: number,
+          x1: number,
+          z1: number,
+          y: number,
+          shade = 1.0,
+        ) => {
+          drawQuadUV(ctx, img, uv[0], uv[1], uv[2], uv[3], p(x0, y, z0), p(x1, y, z0), p(x0, y, z1), shade);
+        };
+
+        // Back-to-front painter's order along +Z:
+        // 1) Foot & head back-right (+X) frills slightly protruding underneath
+        drawFrill([48, 25, 3, 16], 1.0, 0.0, 1.1875, 1.0, 0.01, 0.94);
+        drawFrill([48, 17, 3, 8], 1.0, -0.5, 1.1875, 0.0, 0.01, 0.94);
+        // Back-left (-X) frills tucked just visible near top edge
+        drawFrill([54, 25, 3, 16], -0.1875, 0.0, 0.0, 1.0, 0.01, 0.96);
+        drawFrill([54, 17, 3, 8], -0.1875, -0.5, 0.0, 0.0, 0.01, 0.96);
+
+        // 2) Pillow (far back end: z in [-1.0, -0.5], y in [0, 5/16])
+        drawQuadUV(ctx, img, 0, 8, 8, 5, p(1, 5 / 16, -0.5), p(1, 5 / 16, -1.0), p(1, 0, -0.5), 0.7);
+        drawQuadUV(ctx, img, 8, 0, 16, 8, p(0, 5 / 16, -1.0), p(1, 5 / 16, -1.0), p(0, 5 / 16, -0.5), 1.0);
+        // Top pillow side frills
+        drawFrill([40, 0, 2, 8], 1.0, -1.0, 1.125, -0.5, 5 / 16, 0.98);
+        drawFrill([0, 0, 2, 8], -0.125, -1.0, 0.0, -0.5, 5 / 16, 0.98);
+
+        // 3) Head base (middle-back: z in [-0.5, 0.0], y in [0, 4/16])
+        drawQuadUV(ctx, img, 0, 21, 8, 4, p(1, 4 / 16, 0.0), p(1, 4 / 16, -0.5), p(1, 0, 0.0), 0.7);
+        drawQuadUV(ctx, img, 8, 13, 16, 8, p(0, 4 / 16, -0.5), p(1, 4 / 16, -0.5), p(0, 4 / 16, 0.0), 1.0);
+
+        // 4) Foot base (front half: z in [0.0, 1.0], y in [0, 4/16])
+        drawQuadUV(ctx, img, 16, 41, 16, 4, p(0, 4 / 16, 1.0), p(1, 4 / 16, 1.0), p(0, 0, 1.0), 0.85);
+        drawQuadUV(ctx, img, 0, 41, 16, 4, p(1, 4 / 16, 1.0), p(1, 4 / 16, 0.0), p(1, 0, 1.0), 0.68);
+        drawQuadUV(ctx, img, 16, 25, 16, 16, p(0, 4 / 16, 0.0), p(1, 4 / 16, 0.0), p(0, 4 / 16, 1.0), 1.0);
+
+        // 5) Front (+Z) straw frill
+        drawFrill([0, 45, 16, 3], 0.0, 1.0, 1.0, 1.1875, 0.01, 0.95);
         break;
       }
     }
