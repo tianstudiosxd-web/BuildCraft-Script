@@ -281,10 +281,326 @@
   background: rgba(148, 163, 184, 0.55);
 }
 
+.ore-btn-blue {
+  background-color: #2f69a8;
+  border: 3px solid #1e1e1f;
+  color: #ffffff;
+  text-shadow: 0 2px 0 #18375a;
+  box-shadow:
+    inset 0 3px 0 #5596de,
+    inset 3px 0 0 #3f7ec4,
+    inset -3px 0 0 #235080,
+    inset 0 -4px 0 #18375a,
+    0 3px 0 #141516;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ore-btn-blue:hover:not(:disabled) {
+  background-color: #3979be;
+  box-shadow:
+    inset 0 3px 0 #6aa8eb,
+    inset 3px 0 0 #4c8cd1,
+    inset -3px 0 0 #295c94,
+    inset 0 -4px 0 #1d426b,
+    0 3px 0 #141516;
+}
+
+.ore-btn-blue:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 #1d426b,
+    inset 2px 0 0 #224d7a,
+    inset -2px 0 0 #1b3d61,
+    inset 0 -2px 0 #142c47,
+    0 1px 0 #141516;
+}
+
+.ore-btn-red {
+  background-color: #a83232;
+  border: 3px solid #1e1e1f;
+  color: #ffffff;
+  text-shadow: 0 2px 0 #591616;
+  box-shadow:
+    inset 0 3px 0 #e05a5a,
+    inset 3px 0 0 #c74242,
+    inset -3px 0 0 #822424,
+    inset 0 -4px 0 #591616,
+    0 3px 0 #141516;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ore-btn-red:hover:not(:disabled) {
+  background-color: #be3c3c;
+  box-shadow:
+    inset 0 3px 0 #ec6d6d,
+    inset 3px 0 0 #d45050,
+    inset -3px 0 0 #942b2b,
+    inset 0 -4px 0 #691b1b,
+    0 3px 0 #141516;
+}
+
+.ore-btn-red:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 #591616,
+    inset 2px 0 0 #6b1c1c,
+    inset -2px 0 0 #4d1313,
+    inset 0 -2px 0 #380d0d,
+    0 1px 0 #141516;
+}
+
+.ore-btn-amber {
+  background-color: #b57718;
+  border: 3px solid #1e1e1f;
+  color: #ffffff;
+  text-shadow: 0 2px 0 #5c3a06;
+  box-shadow:
+    inset 0 3px 0 #f2b749,
+    inset 3px 0 0 #d99729,
+    inset -3px 0 0 #8c5a0f,
+    inset 0 -4px 0 #5c3a06,
+    0 3px 0 #141516;
+  transition: transform 120ms cubic-bezier(0.16, 1, 0.3, 1), background-color 120ms ease, box-shadow 120ms ease;
+}
+
+.ore-btn-amber:hover:not(:disabled) {
+  background-color: #c9861f;
+  box-shadow:
+    inset 0 3px 0 #f7c565,
+    inset 3px 0 0 #e6a637,
+    inset -3px 0 0 #9e6714,
+    inset 0 -4px 0 #6b4308,
+    0 3px 0 #141516;
+}
+
+.ore-btn-amber:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    inset 0 2px 0 #5c3a06,
+    inset 2px 0 0 #6b4308,
+    inset -2px 0 0 #4a2e05,
+    inset 0 -2px 0 #362103,
+    0 1px 0 #141516;
+}
+
+.ore-card-flat {
+  background-color: #36383a;
+  border: 2px solid #1e1e1f;
+  box-shadow:
+    inset 0 2px 0 #4f5154,
+    inset 0 -2px 0 #262729;
+}
+
+.ore-tab {
+  background-color: #3b3d3f;
+  border: 2px solid #1e1e1f;
+  color: #c8cbd0;
+  text-shadow: 0 2px 0 #1a1b1c;
+  box-shadow:
+    inset 0 2px 0 #525457,
+    inset 0 -2px 0 #2a2b2d;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.ore-tab:hover:not(:disabled) {
+  background-color: #4a4c4f;
+  color: #ffffff;
+}
+
+.ore-tab-active {
+  background-color: #3c8527;
+  border: 2px solid #1e1e1f;
+  color: #ffffff;
+  text-shadow: 0 2px 0 #1d4d13;
+  box-shadow:
+    inset 0 2px 0 #63c241,
+    inset 0 -3px 0 #1d4d13;
+}
+
+.ore-input {
+  background-color: #1c1d1f;
+  border: 2px solid #141516;
+  color: #f3f4f6;
+  box-shadow:
+    inset 0 2px 0 #101112,
+    inset 0 -1px 0 #3a3b3e;
+  outline: none;
+}
+
+.ore-input:focus {
+  border-color: #63c241;
+  box-shadow:
+    inset 0 2px 0 #101112,
+    0 0 0 1px #63c241;
+}
+
+.ore-select {
+  background-color: #262729;
+  border: 2px solid #141516;
+  color: #f3f4f6;
+  box-shadow:
+    inset 0 2px 0 #3e4044,
+    inset 0 -2px 0 #1a1b1c;
+  outline: none;
+}
+
+.ore-select:focus {
+  border-color: #63c241;
+}
+
+.ore-canvas-bg {
+  background-color: #191b1f;
+  background-image:
+    linear-gradient(45deg, #212429 25%, transparent 25%),
+    linear-gradient(-45deg, #212429 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, #212429 75%),
+    linear-gradient(-45deg, transparent 75%, #212429 75%);
+  background-size: 20px 20px;
+  background-position: 0 0, 0 10px, 10px -10px, -10px 0;
+}
+
+.ore-scroll::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+
+.ore-scroll::-webkit-scrollbar-track {
+  background: #1b1c1e;
+  border-left: 1px solid #121314;
+}
+
+.ore-scroll::-webkit-scrollbar-thumb {
+  background: #4e5054;
+  border: 1px solid #1e1e1f;
+  box-shadow: inset 0 1px 0 #6e7176;
+}
+
+.ore-scroll::-webkit-scrollbar-thumb:hover {
+  background: #63666b;
+}
+
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Real 9-slice PNG Ore UI surfaces for JSON UI Builder */
+.ore-ns-shell {
+  background-color: #313233;
+  border-style: solid;
+  border-width: 3px;
+  border-color: transparent;
+  border-image-source: url("/textures/mc-ui/ore_panel_dark.png");
+  border-image-slice: 2 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
+}
+
+.ore-ns-stone {
+  background-color: #3a3a3a;
+  color: #f0f1f3;
+  border-style: solid;
+  border-width: 2px;
+  border-color: transparent;
+  border-image-source: url("/textures/mc-ui/button_borderless_dark.png");
+  border-image-slice: 1 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px #141516;
+}
+.ore-ns-stone:hover:not(:disabled) {
+  border-image-source: url("/textures/mc-ui/button_borderless_darkhover.png");
+}
+.ore-ns-stone:active:not(:disabled) {
+  border-image-source: url("/textures/mc-ui/button_borderless_darkpressed.png");
+}
+
+.ore-ns-green {
+  background-color: #3c8527;
+  color: #ffffff;
+  border-style: solid;
+  border-width: 2px;
+  border-color: transparent;
+  border-image-source: url("/textures/mc-ui/ore_btn_green.png");
+  border-image-slice: 1 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px #141516;
+}
+.ore-ns-green:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.ore-ns-blue {
+  background-color: #2f69a8;
+  color: #ffffff;
+  border-style: solid;
+  border-width: 2px;
+  border-color: transparent;
+  border-image-source: url("/textures/mc-ui/ore_btn_blue.png");
+  border-image-slice: 1 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px #141516;
+}
+.ore-ns-blue:hover:not(:disabled) {
+  filter: brightness(1.1);
+}
+
+.ore-ns-amber {
+  background-color: #ffc42b;
+  color: #1e1e1f;
+  border-style: solid;
+  border-width: 2px;
+  border-color: transparent;
+  border-image-source: url("/textures/mc-ui/csb_button_borderless_default.png");
+  border-image-slice: 1 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px #141516;
+}
+.ore-ns-amber:hover:not(:disabled) {
+  filter: brightness(1.06);
+}
+
+.ore-ns-red {
+  background-color: #dd3327;
+  color: #ffffff;
+  border-style: solid;
+  border-width: 2px;
+  border-color: transparent;
+  border-image-source: url("/textures/mc-ui/button_red.png");
+  border-image-slice: 1 fill;
+  border-image-repeat: stretch;
+  image-rendering: pixelated;
+  box-shadow: 0 0 0 1px #141516;
+}
+.ore-ns-red:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.ore-ns-red:active:not(:disabled) {
+  border-image-source: url("/textures/mc-ui/button_red_pressed.png");
+}
+
+.ore-ns-locked {
+  background-color: #2c2d30;
+  color: #7d838a;
+  border: 1px solid #1a1b1c;
+  cursor: not-allowed;
+  opacity: 0.55;
+}
+
 @media (prefers-reduced-motion: reduce) {
   .cartoon-btn,
   .ore-btn-green,
   .ore-btn-stone,
+  .ore-btn-blue,
+  .ore-btn-red,
+  .ore-btn-amber,
   .ore-tile-active,
   * {
     transition-duration: 0.01ms !important;

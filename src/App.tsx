@@ -3,8 +3,9 @@ import { ErrorBoundary } from './components/ErrorBoundary';
 import { LoginHome } from './components/LoginHome';
 import { ToolsMenu } from './components/ToolsMenu';
 import { BuilderWorkspace } from './components/BuilderWorkspace';
+import { JsonUiWorkspace } from './components/JsonUiWorkspace';
 
-type ViewMode = 'home' | 'tools' | 'workspace';
+type ViewMode = 'home' | 'tools' | 'workspace' | 'json-ui';
 
 const SHOW_FPS_KEY = 'bedrockcraft_show_fps_v2';
 const SHOW_GRID_KEY = 'bedrockcraft_show_grid_v1';
@@ -65,8 +66,11 @@ export default function App() {
       ) : view === 'tools' ? (
         <ToolsMenu
           onSelectBuildToScript={() => setView('workspace')}
+          onSelectJsonUiBuilder={() => setView('json-ui')}
           onBackHome={() => setView('home')}
         />
+      ) : view === 'json-ui' ? (
+        <JsonUiWorkspace onBackToTools={() => setView('tools')} />
       ) : (
         <BuilderWorkspace
           onBackHome={() => setView('tools')}

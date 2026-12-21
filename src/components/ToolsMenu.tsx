@@ -1,16 +1,21 @@
 import { useState } from 'react';
-import { ArrowLeft, ArrowRight, Boxes, Lock } from 'lucide-react';
+import { ArrowLeft, ArrowRight, Boxes, LayoutTemplate, Lock } from 'lucide-react';
 import mascotImg from '../assets/images/login_mascot_cube_1797682172840.jpg';
 import toolsBgImg from '../assets/images/tools_bsl_sun_1797786482749.jpg';
 
 interface ToolsMenuProps {
   onSelectBuildToScript: () => void;
+  onSelectJsonUiBuilder: () => void;
   onBackHome: () => void;
 }
 
-const COMING_SOON_SLOTS = [1, 2, 3];
+const COMING_SOON_SLOTS = [1, 2];
 
-export function ToolsMenu({ onSelectBuildToScript, onBackHome }: ToolsMenuProps) {
+export function ToolsMenu({
+  onSelectBuildToScript,
+  onSelectJsonUiBuilder,
+  onBackHome,
+}: ToolsMenuProps) {
   const [mascotBroken, setMascotBroken] = useState(false);
   const [bgBroken, setBgBroken] = useState(false);
 
@@ -87,7 +92,7 @@ export function ToolsMenu({ onSelectBuildToScript, onBackHome }: ToolsMenuProps)
               About Gridbench
             </h2>
             <p className="mt-2.5 text-xs leading-relaxed font-medium text-[#f1f5f9] sm:mt-3 sm:text-sm lg:text-[15px]">
-              A free browser-based toolkit for Minecraft Bedrock creators. Design custom 3D structures right on the grid and export clean Script API code in seconds—no coding required, and all builds save locally on your device.
+              A free browser-based toolkit for Minecraft Bedrock creators. Design custom 3D structures, build Bedrock JSON UI screens, and export clean Script API code in seconds—no coding required, and all projects save locally on your device.
             </p>
           </div>
 
@@ -117,7 +122,27 @@ export function ToolsMenu({ onSelectBuildToScript, onBackHome }: ToolsMenuProps)
                 </span>
               </button>
 
-              {/* 3 Locked Vertical Tool Rows: Coming Soon */}
+              {/* Active Tool Row: JSON UI Builder */}
+              <button
+                type="button"
+                onClick={onSelectJsonUiBuilder}
+                className="ore-tile-active group flex min-h-[46px] w-full cursor-pointer items-center gap-2.5 px-2.5 py-2 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-white focus-visible:ring-offset-2 focus-visible:ring-offset-[#12151a] sm:min-h-[50px] sm:gap-3 sm:px-3.5 sm:py-2"
+              >
+                <div className="ore-frame flex h-8 w-8 shrink-0 items-center justify-center bg-[#285a19] text-white sm:h-9 sm:w-9">
+                  <LayoutTemplate className="h-4 w-4 sm:h-[18px] sm:w-[18px]" />
+                </div>
+
+                <span className="font-mc-ten min-w-0 flex-1 truncate text-base leading-tight font-normal tracking-wide text-white [text-shadow:0_2px_0_#1d4d13] sm:text-lg">
+                  JSON UI Builder
+                </span>
+
+                <span className="ore-frame flex h-7 shrink-0 items-center gap-1 bg-[#285a19] px-2 font-mc-ui text-[9px] tracking-wider text-white sm:px-2.5 sm:text-[10px]">
+                  <span>Open</span>
+                  <ArrowRight className="h-3 w-3 transition-transform duration-150 group-hover:translate-x-0.5" />
+                </span>
+              </button>
+
+              {/* 2 Locked Vertical Tool Rows: Coming Soon */}
               {COMING_SOON_SLOTS.map((slot) => (
                 <button
                   key={slot}
