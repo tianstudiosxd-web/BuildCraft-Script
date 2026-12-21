@@ -1,10 +1,12 @@
 import { sanitizeCommandName, type ScriptMode } from './scriptGenerator';
+import type { ItemEnchantment } from './enchantments';
 
 export interface ChestSlotItem {
   id: string;
   count: number;
   name?: string;
   icon?: string;
+  enchantments?: ItemEnchantment[];
 }
 
 export interface BuilderProject {
@@ -12,6 +14,7 @@ export interface BuilderProject {
   title: string;
   blocks: Record<string, string>;
   chestInventories?: Record<string, (ChestSlotItem | null)[]>;
+  medievalLootChests?: string[];
   scriptMode: ScriptMode;
   commandName: string;
   updatedAt: number;

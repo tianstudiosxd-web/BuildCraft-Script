@@ -140,7 +140,6 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   add({ id: 'minecraft:shulker_box', name: 'Shulker Box', category: 'Decor', topPattern: shulkUndyedT, sidePattern: shulkUndyedS, accentColor: '#8c628c', roughness: 0.65 });
   const candleBase = regTex('ex_candle_wax', { kind: 'noise', base: '#e8d8b7', spread: 14, seed: 1502 });
   add({ id: 'minecraft:candle', name: 'Candle', category: 'Glass & Light', shape: 'candle', emissive: true, emissiveColor: '#ffbf47', topPattern: candleBase, sidePattern: candleBase, accentColor: '#e8d8b7', variantColor: '#e8d8b7', roughness: 0.7 });
-  add({ id: 'minecraft:glass_pane', name: 'Glass Pane', category: 'Glass & Light', shape: 'pane', rotatable: true, transparent: true, opacity: 0.45, topPattern: 'glass', sidePattern: 'glass', accentColor: '#d0eef4', variantColor: '#d0eef4', roughness: 0.08 });
   const barsKey = regTex('ex_iron_bars', { kind: 'special', name: 'iron_bars' });
   add({ id: 'minecraft:iron_bars', name: 'Iron Bars', category: 'Walls & Fences', shape: 'pane', rotatable: true, transparent: true, topPattern: barsKey, sidePattern: barsKey, accentColor: '#828791', variantColor: '#828791', roughness: 0.35, metalness: 0.72 });
 

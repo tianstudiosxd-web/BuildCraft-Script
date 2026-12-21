@@ -23,6 +23,11 @@ import {
   subscribeCreativeIconUpdates,
 } from '../lib/creativeBlockIcon';
 import type { ChestSlotItem } from '../lib/projects';
+import {
+  areEnchantmentsEqual,
+  getEnchantmentBookMeta,
+  type ItemEnchantment,
+} from '../lib/enchantments';
 
 interface ChestInventoryModalProps {
   open: boolean;
@@ -30,6 +35,8 @@ interface ChestInventoryModalProps {
   chestKind: 'normal' | 'trapped' | 'copper' | 'ender';
   slotCount: 27 | 54;
   items: (ChestSlotItem | null)[];
+  medievalLootActive?: boolean;
+  onMedievalLootChange?: (active: boolean) => void;
   onChangeItems: (nextItems: (ChestSlotItem | null)[]) => void;
   onClose: () => void;
 }
@@ -42,12 +49,19 @@ const FALLBACK_ICON = 'https://assets.mcasset.cloud/26.4/assets/minecraft/textur
 
 interface HeldItem {
   id: string;
+  itemId?: string;
   name: string;
   icon: string;
   iconCode: string;
   count: number;
   maxStack: number;
   tint?: string;
+  enchantments?: ItemEnchantment[];
+  enchanted?: boolean;
+  subtitle?: string;
+  isCurse?: boolean;
+  isTreasure?: boolean;
+  shortTag?: string;
 }
 
 interface TooltipInfo {
@@ -55,6 +69,9 @@ interface TooltipInfo {
   id: string;
   count?: number;
   maxStack: number;
+  enchanted?: boolean;
+  subtitle?: string;
+  isCurse?: boolean;
 }
 
 function getTabSprite(row: 'top' | 'bottom', slotIndex: number, active: boolean, totalInRow: number): string {
@@ -65,16 +82,26 @@ function getTabSprite(row: 'top' | 'bottom', slotIndex: number, active: boolean,
 
 function normalizeItems(items: (ChestSlotItem | null)[], slotCount: 27 | 54): (ChestSlotItem | null)[] {
   const out = new Array<ChestSlotItem | null>(slotCount).fill(null);
+  if (!Array.isArray(items)) return out;
   for (let i = 0; i < slotCount; i++) {
     const raw = items[i];
-    if (!raw) {
+    if (!raw || typeof raw.id !== 'string') {
       out[i] = null;
       continue;
     }
     const cleanId = raw.id.replace(/^minecraft:/, '');
     const meta = getCreativeItemById(cleanId);
     const bedrockId = meta?.id ?? toBedrockItemShortId(cleanId);
-    out[i] = bedrockId === raw.id ? raw : { ...raw, id: bedrockId };
+    const normalizedEnch = Array.isArray(raw.enchantments) ? raw.enchantments : undefined;
+    const fixedIcon =
+      meta?.iconUrl && (!raw.icon || raw.icon.includes('spyglass_model'))
+        ? meta.iconUrl
+        : raw.icon;
+    const baseItem =
+      bedrockId === raw.id && fixedIcon === raw.icon
+        ? raw
+        : { ...raw, id: bedrockId, icon: fixedIcon };
+    out[i] = normalizedEnch === raw.enchantments ? baseItem : { ...baseItem, enchantments: normalizedEnch };
   }
   return out;
 }
@@ -85,6 +112,10 @@ function ItemSprite({
   src,
   alt,
   tint,
+  enchanted,
+  shortTag,
+  isCurse,
+  isTreasure,
   className,
 }: {
   id?: string;
@@ -92,6 +123,10 @@ function ItemSprite({
   src: string;
   alt: string;
   tint?: string;
+  enchanted?: boolean;
+  shortTag?: string;
+  isCurse?: boolean;
+  isTreasure?: boolean;
   className?: string;
 }) {
   const iconState = id
@@ -150,6 +185,22 @@ function ItemSprite({
           style={{ backgroundColor: tint }}
         />
       )}
+      {enchanted && (
+        <span
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0 rounded-[2px] bg-[linear-gradient(125deg,rgba(192,132,252,0)_15%,rgba(192,132,252,0.45)_45%,rgba(232,121,249,0.55)_55%,rgba(129,140,248,0)_85%)] mix-blend-screen"
+        />
+      )}
+      {shortTag && (
+        <span
+          aria-hidden="true"
+          className={`pointer-events-none absolute top-[1px] left-[1px] rounded-[2px] bg-black/75 px-[2px] font-mono text-[7px] leading-[1.15] font-bold tracking-tight ${
+            isCurse ? 'text-[#ff7b7b]' : isTreasure ? 'text-[#fde047]' : 'text-[#f5f3ff]'
+          }`}
+        >
+          {shortTag}
+        </span>
+      )}
     </span>
   );
 }
@@ -160,6 +211,8 @@ export function ChestInventoryModal({
   chestKind,
   slotCount,
   items,
+  medievalLootActive,
+  onMedievalLootChange,
   onChangeItems,
   onClose,
 }: ChestInventoryModalProps) {
@@ -177,6 +230,12 @@ export function ChestInventoryModal({
     return Boolean(mq?.matches || navigator.maxTouchPoints > 0);
   });
   const [touchStackMode, setTouchStackMode] = useState<'1' | '64'>('1');
+  const [localMedievalLootOn, setLocalMedievalLootOn] = useState(false);
+  const medievalLootOn = medievalLootActive ?? localMedievalLootOn;
+  const setMedievalLootState = (active: boolean) => {
+    setLocalMedievalLootOn(active);
+    onMedievalLootChange?.(active);
+  };
   const trackRef = useRef<HTMLDivElement>(null);
   const draggingThumbRef = useRef(false);
   const lastDestroyHeldAtRef = useRef<number>(0);
@@ -223,7 +282,14 @@ export function ChestInventoryModal({
     if (activeTab === 'search' || q.length > 0) {
       if (!q) return CREATIVE_ITEMS;
       return CREATIVE_ITEMS.filter(
-        (it) => it.name.toLowerCase().includes(q) || it.id.toLowerCase().includes(q),
+        (it) =>
+          it.name.toLowerCase().includes(q) ||
+          it.id.toLowerCase().includes(q) ||
+          (it.itemId ? it.itemId.toLowerCase().includes(q) : false) ||
+          (it.subtitle ? it.subtitle.toLowerCase().includes(q) : false) ||
+          (it.enchantments
+            ? it.enchantments.some((en) => en.id.toLowerCase().includes(q))
+            : false),
       );
     }
     return CREATIVE_ITEMS_BY_CATEGORY[activeTab];
@@ -241,6 +307,7 @@ export function ChestInventoryModal({
       setHeld(null);
       setHoveredTip(null);
       setSelectedChestSlot(null);
+      setLocalMedievalLootOn(false);
       lastChestSlotClickRef.current = null;
       return;
     }
@@ -300,12 +367,18 @@ export function ChestInventoryModal({
 
   const quickInsertToChest = useCallback(
     (item: CreativeItem, count = item.maxStack) => {
+      const storeId = item.itemId ?? item.id;
       const next = [...normalized];
       let remaining = count;
       // First merge into matching partial stacks
       for (let i = 0; i < next.length && remaining > 0; i++) {
         const slot = next[i];
-        if (slot && slot.id === item.id && slot.count < item.maxStack) {
+        if (
+          slot &&
+          slot.id === storeId &&
+          areEnchantmentsEqual(slot.enchantments, item.enchantments) &&
+          slot.count < item.maxStack
+        ) {
           const add = Math.min(remaining, item.maxStack - slot.count);
           next[i] = { ...slot, count: slot.count + add };
           remaining -= add;
@@ -316,10 +389,11 @@ export function ChestInventoryModal({
         if (!next[i]) {
           const add = Math.min(remaining, item.maxStack);
           next[i] = {
-            id: item.id,
+            id: storeId,
             name: item.name,
             icon: item.iconUrl,
             count: add,
+            ...(item.enchantments?.length ? { enchantments: item.enchantments } : {}),
           };
           remaining -= add;
         }
@@ -337,7 +411,12 @@ export function ChestInventoryModal({
       return;
     }
     const single = e.button === 2 || isTouchSingleMode;
-    if (held && held.id === item.id) {
+    const storeId = item.itemId ?? item.id;
+    if (
+      held &&
+      (held.itemId ?? held.id) === storeId &&
+      areEnchantmentsEqual(held.enchantments, item.enchantments)
+    ) {
       const add = single ? 1 : item.maxStack;
       setHeld({
         ...held,
@@ -348,12 +427,19 @@ export function ChestInventoryModal({
     setCursorPos({ x: e.clientX, y: e.clientY });
     setHeld({
       id: item.id,
+      itemId: storeId,
       name: item.name,
       icon: item.iconUrl,
       iconCode: item.iconCode,
       count: single ? 1 : item.maxStack,
       maxStack: item.maxStack,
       tint: item.tint,
+      enchantments: item.enchantments,
+      enchanted: item.enchanted,
+      subtitle: item.subtitle,
+      isCurse: item.isCurse,
+      isTreasure: item.isTreasure,
+      shortTag: item.shortTag,
     });
   };
 
@@ -412,20 +498,40 @@ export function ChestInventoryModal({
     clientY: number,
   ): { items: (ChestSlotItem | null)[]; held: HeldItem | null } | null => {
     const slotItem = curItems[idx];
+    const heldItemId = curHeld ? curHeld.itemId ?? curHeld.id : undefined;
     // Never merge if cursor holds a different item than the clicked slot
-    if (curHeld && slotItem && curHeld.id !== slotItem.id) return null;
+    if (
+      curHeld &&
+      slotItem &&
+      (heldItemId !== slotItem.id ||
+        !areEnchantmentsEqual(curHeld.enchantments, slotItem.enchantments))
+    ) {
+      return null;
+    }
 
-    const targetId = curHeld?.id ?? slotItem?.id;
+    const targetId = heldItemId ?? slotItem?.id;
+    const targetEnchants = curHeld ? curHeld.enchantments : slotItem?.enchantments;
     if (!targetId) return null;
 
     const meta = getCreativeItemById(targetId);
     const maxStack = curHeld?.maxStack ?? meta?.maxStack ?? 64;
+    if (maxStack <= 1) return null;
     const baseCount = curHeld ? curHeld.count : 0;
-    const slotCountHere = slotItem && slotItem.id === targetId ? slotItem.count : 0;
+    const slotCountHere =
+      slotItem &&
+      slotItem.id === targetId &&
+      areEnchantmentsEqual(slotItem.enchantments, targetEnchants)
+        ? slotItem.count
+        : 0;
 
     // Require at least one other matching slot to gather (avoids unwanted pickup on fast single-stack clicks)
     const hasOtherMatching = curItems.some(
-      (s, i) => i !== idx && s !== null && s.id === targetId && s.count > 0,
+      (s, i) =>
+        i !== idx &&
+        s !== null &&
+        s.id === targetId &&
+        areEnchantmentsEqual(s.enchantments, targetEnchants) &&
+        s.count > 0,
     );
     if (!hasOtherMatching) return null;
 
@@ -449,7 +555,14 @@ export function ChestInventoryModal({
       for (let i = 0; i < next.length && remainingSpace > 0; i++) {
         if (i === idx) continue;
         const s = next[i];
-        if (!s || s.id !== targetId || s.count >= maxStack) continue;
+        if (
+          !s ||
+          s.id !== targetId ||
+          !areEnchantmentsEqual(s.enchantments, targetEnchants) ||
+          s.count >= maxStack
+        ) {
+          continue;
+        }
         const take = Math.min(remainingSpace, s.count);
         count += take;
         remainingSpace -= take;
@@ -463,7 +576,14 @@ export function ChestInventoryModal({
       for (let i = 0; i < next.length && remainingSpace > 0; i++) {
         if (i === idx) continue;
         const s = next[i];
-        if (!s || s.id !== targetId || s.count < maxStack) continue;
+        if (
+          !s ||
+          s.id !== targetId ||
+          !areEnchantmentsEqual(s.enchantments, targetEnchants) ||
+          s.count < maxStack
+        ) {
+          continue;
+        }
         const take = Math.min(remainingSpace, s.count);
         count += take;
         remainingSpace -= take;
@@ -479,12 +599,14 @@ export function ChestInventoryModal({
       items: next,
       held: {
         id: targetId,
+        itemId: targetId,
         name: curHeld?.name ?? slotItem?.name ?? meta?.name ?? targetId,
         icon: curHeld?.icon ?? slotItem?.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
         iconCode: curHeld?.iconCode ?? meta?.iconCode ?? '',
         count,
         maxStack,
         tint: curHeld?.tint ?? meta?.tint,
+        enchantments: targetEnchants,
       },
     };
   };
@@ -534,16 +656,48 @@ export function ChestInventoryModal({
       setHeld(nextHeld);
     };
 
+    const toHeldFromSlot = (slot: ChestSlotItem, count: number): HeldItem => {
+      const meta = getCreativeItemById(slot.id);
+      const enchMeta = getEnchantmentBookMeta(slot.enchantments);
+      return {
+        id: slot.id,
+        itemId: slot.id,
+        name: slot.name ?? meta?.name ?? slot.id,
+        icon: slot.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
+        iconCode: meta?.iconCode ?? '',
+        count,
+        maxStack: meta?.maxStack ?? 64,
+        tint: meta?.tint,
+        enchantments: slot.enchantments,
+        enchanted: Boolean(meta?.enchanted || slot.enchantments?.length),
+        subtitle: enchMeta.subtitle,
+        isCurse: enchMeta.isCurse,
+        isTreasure: enchMeta.isTreasure,
+        shortTag: enchMeta.shortTag,
+      };
+    };
+
     const single = isRightClick || isTouchSingleMode;
     if (held) {
+      const heldStoreId = held.itemId ?? held.id;
+      const placedSlot = (count: number): ChestSlotItem => ({
+        id: heldStoreId,
+        name: held.name,
+        icon: held.icon,
+        count,
+        ...(held.enchantments?.length ? { enchantments: held.enchantments } : {}),
+      });
       if (!current) {
         const take = single ? 1 : held.count;
-        next[idx] = { id: held.id, name: held.name, icon: held.icon, count: take };
+        next[idx] = placedSlot(take);
         const left = held.count - take;
         commitWithGather(next, left > 0 ? { ...held, count: left } : null, true);
         return;
       }
-      if (current.id === held.id) {
+      if (
+        current.id === heldStoreId &&
+        areEnchantmentsEqual(current.enchantments, held.enchantments)
+      ) {
         const space = held.maxStack - current.count;
         if (space <= 0) {
           commitWithGather(normalized, held, false);
@@ -555,65 +709,26 @@ export function ChestInventoryModal({
         commitWithGather(next, left > 0 ? { ...held, count: left } : null, true);
         return;
       }
-      // Swap different items
-      const meta = getCreativeItemById(current.id);
-      next[idx] = { id: held.id, name: held.name, icon: held.icon, count: held.count };
-      commitWithGather(
-        next,
-        {
-          id: current.id,
-          name: current.name ?? meta?.name ?? current.id,
-          icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
-          iconCode: meta?.iconCode ?? '',
-          count: current.count,
-          maxStack: meta?.maxStack ?? 64,
-          tint: meta?.tint,
-        },
-        true,
-      );
+      // Swap different items (including different enchanted books)
+      next[idx] = placedSlot(held.count);
+      commitWithGather(next, toHeldFromSlot(current, current.count), true);
       return;
     }
 
     // Empty cursor -> pick up (full stack on left click, half on right click)
     if (!current) return;
-    const meta = getCreativeItemById(current.id);
-    const maxStack = meta?.maxStack ?? 64;
     if ((isRightClick || isTouchSingleMode) && current.count > 1) {
       const pick = isTouchSingleMode && !isRightClick ? 1 : Math.ceil(current.count / 2);
       const remain = current.count - pick;
       next[idx] = remain > 0 ? { ...current, count: remain } : null;
       setCursorPos({ x: e.clientX, y: e.clientY });
-      commitWithGather(
-        next,
-        {
-          id: current.id,
-          name: current.name ?? meta?.name ?? current.id,
-          icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
-          iconCode: meta?.iconCode ?? '',
-          count: pick,
-          maxStack,
-          tint: meta?.tint,
-        },
-        true,
-      );
+      commitWithGather(next, toHeldFromSlot(current, pick), true);
       return;
     }
 
     next[idx] = null;
     setCursorPos({ x: e.clientX, y: e.clientY });
-    commitWithGather(
-      next,
-      {
-        id: current.id,
-        name: current.name ?? meta?.name ?? current.id,
-        icon: current.icon ?? meta?.iconUrl ?? FALLBACK_ICON,
-        iconCode: meta?.iconCode ?? '',
-        count: current.count,
-        maxStack,
-        tint: meta?.tint,
-      },
-      true,
-    );
+    commitWithGather(next, toHeldFromSlot(current, current.count), true);
   };
 
   const handleChestSlotWheel = (e: ReactWheelEvent, idx: number) => {
@@ -634,6 +749,18 @@ export function ChestInventoryModal({
   const handleClearChest = () => {
     onChangeItems(new Array<ChestSlotItem | null>(slotCount).fill(null));
     setSelectedChestSlot(null);
+    setMedievalLootState(false);
+  };
+
+  const handleToggleMedievalLoot = () => {
+    if (medievalLootOn) {
+      setMedievalLootState(false);
+      return;
+    }
+    setHeld(null);
+    setSelectedChestSlot(null);
+    onChangeItems(new Array<ChestSlotItem | null>(slotCount).fill(null));
+    setMedievalLootState(true);
   };
 
   if (!open) return null;
@@ -783,8 +910,11 @@ export function ChestInventoryModal({
                           ? () =>
                               setHoveredTip({
                                 name: item.name,
-                                id: `minecraft:${item.id}`,
+                                id: `minecraft:${item.itemId ?? item.id}`,
                                 maxStack: item.maxStack,
+                                enchanted: item.enchanted,
+                                subtitle: item.subtitle,
+                                isCurse: item.isCurse,
                               })
                           : undefined
                       }
@@ -799,11 +929,15 @@ export function ChestInventoryModal({
                       {item && (
                         <>
                           <ItemSprite
-                            id={item.id}
+                            id={item.itemId ?? item.id}
                             iconCode={item.iconCode}
                             src={item.iconUrl}
-                            alt={item.name}
+                            alt={item.subtitle ? `${item.name} (${item.subtitle})` : item.name}
                             tint={item.tint}
+                            enchanted={item.enchanted}
+                            shortTag={item.shortTag}
+                            isCurse={item.isCurse}
+                            isTreasure={item.isTreasure}
                             className="h-[84%] w-[84%]"
                           />
                           <span className="pointer-events-none absolute inset-[2px] hidden bg-white/40 group-hover:block" />
@@ -987,8 +1121,12 @@ export function ChestInventoryModal({
               >
                 {chestTitle}
               </span>
-              <span className="font-mono text-[11px] font-bold text-[#5a5a5a] tabular-nums">
-                {occupiedCount}/{slotCount}
+              <span
+                className={`font-mono text-[11px] font-bold tabular-nums ${
+                  medievalLootOn ? 'text-[#9a6518]' : 'text-[#5a5a5a]'
+                }`}
+              >
+                {medievalLootOn ? 'AUTO' : `${occupiedCount}/${slotCount}`}
               </span>
             </div>
             <div className="flex items-center gap-1.5">
@@ -1022,62 +1160,137 @@ export function ChestInventoryModal({
           </div>
 
           {/* Chest Slot Grid: 27 (9x3) or 54 (9x6) */}
-          <div className="grid grid-cols-9 gap-0">
-            {normalized.map((slot, idx) => {
-              const meta = slot ? getCreativeItemById(slot.id) : undefined;
-              const isSelected = selectedChestSlot === idx;
-              return (
-                <button
-                  key={idx}
-                  type="button"
-                  onClick={(e) => handleChestSlotAction(e, idx, false)}
-                  onContextMenu={(e) => handleChestSlotAction(e, idx, true)}
-                  onWheel={(e) => handleChestSlotWheel(e, idx)}
-                  onMouseEnter={() => {
-                    if (slot) {
-                      setHoveredTip({
-                        name: slot.name ?? meta?.name ?? slot.id,
-                        id: `minecraft:${slot.id}`,
-                        count: slot.count,
-                        maxStack: meta?.maxStack ?? 64,
-                      });
-                    }
-                  }}
-                  onMouseLeave={() => setHoveredTip(null)}
-                  className={`group relative flex aspect-square cursor-pointer items-center justify-center ${
-                    isSelected ? 'z-10' : ''
-                  }`}
-                  style={{
-                    backgroundImage: `url(${MC_UI}/slot.png)`,
-                    backgroundSize: '100% 100%',
-                    touchAction: 'manipulation',
-                    ...PIXEL_STYLE,
-                  }}
-                >
-                  {slot && (
-                    <>
-                      <ItemSprite
-                        id={slot.id}
-                        iconCode={meta?.iconCode}
-                        src={slot.icon ?? meta?.iconUrl ?? FALLBACK_ICON}
-                        alt={slot.name ?? slot.id}
-                        tint={meta?.tint}
-                        className="h-[84%] w-[84%]"
-                      />
-                      {slot.count > 1 && (
-                        <span
-                          className="pointer-events-none absolute right-[2px] bottom-[1px] font-mono text-[11px] leading-none font-bold text-white tabular-nums"
-                          style={{ textShadow: '1px 1px 0 #3f3f3f' }}
-                        >
-                          {slot.count}
-                        </span>
-                      )}
-                    </>
-                  )}
-                  <span className="pointer-events-none absolute inset-[2px] hidden bg-white/40 group-hover:block" />
-                </button>
-              );
-            })}
+          <div className="relative">
+            <div
+              className={`grid grid-cols-9 gap-0 ${
+                medievalLootOn ? 'pointer-events-none brightness-[0.35] saturate-50' : ''
+              }`}
+              aria-disabled={medievalLootOn}
+            >
+              {normalized.map((slot, idx) => {
+                const meta = slot ? getCreativeItemById(slot.id) : undefined;
+                const enchMeta = slot ? getEnchantmentBookMeta(slot.enchantments) : {};
+                const isEnchanted = Boolean(meta?.enchanted || slot?.enchantments?.length);
+                const isSelected = !medievalLootOn && selectedChestSlot === idx;
+                return (
+                  <button
+                    key={idx}
+                    type="button"
+                    disabled={medievalLootOn}
+                    onClick={medievalLootOn ? undefined : (e) => handleChestSlotAction(e, idx, false)}
+                    onContextMenu={medievalLootOn ? undefined : (e) => handleChestSlotAction(e, idx, true)}
+                    onWheel={medievalLootOn ? undefined : (e) => handleChestSlotWheel(e, idx)}
+                    onMouseEnter={() => {
+                      if (!medievalLootOn && slot) {
+                        setHoveredTip({
+                          name: slot.name ?? meta?.name ?? slot.id,
+                          id: `minecraft:${slot.id}`,
+                          count: slot.count,
+                          maxStack: meta?.maxStack ?? 64,
+                          enchanted: isEnchanted,
+                          subtitle: enchMeta.subtitle,
+                          isCurse: enchMeta.isCurse,
+                        });
+                      }
+                    }}
+                    onMouseLeave={() => setHoveredTip(null)}
+                    className={`group relative flex aspect-square items-center justify-center ${
+                      medievalLootOn ? 'cursor-not-allowed' : 'cursor-pointer'
+                    } ${isSelected ? 'z-10' : ''}`}
+                    style={{
+                      backgroundImage: `url(${MC_UI}/slot.png)`,
+                      backgroundSize: '100% 100%',
+                      touchAction: 'manipulation',
+                      ...PIXEL_STYLE,
+                    }}
+                  >
+                    {!medievalLootOn && slot && (
+                      <>
+                        <ItemSprite
+                          id={slot.id}
+                          iconCode={meta?.iconCode}
+                          src={slot.icon ?? meta?.iconUrl ?? FALLBACK_ICON}
+                          alt={
+                            enchMeta.subtitle
+                              ? `${slot.name ?? slot.id} (${enchMeta.subtitle})`
+                              : slot.name ?? slot.id
+                          }
+                          tint={meta?.tint}
+                          enchanted={isEnchanted}
+                          shortTag={enchMeta.shortTag}
+                          isCurse={enchMeta.isCurse}
+                          isTreasure={enchMeta.isTreasure}
+                          className="h-[84%] w-[84%]"
+                        />
+                        {slot.count > 1 && (
+                          <span
+                            className="pointer-events-none absolute right-[2px] bottom-[1px] font-mono text-[11px] leading-none font-bold text-white tabular-nums"
+                            style={{ textShadow: '1px 1px 0 #3f3f3f' }}
+                          >
+                            {slot.count}
+                          </span>
+                        )}
+                      </>
+                    )}
+                    {!medievalLootOn && (
+                      <span className="pointer-events-none absolute inset-[2px] hidden bg-white/40 group-hover:block" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+
+            {medievalLootOn && (
+              <div className="pointer-events-none absolute inset-0 flex items-center justify-center bg-black/50">
+                <span className="font-mc-ten -rotate-6 italic text-center text-[22px] leading-none font-normal tracking-wider text-[#fde68a] select-none [text-shadow:0_3px_0_#1e1e1f,0_0_10px_rgba(0,0,0,0.65)] sm:text-[26px]">
+                  Random Loot
+                </span>
+              </div>
+            )}
+          </div>
+
+          {/* Chest Footer: Responsive Medieval Loot Controls (mobile, tablet, desktop) */}
+          <div className="mt-2 flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-pressed={medievalLootOn}
+              onClick={handleToggleMedievalLoot}
+              onMouseEnter={() =>
+                setHoveredTip({
+                  name: medievalLootOn ? 'Medieval Loot: ON' : 'Medieval Loot',
+                  id: 'tab:medieval-loot',
+                  maxStack: 0,
+                  subtitle: medievalLootOn
+                    ? 'Randomized on every spawn in .js (tap to turn OFF)'
+                    : 'Enable random medieval loot per spawn in .js',
+                })
+              }
+              onMouseLeave={() => setHoveredTip(null)}
+              className="flex h-[30px] flex-1 min-w-0 cursor-pointer items-center justify-center gap-1.5 px-2.5 font-mono text-[11px] font-bold tracking-tight text-white transition-none hover:brightness-110 active:translate-y-px sm:text-[12px]"
+              style={{
+                backgroundColor: medievalLootOn ? '#9a6518' : '#5e564c',
+                borderTop: `2px solid ${medievalLootOn ? '#f5c76b' : '#9c9284'}`,
+                borderLeft: `2px solid ${medievalLootOn ? '#f5c76b' : '#9c9284'}`,
+                borderRight: `2px solid ${medievalLootOn ? '#5c3a09' : '#3a342d'}`,
+                borderBottom: `2px solid ${medievalLootOn ? '#5c3a09' : '#3a342d'}`,
+                outline: '1px solid #000000',
+                textShadow: '1px 1px 0 #1e1e1e',
+              }}
+            >
+              <svg
+                viewBox="0 0 12 12"
+                className="h-[14px] w-[14px] shrink-0"
+                style={{ shapeRendering: 'crispEdges' }}
+                aria-hidden="true"
+              >
+                <path d="M9 1h2v2h-1v1H9v1H8v1H7v1H6V6h1V5h1V4h1V3h1V1z" fill={medievalLootOn ? '#fde68a' : '#e5e7eb'} />
+                <path d="M2 6h2v1h1v1h1v2H5V9H4V8H3V7H2V6z" fill="#d97706" />
+                <path d="M1 9h2v2H1V9z" fill="#78350f" />
+              </svg>
+              <span className="truncate">
+                Medieval Loot{medievalLootOn ? ': ON' : ''}
+              </span>
+            </button>
           </div>
         </div>
       </div>
@@ -1094,9 +1307,16 @@ export function ChestInventoryModal({
             boxShadow: 'inset 0 0 0 1px #28007f, 0 4px 14px rgba(0,0,0,0.6)',
           }}
         >
-          <div className="font-bold text-white">{hoveredTip.name}</div>
+          <div className={`font-bold ${hoveredTip.enchanted ? 'text-[#ffff55]' : 'text-white'}`}>
+            {hoveredTip.name}
+          </div>
+          {hoveredTip.subtitle && (
+            <div className={`text-[10.5px] ${hoveredTip.isCurse ? 'text-[#ff5555]' : 'text-[#aaaaaa]'}`}>
+              {hoveredTip.subtitle}
+            </div>
+          )}
           {!hoveredTip.id.startsWith('tab:') && (
-            <div className="text-[10px] text-[#aaaaaa]">{hoveredTip.id}</div>
+            <div className="text-[10px] text-[#7c7c7c]">{hoveredTip.id}</div>
           )}
           {hoveredTip.count !== undefined && (
             <div className="text-[10px] text-[#55ffff]">
@@ -1113,11 +1333,15 @@ export function ChestInventoryModal({
           style={{ left: cursorPos.x, top: cursorPos.y }}
         >
           <ItemSprite
-            id={held.id}
+            id={held.itemId ?? held.id}
             iconCode={held.iconCode}
             src={held.icon}
-            alt={held.name}
+            alt={held.subtitle ? `${held.name} (${held.subtitle})` : held.name}
             tint={held.tint}
+            enchanted={held.enchanted}
+            shortTag={held.shortTag}
+            isCurse={held.isCurse}
+            isTreasure={held.isTreasure}
             className="h-[36px] w-[36px]"
           />
           {held.count > 1 && (

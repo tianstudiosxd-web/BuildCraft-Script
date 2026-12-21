@@ -1,5 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
+  AlertTriangle,
   Box,
   ClipboardPaste,
   Compass,
@@ -12,16 +13,19 @@ import {
   MousePointerClick,
   PlusSquare,
   Redo2,
+  RotateCcw,
   RotateCw,
   Save,
   Trash2,
   Undo2,
 } from 'lucide-react';
-import { BuilderViewport, type BuilderMode, type PlacementContext } from './BuilderViewport';
+import { BuilderViewport, type BuilderMode, type CameraPreset, type PlacementContext } from './BuilderViewport';
 import { BlockPalette } from './BlockPalette';
 import { CodePanel } from './CodePanel';
 import { CreateNewModal } from './CreateNewModal';
 import { ProjectsModal } from './ProjectsModal';
+import type { StructureTemplate } from '../lib/templates';
+import type { ImportedStructure } from '../lib/structureImporter';
 import { ChestInventoryModal } from './ChestInventoryModal';
 import {
   BLOCK_MAP,
@@ -77,8 +81,8 @@ interface BuilderWorkspaceProps {
 const DEFAULT_BLOCK_ID = 'minecraft:grass_block';
 const FACING_ORDER: BlockFacing[] = ['north', 'east', 'south', 'west'];
 const MAX_HISTORY = 40;
-const GRID_MIN_XZ = -16;
-const GRID_MAX_XZ = 15;
+const GRID_MIN_XZ = -24;
+const GRID_MAX_XZ = 23;
 const GRID_MAX_Y = 31;
 
 function useIsMobile(): boolean {
@@ -114,6 +118,7 @@ export function BuilderWorkspace({
   const [scriptMode, setScriptMode] = useState<ScriptMode>('compact');
   const [blocks, setBlocks] = useState<Record<string, string>>({});
   const [chestInventories, setChestInventories] = useState<Record<string, (ChestSlotItem | null)[]>>({});
+  const [medievalLootChests, setMedievalLootChests] = useState<string[]>([]);
   const [activeChestKey, setActiveChestKey] = useState<string | null>(null);
 
   const [history, setHistory] = useState<Record<string, string>[]>([]);
@@ -135,6 +140,9 @@ export function BuilderWorkspace({
   const [clipboard, setClipboard] = useState<BlockEntry[]>([]);
   const [pasteRotation, setPasteRotation] = useState<0 | 90 | 180 | 270>(0);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('js');
+  const exportFormatRef = useRef<ExportFormat>(exportFormat);
+  exportFormatRef.current = exportFormat;
+  const cameraPresetRef = useRef<((preset: CameraPreset) => void) | null>(null);
   const hoverCoordRef = useRef<[number, number, number] | null>(null);
   const modeRef = useRef<BuilderMode>(mode);
   modeRef.current = mode;
@@ -142,7 +150,7 @@ export function BuilderWorkspace({
     hoverCoordRef.current = coord;
   }, []);
 
-  const [toast, setToast] = useState<string | null>(null);
+  const [toast, setToast] = useState<{ message: string; variant?: 'default' | 'warning' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
@@ -168,10 +176,11 @@ export function BuilderWorkspace({
   const [paletteHeaderH, setPaletteHeaderH] = useState(44);
   const [isResizing, setIsResizing] = useState(false);
 
-  const showToast = useCallback((message: string) => {
-    setToast(message);
+  const showToast = useCallback((message: string, variant: 'default' | 'warning' = 'default') => {
+    setToast({ message, variant });
     if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
-    toastTimerRef.current = window.setTimeout(() => setToast(null), 2200);
+    const duration = variant === 'warning' ? 3200 : 2200;
+    toastTimerRef.current = window.setTimeout(() => setToast(null), duration);
   }, []);
 
   const rotateFacing = useCallback(() => {
@@ -326,11 +335,12 @@ export function BuilderWorkspace({
         commandName,
         blocks: deferredBlocks,
         chestInventories,
+        medievalLootChests,
         mode: scriptMode,
       }),
       mcStructureStats: null,
     };
-  }, [codeVisible, exportFormat, title, commandName, deferredBlocks, chestInventories, scriptMode]);
+  }, [codeVisible, exportFormat, title, commandName, deferredBlocks, chestInventories, medievalLootChests, scriptMode]);
 
   const commitBlocks = useCallback(
     (updater: (prev: Record<string, string>) => Record<string, string>) => {
@@ -589,10 +599,25 @@ export function BuilderWorkspace({
             return next;
           });
         }
+        if (exportFormatRef.current === 'mcstructure') {
+          showToast('this action not supported in this format', 'warning');
+          return;
+        }
         setActiveChestKey(blockKey);
       }
     },
     [commitBlocks, showToast],
+  );
+
+  const handleExportFormatChange = useCallback(
+    (nextFormat: ExportFormat) => {
+      setExportFormat(nextFormat);
+      if (nextFormat === 'mcstructure' && activeChestKey !== null) {
+        setActiveChestKey(null);
+        showToast('this action not supported in this format', 'warning');
+      }
+    },
+    [activeChestKey, showToast],
   );
 
   const activeChestInfo = useMemo(() => {
@@ -607,6 +632,19 @@ export function BuilderWorkspace({
         ...prev,
         [activeChestInfo.canonicalKey]: nextItems,
       }));
+      setSaveState('dirty');
+    },
+    [activeChestInfo],
+  );
+
+  const handleMedievalLootChange = useCallback(
+    (active: boolean) => {
+      if (!activeChestInfo) return;
+      const key = activeChestInfo.canonicalKey;
+      setMedievalLootChests((prev) => {
+        if (active) return prev.includes(key) ? prev : [...prev, key];
+        return prev.filter((k) => k !== key);
+      });
       setSaveState('dirty');
     },
     [activeChestInfo],
@@ -786,6 +824,7 @@ export function BuilderWorkspace({
       title,
       blocks,
       chestInventories,
+      medievalLootChests,
       scriptMode,
       commandName: sanitizeCommandName(commandName),
       updatedAt: Date.now(),
@@ -801,7 +840,7 @@ export function BuilderWorkspace({
       setSaveState('dirty');
       showToast(error instanceof Error ? error.message.slice(0, 80) : 'Failed to save project.');
     }
-  }, [blocks, chestInventories, commandName, projectId, scriptMode, showToast, title]);
+  }, [blocks, chestInventories, commandName, medievalLootChests, projectId, scriptMode, showToast, title]);
 
   const saveTimerRef = useRef<number | null>(null);
   const saveIdleRef = useRef<number | null>(null);
@@ -841,11 +880,12 @@ export function BuilderWorkspace({
       commandName,
       blocks: blocksRef.current,
       chestInventories,
+      medievalLootChests,
       mode: scriptMode,
     });
     downloadScriptFile(safeTitle, code);
     showToast(`Downloaded ${sanitizeFileName(safeTitle)}.js`);
-  }, [chestInventories, commandName, exportFormat, scriptMode, showToast, title]);
+  }, [chestInventories, commandName, exportFormat, medievalLootChests, scriptMode, showToast, title]);
 
   const handleSelectBlock = useCallback((id: string) => {
     setSelectedBlockId(id);
@@ -900,6 +940,7 @@ export function BuilderWorkspace({
     setCommandName(sanitizeCommandName(cleanTitle) || 'my_build');
     setBlocks({});
     setChestInventories({});
+    setMedievalLootChests([]);
     setActiveChestKey(null);
     setHistory([]);
     setFuture([]);
@@ -910,6 +951,50 @@ export function BuilderWorkspace({
     showToast(`New structure "${cleanTitle}" ready.`);
   };
 
+  const handleCreateFromTemplate = (template: StructureTemplate) => {
+    setProjectId(generateProjectId());
+    setIsPersisted(false);
+    setTitle(template.name);
+    setCommandName(sanitizeCommandName(template.commandName) || 'my_build');
+    setBlocks({ ...template.blocks });
+    setChestInventories({});
+    setMedievalLootChests([]);
+    setActiveChestKey(null);
+    setHistory([]);
+    setFuture([]);
+    setSelectedKeys([]);
+    setSaveState('dirty');
+    setStartMenuOpen(false);
+    setStartMenuClosable(false);
+    showToast(`Template "${template.name}" ready.`);
+  };
+
+  const handleImportStructure = (imported: ImportedStructure) => {
+    setProjectId(generateProjectId());
+    setIsPersisted(false);
+    setTitle(imported.title);
+    setCommandName(imported.commandName);
+    setBlocks(imported.blocks);
+    setChestInventories(imported.chestInventories);
+    setMedievalLootChests([]);
+    setExportFormat(imported.format);
+    setActiveChestKey(null);
+    setHistory([]);
+    setFuture([]);
+    setSelectedKeys([]);
+    setSaveState('dirty');
+    setStartMenuOpen(false);
+    setStartMenuClosable(false);
+    if (imported.clippedCount > 0) {
+      showToast(
+        `Imported "${imported.title}" (${imported.blockCount} blocks; ${imported.clippedCount} clipped to 48×32×48 grid).`,
+        'warning',
+      );
+    } else {
+      showToast(`Imported "${imported.title}" (${imported.blockCount} blocks).`);
+    }
+  };
+
   const handleLoadProject = (proj: BuilderProject) => {
     setProjectId(proj.id);
     setIsPersisted(true);
@@ -918,6 +1003,7 @@ export function BuilderWorkspace({
     setScriptMode(proj.scriptMode);
     setBlocks(proj.blocks);
     setChestInventories(proj.chestInventories ?? {});
+    setMedievalLootChests(proj.medievalLootChests ?? []);
     setActiveChestKey(null);
     setHistory([]);
     setFuture([]);
@@ -1321,6 +1407,42 @@ export function BuilderWorkspace({
                 </span>
               </button>
             </div>
+
+            <div
+              role="group"
+              aria-label="Camera views"
+              className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/70 p-0.5 text-[11px] font-semibold text-slate-200"
+            >
+              <button
+                type="button"
+                onClick={() => cameraPresetRef.current?.('iso')}
+                title="Isometric View (Reset)"
+                aria-label="Isometric View"
+                className="flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 hover:bg-slate-800 hover:text-white sm:px-2"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span className="hidden sm:inline">Iso</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => cameraPresetRef.current?.('top')}
+                title="Top View"
+                aria-label="Top View"
+                className="cursor-pointer rounded-md px-1.5 py-1 hover:bg-slate-800 hover:text-white sm:px-2"
+              >
+                Top
+              </button>
+              <button
+                type="button"
+                onClick={() => cameraPresetRef.current?.('front')}
+                title="Front View"
+                aria-label="Front View"
+                className="flex cursor-pointer items-center gap-1 rounded-md px-1.5 py-1 hover:bg-slate-800 hover:text-white sm:px-2"
+              >
+                <Compass className="h-3.5 w-3.5 sm:hidden" />
+                <span className="hidden sm:inline">Front</span>
+              </button>
+            </div>
           </div>
 
           <div className="flex shrink-0 items-center gap-1 lg:border-l lg:border-slate-700/80 lg:pl-1.5">
@@ -1388,6 +1510,7 @@ export function BuilderWorkspace({
                   onPasteAt={handlePasteAt}
                   onInteractBlock={handleInteractBlock}
                   onHoverCoordChange={handleHoverCoordChange}
+                  cameraPresetRef={cameraPresetRef}
                   showFps={showFps}
                   showGrid={showGrid}
                 />
@@ -1453,7 +1576,7 @@ export function BuilderWorkspace({
               <CodePanel
                 code={codePreview.code}
                 exportFormat={exportFormat}
-                onExportFormatChange={setExportFormat}
+                onExportFormatChange={handleExportFormatChange}
                 scriptMode={scriptMode}
                 onScriptModeChange={handleScriptModeChange}
                 commandName={commandName}
@@ -1502,6 +1625,7 @@ export function BuilderWorkspace({
                 onPasteAt={handlePasteAt}
                 onInteractBlock={handleInteractBlock}
                 onHoverCoordChange={handleHoverCoordChange}
+                cameraPresetRef={cameraPresetRef}
                 showFps={showFps}
                 showGrid={showGrid}
               />
@@ -1569,7 +1693,7 @@ export function BuilderWorkspace({
                 <CodePanel
                   code={codePreview.code}
                   exportFormat={exportFormat}
-                  onExportFormatChange={setExportFormat}
+                  onExportFormatChange={handleExportFormatChange}
                   scriptMode={scriptMode}
                   onScriptModeChange={handleScriptModeChange}
                   commandName={commandName}
@@ -1584,8 +1708,18 @@ export function BuilderWorkspace({
         )}
 
         {toast && (
-          <div className="pointer-events-none fixed bottom-4 left-1/2 z-40 -translate-x-1/2 rounded-xl border border-slate-700 bg-slate-950/92 px-4 py-2 text-xs font-semibold text-white shadow-xl">
-            {toast}
+          <div
+            role={toast.variant === 'warning' ? 'alert' : 'status'}
+            className={`pointer-events-none fixed bottom-4 left-1/2 z-40 flex -translate-x-1/2 items-center gap-2 rounded-xl border px-4 py-2 text-xs font-semibold shadow-xl ${
+              toast.variant === 'warning'
+                ? 'border-amber-400/70 bg-amber-950/95 text-amber-100'
+                : 'border-slate-700 bg-slate-950/92 text-white'
+            }`}
+          >
+            {toast.variant === 'warning' && (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-amber-400" />
+            )}
+            <span>{toast.message}</span>
           </div>
         )}
       </div>
@@ -1608,6 +1742,9 @@ export function BuilderWorkspace({
         open={startMenuOpen}
         projects={projects}
         onCreateNew={(name) => handleCreateNew(name)}
+        onSelectTemplate={handleCreateFromTemplate}
+        onImportStructure={handleImportStructure}
+        onImportError={(msg) => showToast(msg, 'warning')}
         onLoadProject={handleLoadProject}
         onDeleteProject={handleDeleteProject}
         onBackHome={onBackHome}
@@ -1622,7 +1759,7 @@ export function BuilderWorkspace({
       />
 
       <ChestInventoryModal
-        open={Boolean(activeChestInfo)}
+        open={Boolean(activeChestInfo) && exportFormat !== 'mcstructure'}
         chestTitle={activeChestInfo?.chestTitle ?? 'Chest'}
         chestKind={activeChestInfo?.chestKind ?? 'normal'}
         slotCount={activeChestInfo?.slots ?? 27}
@@ -1631,6 +1768,12 @@ export function BuilderWorkspace({
             ? chestInventories[activeChestInfo.canonicalKey] ?? []
             : []
         }
+        medievalLootActive={
+          activeChestInfo
+            ? medievalLootChests.includes(activeChestInfo.canonicalKey)
+            : false
+        }
+        onMedievalLootChange={handleMedievalLootChange}
         onChangeItems={handleChestItemsChange}
         onClose={() => setActiveChestKey(null)}
       />

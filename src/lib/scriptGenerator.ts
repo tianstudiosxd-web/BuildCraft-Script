@@ -1,4 +1,13 @@
 import { toBedrockBlockId } from './bedrockIds';
+import type { ItemEnchantment } from './enchantments';
+import {
+  DECOR_POOL,
+  FOOD_POOL,
+  GEAR_POOL,
+  MEDIEVAL_ENCHANT_IDS,
+  ORE_MATERIAL_POOL,
+  type LootEntry,
+} from './medievalLoot';
 
 export type ScriptMode = 'compact' | 'detailed';
 
@@ -12,6 +21,7 @@ export interface BlockEntry {
 export interface ScriptChestItem {
   id: string;
   count: number;
+  enchantments?: ItemEnchantment[];
 }
 
 function getBaseBlockId(blockId: string): string {
@@ -186,9 +196,10 @@ export function generateBedrockScript(options: {
   commandName: string;
   blocks: Record<string, string>;
   chestInventories?: Record<string, (ScriptChestItem | null)[]>;
+  medievalLootChests?: string[];
   mode: ScriptMode;
 }): string {
-  const { title, commandName, blocks, chestInventories, mode } = options;
+  const { title, commandName, blocks, chestInventories, medievalLootChests, mode } = options;
   const safeCmd = sanitizeCommandName(commandName);
   const fnName = sanitizeFunctionName(title);
   const entries = entriesFromMap(blocks);
@@ -252,21 +263,40 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     blockEntryMap.set(makeBlockKey(e.x, e.y, e.z), e);
   }
 
+  const medievalSet = new Set<string>(medievalLootChests ?? []);
+  const medievalChestEntries: Array<{ x: number; y: number; z: number }> = [];
+  if (medievalSet.size > 0) {
+    for (const key of medievalSet) {
+      const [cx, cy, cz] = parseBlockKey(key);
+      const entry = blockEntryMap.get(makeBlockKey(cx, cy, cz));
+      if (!entry || !isContainerChestBlock(entry.blockId)) continue;
+      medievalChestEntries.push({
+        x: cx - minX,
+        y: cy - minY,
+        z: cz - minZ,
+      });
+    }
+    medievalChestEntries.sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x);
+  }
+
   const chestDataEntries: Array<{
     x: number;
     y: number;
     z: number;
-    items: Array<[number, string, number]>;
+    items: Array<[number, string, number, Array<[string, number]>?]>;
   }> = [];
+
+  let hasEnchantments = false;
 
   if (chestInventories) {
     for (const [key, slots] of Object.entries(chestInventories)) {
+      if (medievalSet.has(key)) continue;
       if (!Array.isArray(slots) || slots.length === 0) continue;
       const [cx, cy, cz] = parseBlockKey(key);
       const entry = blockEntryMap.get(makeBlockKey(cx, cy, cz));
       if (!entry || !isContainerChestBlock(entry.blockId)) continue;
 
-      const items: Array<[number, string, number]> = [];
+      const items: Array<[number, string, number, Array<[string, number]>?]> = [];
       for (let slotIndex = 0; slotIndex < Math.min(slots.length, 54); slotIndex++) {
         const slot = slots[slotIndex];
         if (!slot || typeof slot.id !== 'string') continue;
@@ -274,7 +304,22 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         if (!Number.isFinite(count) || count <= 0) continue;
         const fullItemId = toFullBedrockItemId(slot.id);
         if (!fullItemId || fullItemId === 'minecraft:') continue;
-        items.push([slotIndex, fullItemId, Math.max(1, Math.min(64, count))]);
+        const validEnchants: Array<[string, number]> = [];
+        if (Array.isArray(slot.enchantments)) {
+          for (const ench of slot.enchantments) {
+            if (!ench || typeof ench.id !== 'string') continue;
+            const enchId = ench.id.replace(/^minecraft:/, '').trim();
+            const level = Math.floor(Number(ench.level));
+            if (!enchId || !Number.isFinite(level) || level < 1) continue;
+            validEnchants.push([enchId, Math.max(1, Math.min(255, level))]);
+          }
+        }
+        if (validEnchants.length > 0) {
+          hasEnchantments = true;
+          items.push([slotIndex, fullItemId, Math.max(1, Math.min(64, count)), validEnchants]);
+        } else {
+          items.push([slotIndex, fullItemId, Math.max(1, Math.min(64, count))]);
+        }
       }
 
       if (items.length > 0) {
@@ -291,6 +336,7 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   }
 
   const hasChests = chestDataEntries.length > 0;
+  const hasMedievalLoot = medievalChestEntries.length > 0;
   const usesFill = mode === 'compact';
   const ops: BuildOp[] = usesFill
     ? compressBlocks(normalized)
@@ -302,7 +348,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   const importParts = ['system'];
   if (hasFillOp) importParts.push('BlockVolume');
   if (needsHelper) importParts.push('BlockPermutation');
-  if (hasChests) importParts.push('ItemStack');
+  if (hasChests || hasMedievalLoot) importParts.push('ItemStack');
+  if (hasEnchantments || hasMedievalLoot) importParts.push('EnchantmentTypes');
   const imports = `import { ${importParts.join(', ')} } from "@minecraft/server";`;
 
   const paletteList = [...uniqueBlocks].sort();
@@ -523,12 +570,39 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     ${placeCall}
   }`;
 
+  const needsEnchantHelper = hasEnchantments || hasMedievalLoot;
+  const enchantHelperSection = needsEnchantHelper
+    ? `function applyEnchantments(stack, enchants) {
+  if (!Array.isArray(enchants) || enchants.length === 0) return;
+  const comp =
+    stack.getComponent("minecraft:enchantable") ??
+    stack.getComponent("enchantable");
+  if (!comp) return;
+  for (const [enchId, level] of enchants) {
+    try {
+      const enchType =
+        EnchantmentTypes.get(enchId) ??
+        EnchantmentTypes.get("minecraft:" + enchId);
+      if (!enchType) continue;
+      comp.addEnchantment({ type: enchType, level });
+    } catch {}
+  }
+}
+
+`
+    : '';
+
   const chestDataSection = hasChests
     ? `const CHEST_DATA = [
 ${chestDataEntries
   .map((chest) => {
     const itemLines = chest.items
-      .map(([slot, itemId, count]) => `    [${slot}, ${JSON.stringify(itemId)}, ${count}],`)
+      .map(([slot, itemId, count, enchants]) => {
+        if (enchants && enchants.length > 0) {
+          return `    [${slot}, ${JSON.stringify(itemId)}, ${count}, ${JSON.stringify(enchants)}],`;
+        }
+        return `    [${slot}, ${JSON.stringify(itemId)}, ${count}],`;
+      })
       .join('\n');
     return `  [${chest.x}, ${chest.y}, ${chest.z}, [\n${itemLines}\n  ]],`;
   })
@@ -552,12 +626,16 @@ function fillChest(dimension, origin, rx, ry, rz, items, attempt = 0) {
   try {
     container.clearAll();
   } catch {}
-  for (const [slot, itemId, count] of items) {
+  for (const [slot, itemId, count${hasEnchantments ? ', enchants' : ''}] of items) {
     if (slot < 0 || slot >= container.size) continue;
     try {
       const stack = new ItemStack(itemId, 1);
       const maxAmt = stack.maxAmount || 64;
-      stack.amount = Math.max(1, Math.min(count, maxAmt));
+      stack.amount = Math.max(1, Math.min(count, maxAmt));${
+        hasEnchantments
+          ? '\n      if (enchants) applyEnchantments(stack, enchants);'
+          : ''
+      }
       container.setItem(slot, stack);
     } catch {}
   }
@@ -566,11 +644,126 @@ function fillChest(dimension, origin, rx, ry, rz, items, attempt = 0) {
 `
     : '';
 
-  const chestRunnerLogic = hasChests
-    ? `\n  for (const [rx, ry, rz, items] of CHEST_DATA) {
-    fillChest(dimension, origin, rx, ry, rz, items);
-  }`
+  const serializePool = (pool: LootEntry[]) =>
+    pool
+      .map((e) => {
+        const fid = toFullBedrockItemId(e.id);
+        return e.repeatable
+          ? `    [${JSON.stringify(fid)}, ${e.min}, ${e.max}, ${e.weight}, 1],`
+          : `    [${JSON.stringify(fid)}, ${e.min}, ${e.max}, ${e.weight}],`;
+      })
+      .join('\n');
+
+  const medievalLootSection = hasMedievalLoot
+    ? `const MEDIEVAL_LOOT_CHESTS = [
+${medievalChestEntries.map((c) => `  [${c.x}, ${c.y}, ${c.z}],`).join('\n')}
+];
+
+const MEDIEVAL_LOOT_POOLS = {
+  food: [
+${serializePool(FOOD_POOL)}
+  ],
+  gear: [
+${serializePool(GEAR_POOL)}
+  ],
+  ores: [
+${serializePool(ORE_MATERIAL_POOL)}
+  ],
+  decor: [
+${serializePool(DECOR_POOL)}
+  ],
+  enchants: ${JSON.stringify([...MEDIEVAL_ENCHANT_IDS])},
+};
+
+function mlRandInt(min, max) {
+  return min + Math.floor(Math.random() * (max - min + 1));
+}
+
+function mlPickWeighted(pool, used) {
+  const list = pool.filter((e) => {
+    const n = used.get(e[0]) || 0;
+    return e[4] ? n < 2 : n < 1;
+  });
+  if (list.length === 0) return null;
+  let total = 0;
+  for (const e of list) total += e[3];
+  let r = Math.random() * total;
+  for (const e of list) {
+    r -= e[3];
+    if (r <= 0) return e;
+  }
+  return list[list.length - 1];
+}
+
+function fillMedievalChest(dimension, origin, rx, ry, rz, attempt = 0) {
+  const location = { x: origin.x + rx, y: origin.y + ry, z: origin.z + rz };
+  const block = dimension.getBlock(location);
+  const container = block?.getComponent("inventory")?.container;
+  if (!container || container.size < 27) {
+    if (attempt < 5) {
+      system.runTimeout(() => fillMedievalChest(dimension, origin, rx, ry, rz, attempt + 1), 1);
+    }
+    return;
+  }
+  try {
+    container.clearAll();
+  } catch {}
+  const isLarge = container.size >= 54;
+  const used = new Map();
+  const picked = [];
+  const take = (pool, count) => {
+    for (let i = 0; i < count; i++) {
+      const e = mlPickWeighted(pool, used);
+      if (!e) break;
+      used.set(e[0], (used.get(e[0]) || 0) + 1);
+      picked.push([e[0], mlRandInt(e[1], e[2]), null]);
+    }
+  };
+  take(MEDIEVAL_LOOT_POOLS.food, isLarge ? mlRandInt(3, 5) : mlRandInt(2, 3));
+  take(MEDIEVAL_LOOT_POOLS.gear, isLarge ? mlRandInt(2, 4) : mlRandInt(1, 2));
+  take(MEDIEVAL_LOOT_POOLS.ores, isLarge ? mlRandInt(3, 6) : mlRandInt(2, 3));
+  take(MEDIEVAL_LOOT_POOLS.decor, isLarge ? mlRandInt(3, 5) : mlRandInt(1, 3));
+  if (Math.random() < (isLarge ? 0.55 : 0.32)) {
+    const enchList = MEDIEVAL_LOOT_POOLS.enchants;
+    const enchId = enchList[Math.floor(Math.random() * enchList.length)];
+    picked.push(["minecraft:enchanted_book", 1, [[enchId, mlRandInt(1, 3)]]]);
+  }
+  const maxFilled = isLarge ? 20 : 11;
+  if (picked.length > maxFilled) picked.length = maxFilled;
+  const slots = [];
+  for (let i = 0; i < container.size; i++) slots.push(i);
+  for (let i = slots.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = slots[i];
+    slots[i] = slots[j];
+    slots[j] = tmp;
+  }
+  for (let i = 0; i < picked.length; i++) {
+    const [itemId, count, enchants] = picked[i];
+    try {
+      const stack = new ItemStack(itemId, 1);
+      const maxAmt = stack.maxAmount || 64;
+      stack.amount = Math.max(1, Math.min(count, maxAmt));
+      if (enchants) applyEnchantments(stack, enchants);
+      container.setItem(slots[i], stack);
+    } catch {}
+  }
+}
+
+`
     : '';
+
+  const fullChestSection = `${enchantHelperSection}${chestDataSection}${medievalLootSection}`;
+
+  const chestRunnerLogic = `${
+    hasChests
+      ? `\n  for (const [rx, ry, rz, items] of CHEST_DATA) {\n    fillChest(dimension, origin, rx, ry, rz, items);\n  }`
+      : ''
+  }${
+    hasMedievalLoot
+      ? `\n  for (const [rx, ry, rz] of MEDIEVAL_LOOT_CHESTS) {\n    fillMedievalChest(dimension, origin, rx, ry, rz);\n  }`
+      : ''
+  }`;
 
   return `${imports}
 
@@ -582,7 +775,7 @@ const BUILD_DATA = [
 ${bodyLines}
 ];
 
-${chestDataSection}${setHelper}export function ${fnName}(dimension, origin) {
+${fullChestSection}${setHelper}export function ${fnName}(dimension, origin) {
 ${runnerLogic}${chestRunnerLogic}
 }
 

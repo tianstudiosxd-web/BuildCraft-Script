@@ -1,5 +1,6 @@
 import rawItems from './mcCreativeData.json';
 import { isJavaOnlyId, toBedrockItemShortId } from './bedrockIds';
+import { ENCHANTED_BOOK_ENTRIES, type ItemEnchantment } from './enchantments';
 
 export type CreativeCategoryId =
   | 'building'
@@ -15,13 +16,22 @@ export type CreativeCategoryId =
   | 'spawn';
 
 export interface CreativeItem {
+  /** Unique key inside the creative catalog grid (may differ from Bedrock itemId for enchanted book variants). */
   id: string;
+  /** Actual Minecraft Bedrock item ID when stored in chests / exported (defaults to `id`). */
+  itemId?: string;
   name: string;
   category: Exclude<CreativeCategoryId, 'search'>;
   iconCode: string;
   iconUrl: string;
   maxStack: number;
   tint?: string;
+  enchantments?: ItemEnchantment[];
+  enchanted?: boolean;
+  subtitle?: string;
+  isCurse?: boolean;
+  isTreasure?: boolean;
+  shortTag?: string;
 }
 
 export interface CreativeTabDef {
@@ -60,15 +70,20 @@ const ITEM_TINTS: Record<string, string> = {
   redstone_dust_dot: '#d91a0d',
 };
 
+const ICON_CODE_OVERRIDES: Record<string, string> = {
+  'i:spyglass_model': 'i:spyglass',
+};
+
 export function getCreativeIconUrl(iconCode: string): string {
   if (!iconCode) return `${MC_26_4_TEX}block/stone.png`;
-  if (iconCode.startsWith('i:')) {
-    return `${MC_26_4_TEX}item/${iconCode.slice(2)}.png`;
+  const resolved = ICON_CODE_OVERRIDES[iconCode] ?? iconCode;
+  if (resolved.startsWith('i:')) {
+    return `${MC_26_4_TEX}item/${resolved.slice(2)}.png`;
   }
-  if (iconCode.startsWith('b:')) {
-    return `${MC_26_4_TEX}block/${iconCode.slice(2)}.png`;
+  if (resolved.startsWith('b:')) {
+    return `${MC_26_4_TEX}block/${resolved.slice(2)}.png`;
   }
-  return `${MC_26_4_TEX}item/${iconCode}.png`;
+  return `${MC_26_4_TEX}item/${resolved}.png`;
 }
 
 export function getCreativeIconTint(iconCode: string): string | undefined {
@@ -158,21 +173,63 @@ export const CREATIVE_TABS: CreativeTabDef[] = [
 
 type RawTuple = [string, string, Exclude<CreativeCategoryId, 'search'>, string, number];
 
-export const CREATIVE_ITEMS: CreativeItem[] = (rawItems as RawTuple[])
-  .filter(([id]) => !isJavaOnlyId(id))
-  .map(([id, name, category, iconCode, maxStack]) => ({
+const expandedItems: CreativeItem[] = [];
+for (const [id, name, category, rawIconCode, maxStack] of rawItems as RawTuple[]) {
+  if (isJavaOnlyId(id)) continue;
+  const iconCode = ICON_CODE_OVERRIDES[rawIconCode] ?? rawIconCode;
+  const iconUrl = getCreativeIconUrl(iconCode);
+  const tint = getCreativeIconTint(iconCode);
+
+  if (id === 'enchanted_book') {
+    for (const entry of ENCHANTED_BOOK_ENTRIES) {
+      expandedItems.push({
+        id: entry.key,
+        itemId: 'enchanted_book',
+        name: 'Enchanted Book',
+        category,
+        iconCode,
+        iconUrl,
+        maxStack: 1,
+        tint,
+        enchantments: [entry.enchantment],
+        enchanted: true,
+        subtitle: entry.label,
+        isCurse: entry.def.isCurse,
+        isTreasure: entry.def.isTreasure,
+        shortTag: entry.shortTag,
+      });
+    }
+    continue;
+  }
+
+  expandedItems.push({
     id,
     name,
     category,
     iconCode,
-    iconUrl: getCreativeIconUrl(iconCode),
+    iconUrl,
     maxStack: maxStack || 64,
-    tint: getCreativeIconTint(iconCode),
-  }));
+    tint,
+    enchanted: id === 'enchanted_golden_apple',
+  });
+}
+
+export const CREATIVE_ITEMS: CreativeItem[] = expandedItems;
 
 export const CREATIVE_ITEM_MAP = new Map<string, CreativeItem>(
   CREATIVE_ITEMS.map((item) => [item.id, item]),
 );
+
+const PLAIN_ENCHANTED_BOOK_META: CreativeItem = {
+  id: 'enchanted_book',
+  itemId: 'enchanted_book',
+  name: 'Enchanted Book',
+  category: 'ingredients',
+  iconCode: 'i:enchanted_book',
+  iconUrl: getCreativeIconUrl('i:enchanted_book'),
+  maxStack: 1,
+  enchanted: true,
+};
 
 export const CREATIVE_ITEMS_BY_CATEGORY: Record<Exclude<CreativeCategoryId, 'search'>, CreativeItem[]> = {
   building: [],
@@ -193,5 +250,6 @@ for (const item of CREATIVE_ITEMS) {
 
 export function getCreativeItemById(rawId: string): CreativeItem | undefined {
   const shortId = rawId.replace(/^minecraft:/, '');
+  if (shortId === 'enchanted_book') return PLAIN_ENCHANTED_BOOK_META;
   return CREATIVE_ITEM_MAP.get(shortId) ?? CREATIVE_ITEM_MAP.get(toBedrockItemShortId(shortId));
 }

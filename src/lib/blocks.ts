@@ -528,6 +528,7 @@ const BASE_BLOCK_CATALOG: BlockDefinition[] = [
   { id: 'minecraft:lantern', name: 'Lantern', category: 'Glass & Light', shape: 'lantern', emissive: true, emissiveColor: '#ffae34', topPattern: 'iron_block', sidePattern: 'iron_block', accentColor: '#f5b041', roughness: 0.4, metalness: 0.65 },
   { id: 'minecraft:soul_lantern', name: 'Soul Lantern', category: 'Glass & Light', shape: 'lantern', soul: true, emissive: true, emissiveColor: '#3ce2f2', topPattern: 'iron_block', sidePattern: 'iron_block', accentColor: '#48dce8', roughness: 0.4, metalness: 0.65 },
   { id: 'minecraft:glass', name: 'Glass', category: 'Glass & Light', topPattern: 'glass', sidePattern: 'glass', transparent: true, opacity: 0.42, accentColor: '#d0eef4', roughness: 0.08 },
+  { id: 'minecraft:glass_pane', name: 'Glass Pane', category: 'Glass & Light', shape: 'pane', rotatable: true, transparent: true, opacity: 1, topPattern: 'glass', sidePattern: 'glass', accentColor: '#d0eef4', variantColor: '#d0eef4', roughness: 0.08 },
   { id: 'minecraft:tinted_glass', name: 'Tinted Glass', category: 'Glass & Light', topPattern: 'tinted_glass', sidePattern: 'tinted_glass', transparent: true, opacity: 0.65, accentColor: '#312937', roughness: 0.1 },
   { id: 'minecraft:glowstone', name: 'Glowstone', category: 'Glass & Light', topPattern: 'glowstone', sidePattern: 'glowstone', emissive: true, emissiveColor: '#e6a844', accentColor: '#e0b35e', roughness: 0.65 },
   { id: 'minecraft:sea_lantern', name: 'Sea Lantern', category: 'Glass & Light', topPattern: 'sea_lantern', sidePattern: 'sea_lantern', emissive: true, emissiveColor: '#8adfd9', accentColor: '#b7ebe6', roughness: 0.42 },
@@ -1360,7 +1361,12 @@ function canFenceConnectTo(
     return false;
   }
   // pane / iron bars / copper bars
-  return nShape === 'pane' || nShape === 'wall' || nShape === 'fence';
+  return (
+    nShape === 'pane' ||
+    nShape === 'wall' ||
+    nShape === 'fence' ||
+    (nShape === 'cube' && sp.baseId.includes('glass'))
+  );
 }
 
 const REDSTONE_CONNECT_IDS = new Set<string>([
@@ -2713,7 +2719,7 @@ function isCutoutBlockDef(def: BlockDefinition): boolean {
     def.shape === 'ladder' ||
     def.shape === 'door' ||
     isFlatGroundOverlayId(id) ||
-    (def.shape === 'pane' && (id.endsWith('_bars') || id.includes('grate'))) ||
+    (def.shape === 'pane' && (id === 'minecraft:glass_pane' || id.endsWith('_bars') || id.includes('grate'))) ||
     id.endsWith('_leaves') ||
     id.endsWith('_grate') ||
     id.endsWith('_bars') ||
@@ -2849,9 +2855,9 @@ function makeMaterialFromMap(
     opacity,
     alphaTest: isCutout ? 0.5 : 0,
     depthWrite: !isTranslucent,
-    // Cutout thin/hollow blocks (incl. trapdoors & fences) and glass panes need DoubleSide so inner edges remain visible.
-    // Full leaf cubes use FrontSide so adjacent leaf blocks never Z-fight on shared coplanar faces.
-    side: (isCutout && !isLeaves) || (isTranslucent && def.shape === 'pane') ? THREE.DoubleSide : THREE.FrontSide,
+    // Cutout flat/hollow blocks (incl. trapdoors, fences & bars) need DoubleSide so inner edges remain visible.
+    // Closed glass pane boxes and full leaf cubes use FrontSide to avoid double-blending and Z-fighting.
+    side: isCutout && !isLeaves && def.id !== 'minecraft:glass_pane' ? THREE.DoubleSide : THREE.FrontSide,
     polygonOffset: isOverlay,
     polygonOffsetFactor: isOverlay ? -1 : 0,
     polygonOffsetUnits: isOverlay ? -1 : 0,
@@ -3190,6 +3196,29 @@ function setBoxFaceUV(
   uv.setXY(base + 0, u0, v1);
   uv.setXY(base + 1, u1, v1);
   uv.setXY(base + 2, u0, v0);
+  uv.setXY(base + 3, u1, v0);
+  uv.needsUpdate = true;
+}
+
+function setBoxFaceUVRot90(
+  geo: THREE.BoxGeometry,
+  faceIdx: number,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  texSize = 16,
+) {
+  const uv = geo.attributes.uv as THREE.BufferAttribute;
+  const u0 = x1 / texSize;
+  const u1 = x2 / texSize;
+  const v0 = 1 - y2 / texSize;
+  const v1 = 1 - y1 / texSize;
+  const base = faceIdx * 4;
+  // Rotates a vertical 2xN strip (x1..x2, y1..y2) to run horizontally along X on top/bottom faces.
+  uv.setXY(base + 0, u0, v1);
+  uv.setXY(base + 1, u0, v0);
+  uv.setXY(base + 2, u1, v1);
   uv.setXY(base + 3, u1, v0);
   uv.needsUpdate = true;
 }
@@ -3611,21 +3640,55 @@ const SHARED_REDSTONE_DUST_MAT = new THREE.MeshStandardMaterial({ color: '#d91a0
 const SHARED_COBBLE_BASE_MAT = new THREE.MeshStandardMaterial({ color: '#767676', roughness: 0.92 });
 const SHARED_HOPPER_MAT = new THREE.MeshStandardMaterial({ color: '#474c54', roughness: 0.45, metalness: 0.72 });
 
+const SHARED_INVISIBLE_MAT = new THREE.MeshBasicMaterial({ visible: false });
+
 const SHARED_PANE_POST_EDGE_GEO = makeUVBox(2, 16, 2, {
   px: [7, 0, 9, 16], nx: [7, 0, 9, 16],
   py: [7, 7, 9, 9], ny: [7, 7, 9, 9],
   pz: [7, 0, 9, 16], nz: [7, 0, 9, 16],
 });
-const SHARED_PANE_ARM_Z_UV_GEO = makeUVBox(2, 16, 7, {
-  px: [0, 0, 7, 16], nx: [0, 0, 7, 16],
-  py: [7, 0, 9, 7], ny: [7, 0, 9, 7],
+const SHARED_PANE_FULL_NS_GEO = makeUVBox(2, 16, 16, {
+  px: [0, 0, 16, 16], nx: [0, 0, 16, 16],
+  py: [7, 0, 9, 16], ny: [7, 0, 9, 16],
   pz: [7, 0, 9, 16], nz: [7, 0, 9, 16],
 });
-const SHARED_PANE_ARM_X_UV_GEO = makeUVBox(7, 16, 2, {
-  px: [7, 0, 9, 16], nx: [7, 0, 9, 16],
-  py: [7, 0, 9, 7], ny: [7, 0, 9, 7],
-  pz: [0, 0, 7, 16], nz: [0, 0, 7, 16],
+const SHARED_PANE_FULL_EW_GEO = (() => {
+  const g = makeUVBox(16, 16, 2, {
+    px: [7, 0, 9, 16], nx: [7, 0, 9, 16],
+    pz: [0, 0, 16, 16], nz: [0, 0, 16, 16],
+  });
+  setBoxFaceUVRot90(g, 2, 7, 0, 9, 16);
+  setBoxFaceUVRot90(g, 3, 7, 0, 9, 16);
+  return g;
+})();
+const SHARED_PANE_ARM_N_GEO = makeUVBox(2, 16, 7, {
+  px: [7, 0, 0, 16], nx: [0, 0, 7, 16],
+  py: [7, 0, 9, 7], ny: [7, 7, 9, 0],
+  pz: [7, 0, 9, 16], nz: [7, 0, 9, 16],
 });
+const SHARED_PANE_ARM_S_GEO = makeUVBox(2, 16, 7, {
+  px: [16, 0, 9, 16], nx: [9, 0, 16, 16],
+  py: [7, 9, 9, 16], ny: [7, 16, 9, 9],
+  pz: [7, 0, 9, 16], nz: [7, 0, 9, 16],
+});
+const SHARED_PANE_ARM_E_GEO = (() => {
+  const g = makeUVBox(7, 16, 2, {
+    px: [7, 0, 9, 16], nx: [7, 0, 9, 16],
+    pz: [9, 0, 16, 16], nz: [16, 0, 9, 16],
+  });
+  setBoxFaceUVRot90(g, 2, 7, 9, 9, 16);
+  setBoxFaceUVRot90(g, 3, 7, 9, 9, 16);
+  return g;
+})();
+const SHARED_PANE_ARM_W_GEO = (() => {
+  const g = makeUVBox(7, 16, 2, {
+    px: [7, 0, 9, 16], nx: [7, 0, 9, 16],
+    pz: [0, 0, 7, 16], nz: [7, 0, 0, 16],
+  });
+  setBoxFaceUVRot90(g, 2, 7, 0, 9, 7);
+  setBoxFaceUVRot90(g, 3, 7, 0, 9, 7);
+  return g;
+})();
 const SHARED_COMPOSTER_WALL_NS_GEO = makeUVBox(12, 16, 2, {
   px: [2, 0, 4, 16], nx: [2, 0, 4, 16],
   py: [2, 0, 14, 2], ny: [2, 0, 14, 2],
@@ -4873,34 +4936,59 @@ export function buildBlockObject(
       const edgeTex = realFaces?.top ?? 'glass_pane_top';
       const glassM = makeMaterialForNamed(paneTex, def, maxAnisotropy);
       const edgeM = makeMaterialForNamed(edgeTex, def, maxAnisotropy);
-      const post = new THREE.Mesh(SHARED_PANE_POST_EDGE_GEO, edgeM);
-      post.castShadow = castShadow;
-      visual.add(post);
-      const zMats = [glassM, glassM, edgeM, edgeM, edgeM, edgeM];
-      const xMats = [edgeM, edgeM, edgeM, edgeM, glassM, glassM];
-      if (connect.n) {
-        const a = new THREE.Mesh(SHARED_PANE_ARM_Z_UV_GEO, zMats);
-        a.position.set(0, 0, -0.28125);
-        a.castShadow = castShadow;
-        visual.add(a);
-      }
-      if (connect.s) {
-        const a = new THREE.Mesh(SHARED_PANE_ARM_Z_UV_GEO, zMats);
-        a.position.set(0, 0, 0.28125);
-        a.castShadow = castShadow;
-        visual.add(a);
-      }
-      if (connect.e) {
-        const a = new THREE.Mesh(SHARED_PANE_ARM_X_UV_GEO, xMats);
-        a.position.set(0.28125, 0, 0);
-        a.castShadow = castShadow;
-        visual.add(a);
-      }
-      if (connect.w) {
-        const a = new THREE.Mesh(SHARED_PANE_ARM_X_UV_GEO, xMats);
-        a.position.set(-0.28125, 0, 0);
-        a.castShadow = castShadow;
-        visual.add(a);
+      const inv = SHARED_INVISIBLE_MAT;
+      const n = Boolean(connect.n);
+      const s = Boolean(connect.s);
+      const e = Boolean(connect.e);
+      const w = Boolean(connect.w);
+
+      if (n && s && !e && !w) {
+        const span = new THREE.Mesh(SHARED_PANE_FULL_NS_GEO, [glassM, glassM, edgeM, edgeM, inv, inv]);
+        span.castShadow = castShadow;
+        visual.add(span);
+      } else if (e && w && !n && !s) {
+        const span = new THREE.Mesh(SHARED_PANE_FULL_EW_GEO, [inv, inv, edgeM, edgeM, glassM, glassM]);
+        span.castShadow = castShadow;
+        visual.add(span);
+      } else {
+        const hasNS = n || s;
+        const hasEW = e || w;
+        const postMats =
+          !hasNS && !hasEW
+            ? edgeM
+            : hasNS && !hasEW
+              ? [glassM, glassM, edgeM, edgeM, s ? inv : edgeM, n ? inv : edgeM]
+              : hasEW && !hasNS
+                ? [e ? inv : edgeM, w ? inv : edgeM, edgeM, edgeM, glassM, glassM]
+                : [e ? inv : edgeM, w ? inv : edgeM, edgeM, edgeM, s ? inv : edgeM, n ? inv : edgeM];
+        const post = new THREE.Mesh(SHARED_PANE_POST_EDGE_GEO, postMats);
+        post.castShadow = castShadow;
+        visual.add(post);
+
+        if (n) {
+          const a = new THREE.Mesh(SHARED_PANE_ARM_N_GEO, [glassM, glassM, edgeM, edgeM, inv, edgeM]);
+          a.position.set(0, 0, -0.28125);
+          a.castShadow = castShadow;
+          visual.add(a);
+        }
+        if (s) {
+          const a = new THREE.Mesh(SHARED_PANE_ARM_S_GEO, [glassM, glassM, edgeM, edgeM, edgeM, inv]);
+          a.position.set(0, 0, 0.28125);
+          a.castShadow = castShadow;
+          visual.add(a);
+        }
+        if (e) {
+          const a = new THREE.Mesh(SHARED_PANE_ARM_E_GEO, [edgeM, inv, edgeM, edgeM, glassM, glassM]);
+          a.position.set(0.28125, 0, 0);
+          a.castShadow = castShadow;
+          visual.add(a);
+        }
+        if (w) {
+          const a = new THREE.Mesh(SHARED_PANE_ARM_W_GEO, [inv, edgeM, edgeM, edgeM, glassM, glassM]);
+          a.position.set(-0.28125, 0, 0);
+          a.castShadow = castShadow;
+          visual.add(a);
+        }
       }
     }
   } else if (shape === 'rail') {

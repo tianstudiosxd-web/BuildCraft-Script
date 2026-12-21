@@ -1,8 +1,7 @@
-import { memo, useEffect, useMemo, useRef, useState } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { Compass, RotateCcw } from 'lucide-react';
 import {
   BLOCK_MAP,
   buildBlockObject,
@@ -36,6 +35,8 @@ export interface PlacementContext {
   axis: BlockAxis;
 }
 
+export type CameraPreset = 'iso' | 'top' | 'front';
+
 interface BuilderViewportProps {
   blocks: Record<string, string>;
   selectedBlockId: string;
@@ -53,11 +54,12 @@ interface BuilderViewportProps {
   onPasteAt: (x: number, y: number, z: number) => void;
   onInteractBlock?: (blockKey: string, undoPlacedKey?: string | null) => void;
   onHoverCoordChange?: (coord: [number, number, number] | null) => void;
+  cameraPresetRef?: MutableRefObject<((preset: CameraPreset) => void) | null>;
   showFps: boolean;
   showGrid: boolean;
 }
 
-const GRID_HALF = 16;
+const GRID_HALF = 24;
 const MAX_HEIGHT = 31;
 
 const _vec3 = new THREE.Vector3();
@@ -98,6 +100,7 @@ export const BuilderViewport = memo(function BuilderViewport({
   onPasteAt,
   onInteractBlock,
   onHoverCoordChange,
+  cameraPresetRef,
   showFps,
   showGrid,
 }: BuilderViewportProps) {
@@ -224,7 +227,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 90;
-    const d = 22;
+    const d = 32;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
@@ -241,10 +244,241 @@ export const BuilderViewport = memo(function BuilderViewport({
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.08;
     controls.minDistance = 4;
-    controls.maxDistance = 52;
-    controls.maxPolarAngle = Math.PI * 0.495;
+    controls.maxDistance = 68;
+    controls.minPolarAngle = 0;
+    controls.maxPolarAngle = Math.PI - 0.01;
     controls.target.set(0, 1.5, 0);
     controls.update();
+
+    // Camera physics: swept-sphere collision against placed solid blocks & ground floor.
+    const CAM_RADIUS = 0.32;
+    const CAM_MIN_Y = 0.32;
+    const NON_SOLID_CAM_SHAPES = new Set([
+      'cross',
+      'torch',
+      'redstone_wire',
+      'rail',
+      'button',
+      'pressure_plate',
+      'carpet',
+      'candle',
+      'ladder',
+      'sign',
+      'hanging_sign',
+      'banner',
+      'vine',
+      'flower_pot',
+    ]);
+    const NON_SOLID_CAM_IDS = new Set([
+      'minecraft:water',
+      'minecraft:flowing_water',
+      'minecraft:lava',
+      'minecraft:flowing_lava',
+      'minecraft:fire',
+      'minecraft:soul_fire',
+      'minecraft:air',
+      'minecraft:cave_air',
+      'minecraft:void_air',
+      'minecraft:light_block',
+      'minecraft:structure_void',
+    ]);
+    type CamBox = [number, number, number, number, number, number];
+    const getSolidCamBox = (rawId: string, bx: number, by: number, bz: number): CamBox | null => {
+      const sp = parseBlockSpec(rawId);
+      if (NON_SOLID_CAM_IDS.has(sp.baseId)) return null;
+      const def = BLOCK_MAP.get(sp.baseId);
+      const shape = def?.shape ?? 'cube';
+      if (NON_SOLID_CAM_SHAPES.has(shape)) return null;
+      if (shape === 'slab') {
+        if (sp.half === 'top') return [bx - 0.5, by + 0.5, bz - 0.5, bx + 0.5, by + 1, bz + 0.5];
+        if (sp.half === 'bottom') return [bx - 0.5, by, bz - 0.5, bx + 0.5, by + 0.5, bz + 0.5];
+      }
+      if (shape === 'chest') return [bx - 0.5, by, bz - 0.5, bx + 0.5, by + 0.875, bz + 0.5];
+      if (shape === 'bed') return [bx - 0.5, by, bz - 0.5, bx + 0.5, by + 0.5625, bz + 0.5];
+      return [bx - 0.5, by, bz - 0.5, bx + 0.5, by + 1, bz + 0.5];
+    };
+    const collectExpandedBoxes = (
+      blocks: Record<string, string>,
+      minX: number,
+      minY: number,
+      minZ: number,
+      maxX: number,
+      maxY: number,
+      maxZ: number,
+      pad: number,
+    ): CamBox[] => {
+      const boxes: CamBox[] = [];
+      const x0 = Math.floor(minX - pad - 0.5);
+      const x1 = Math.ceil(maxX + pad + 0.5);
+      const y0 = Math.max(0, Math.floor(minY - pad - 1));
+      const y1 = Math.ceil(maxY + pad + 0.5);
+      const z0 = Math.floor(minZ - pad - 0.5);
+      const z1 = Math.ceil(maxZ + pad + 0.5);
+      const vol = (x1 - x0 + 1) * (y1 - y0 + 1) * (z1 - z0 + 1);
+      if (vol <= 512) {
+        for (let ix = x0; ix <= x1; ix++) {
+          for (let iy = y0; iy <= y1; iy++) {
+            for (let iz = z0; iz <= z1; iz++) {
+              const rawId = blocks[`${ix},${iy},${iz}`];
+              if (!rawId) continue;
+              const b = getSolidCamBox(rawId, ix, iy, iz);
+              if (!b) continue;
+              boxes.push([b[0] - pad, b[1] - pad, b[2] - pad, b[3] + pad, b[4] + pad, b[5] + pad]);
+            }
+          }
+        }
+      } else {
+        for (const [k, rawId] of Object.entries(blocks)) {
+          const [ix, iy, iz] = parseBlockKey(k);
+          if (ix < x0 || ix > x1 || iy < y0 || iy > y1 || iz < z0 || iz > z1) continue;
+          const b = getSolidCamBox(rawId, ix, iy, iz);
+          if (!b) continue;
+          boxes.push([b[0] - pad, b[1] - pad, b[2] - pad, b[3] + pad, b[4] + pad, b[5] + pad]);
+        }
+      }
+      return boxes;
+    };
+    const pushOutOfBlocks = (pos: THREE.Vector3, blocks: Record<string, string>) => {
+      if (pos.y < CAM_MIN_Y) pos.y = CAM_MIN_Y;
+      for (let iter = 0; iter < 4; iter++) {
+        const boxes = collectExpandedBoxes(blocks, pos.x, pos.y, pos.z, pos.x, pos.y, pos.z, CAM_RADIUS);
+        let moved = false;
+        let bestPen = Infinity;
+        let bestAxis = 0;
+        let bestTarget = 0;
+        for (const b of boxes) {
+          if (
+            pos.x > b[0] && pos.x < b[3] &&
+            pos.y > b[1] && pos.y < b[4] &&
+            pos.z > b[2] && pos.z < b[5]
+          ) {
+            const dxMin = pos.x - b[0];
+            const dxMax = b[3] - pos.x;
+            const dyMin = pos.y - b[1];
+            const dyMax = b[4] - pos.y;
+            const dzMin = pos.z - b[2];
+            const dzMax = b[5] - pos.z;
+            const candidates: Array<[number, number, number]> = [
+              [dxMin, 0, b[0] - 0.001],
+              [dxMax, 0, b[3] + 0.001],
+              [dyMax, 1, b[4] + 0.001],
+              [dzMin, 2, b[2] - 0.001],
+              [dzMax, 2, b[5] + 0.001],
+            ];
+            if (b[1] >= CAM_MIN_Y) candidates.push([dyMin, 1, b[1] - 0.001]);
+            for (const [pen, axis, target] of candidates) {
+              if (pen < bestPen) {
+                bestPen = pen;
+                bestAxis = axis;
+                bestTarget = target;
+                moved = true;
+              }
+            }
+          }
+        }
+        if (!moved) break;
+        if (bestAxis === 0) pos.x = bestTarget;
+        else if (bestAxis === 1) pos.y = Math.max(CAM_MIN_Y, bestTarget);
+        else pos.z = bestTarget;
+      }
+      if (pos.y < CAM_MIN_Y) pos.y = CAM_MIN_Y;
+    };
+    const sweepBoxRay = (
+      ox: number, oy: number, oz: number,
+      dx: number, dy: number, dz: number,
+      b: CamBox,
+    ): { t: number; nx: number; ny: number; nz: number } | null => {
+      let tMin = 0;
+      let tMax = 1;
+      let nx = 0;
+      let ny = 0;
+      let nz = 0;
+      const checkAxis = (o: number, d: number, mn: number, mx: number, axis: 0 | 1 | 2): boolean => {
+        if (Math.abs(d) < 1e-8) {
+          return o >= mn && o <= mx;
+        }
+        let t1 = (mn - o) / d;
+        let t2 = (mx - o) / d;
+        let sign = -1;
+        if (t1 > t2) {
+          const tmp = t1;
+          t1 = t2;
+          t2 = tmp;
+          sign = 1;
+        }
+        if (t1 > tMin) {
+          tMin = t1;
+          nx = axis === 0 ? sign : 0;
+          ny = axis === 1 ? sign : 0;
+          nz = axis === 2 ? sign : 0;
+        }
+        if (t2 < tMax) tMax = t2;
+        return tMin <= tMax;
+      };
+      if (!checkAxis(ox, dx, b[0], b[3], 0)) return null;
+      if (!checkAxis(oy, dy, b[1], b[4], 1)) return null;
+      if (!checkAxis(oz, dz, b[2], b[5], 2)) return null;
+      if (tMin < 0 || tMin > 1 || (nx === 0 && ny === 0 && nz === 0)) return null;
+      return { t: tMin, nx, ny, nz };
+    };
+    const resolveCameraCollision = (prevPos: THREE.Vector3, curPos: THREE.Vector3, blocks: Record<string, string>) => {
+      if (curPos.y < CAM_MIN_Y) curPos.y = CAM_MIN_Y;
+      const rem = new THREE.Vector3().subVectors(curPos, prevPos);
+      if (rem.lengthSq() < 1e-9) {
+        pushOutOfBlocks(curPos, blocks);
+        return;
+      }
+      const pos = prevPos.clone();
+      pushOutOfBlocks(pos, blocks);
+      // After push-out, recompute remaining delta toward desired curPos.
+      rem.subVectors(curPos, pos);
+      const boxes = collectExpandedBoxes(
+        blocks,
+        Math.min(pos.x, curPos.x), Math.min(pos.y, curPos.y), Math.min(pos.z, curPos.z),
+        Math.max(pos.x, curPos.x), Math.max(pos.y, curPos.y), Math.max(pos.z, curPos.z),
+        CAM_RADIUS,
+      );
+      if (boxes.length === 0) {
+        if (curPos.y < CAM_MIN_Y) curPos.y = CAM_MIN_Y;
+        return;
+      }
+      for (let iter = 0; iter < 3; iter++) {
+        if (rem.lengthSq() < 1e-8) break;
+        let bestT = 2;
+        let hitNx = 0;
+        let hitNy = 0;
+        let hitNz = 0;
+        for (const b of boxes) {
+          const hit = sweepBoxRay(pos.x, pos.y, pos.z, rem.x, rem.y, rem.z, b);
+          if (hit && hit.t < bestT) {
+            bestT = hit.t;
+            hitNx = hit.nx;
+            hitNy = hit.ny;
+            hitNz = hit.nz;
+          }
+        }
+        if (bestT > 1) {
+          pos.add(rem);
+          break;
+        }
+        const safeT = Math.max(0, bestT - 0.002);
+        pos.addScaledVector(rem, safeT);
+        pos.x += hitNx * 0.001;
+        pos.y += hitNy * 0.001;
+        pos.z += hitNz * 0.001;
+        const left = 1 - safeT;
+        rem.multiplyScalar(left);
+        const dot = rem.x * hitNx + rem.y * hitNy + rem.z * hitNz;
+        if (dot < 0) {
+          rem.x -= hitNx * dot;
+          rem.y -= hitNy * dot;
+          rem.z -= hitNz * dot;
+        }
+      }
+      pushOutOfBlocks(pos, blocks);
+      curPos.copy(pos);
+    };
+    const prevCamPos = camera.position.clone();
 
     const groundSize = GRID_HALF * 2;
     const mcEnv = createMinecraftEnvironment(GRID_HALF, maxAniso, keyLight.position);
@@ -493,7 +727,18 @@ export const BuilderViewport = memo(function BuilderViewport({
           }
         }
 
+        const wasTransitioning = camTransition !== null;
         const didChange = controls.update();
+        if (hasSyncedOnce) {
+          if (wasTransitioning) {
+            pushOutOfBlocks(camera.position, propsRef.current.blocks);
+          } else {
+            resolveCameraCollision(prevCamPos, camera.position, propsRef.current.blocks);
+          }
+        } else if (camera.position.y < CAM_MIN_Y) {
+          camera.position.y = CAM_MIN_Y;
+        }
+        prevCamPos.copy(camera.position);
         if (didChange && !isSoftwareGl) {
           renderDirty = true;
         }
@@ -614,13 +859,20 @@ export const BuilderViewport = memo(function BuilderViewport({
         }
       }
 
+      const oldSnapshot = prevBlocksSnapshot;
       prevBlocksSnapshot = targetBlocks;
 
       if (changedKeys.length > 0 && changedKeys.length <= 24) {
         // Fast O(1) path for normal building: expand ±1 in X,Y,Z only
         const affected = new Set<string>();
+        let hasChestChange = false;
         for (const k of changedKeys) {
           affected.add(k);
+          const prevId = oldSnapshot[k];
+          const nextId = targetBlocks[k];
+          if ((prevId && isChestBlockId(prevId)) || (nextId && isChestBlockId(nextId))) {
+            hasChestChange = true;
+          }
           const [cx, cy, cz] = parseBlockKey(k);
           for (let dx = -1; dx <= 1; dx++) {
             for (let dy = -1; dy <= 1; dy++) {
@@ -629,6 +881,12 @@ export const BuilderViewport = memo(function BuilderViewport({
                 if (nk in targetBlocks) affected.add(nk);
               }
             }
+          }
+        }
+        // Placing or breaking a chest can shift double-chest pairing further down the row (>1 block away).
+        if (hasChestChange) {
+          for (const k in targetBlocks) {
+            if (isChestBlockId(targetBlocks[k])) affected.add(k);
           }
         }
 
@@ -975,6 +1233,9 @@ export const BuilderViewport = memo(function BuilderViewport({
       setCameraPreset,
       setGridVisible,
     };
+    if (cameraPresetRef) {
+      cameraPresetRef.current = setCameraPreset;
+    }
 
     const raycaster = new THREE.Raycaster();
     let lastCoordKey = '';
@@ -1537,36 +1798,6 @@ export const BuilderViewport = memo(function BuilderViewport({
         </span>
         <span className="text-slate-600">|</span>
         <span className="text-slate-800">{blockCount} blocks</span>
-      </div>
-
-      {/* Camera presets top-right */}
-      <div className="absolute top-3 right-3 z-10 flex items-center gap-1 rounded-xl border border-slate-900/20 bg-[#0f172a]/82 p-1 text-[11px] font-semibold text-white">
-        <button
-          type="button"
-          onClick={() => apiRef.current?.setCameraPreset('iso')}
-          title="Isometric View (Reset)"
-          className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/15"
-        >
-          <RotateCcw className="h-3.5 w-3.5" />
-          <span className="hidden sm:inline">Iso</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => apiRef.current?.setCameraPreset('top')}
-          title="Top View"
-          className="cursor-pointer rounded-lg px-2 py-1 hover:bg-white/15"
-        >
-          Top
-        </button>
-        <button
-          type="button"
-          onClick={() => apiRef.current?.setCameraPreset('front')}
-          title="Front View"
-          className="flex cursor-pointer items-center gap-1 rounded-lg px-2 py-1 hover:bg-white/15"
-        >
-          <Compass className="h-3.5 w-3.5 sm:hidden" />
-          <span className="hidden sm:inline">Front</span>
-        </button>
       </div>
     </div>
   );
