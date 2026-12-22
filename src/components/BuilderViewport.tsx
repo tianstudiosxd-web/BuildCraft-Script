@@ -1,5 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
+import { X } from 'lucide-react';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import {
   BLOCK_MAP,
@@ -259,7 +260,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    renderer.toneMappingExposure = 0.76;
+    renderer.toneMappingExposure = 0.94;
     renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -275,9 +276,11 @@ export const BuilderViewport = memo(function BuilderViewport({
     const maxAniso = renderer.capabilities.getMaxAnisotropy();
 
     const scene = new THREE.Scene();
-    const skyHorizonColor = new THREE.Color('#9fc4eb');
+    const skyHorizonColor = new THREE.Color('#a6cdf2');
+    const fogNear = 68;
+    const fogFar = 225;
     scene.background = skyHorizonColor;
-    scene.fog = new THREE.Fog(skyHorizonColor, 68, 225);
+    scene.fog = new THREE.Fog(skyHorizonColor, fogNear, fogFar);
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
@@ -291,9 +294,9 @@ export const BuilderViewport = memo(function BuilderViewport({
     const envCtx = envCanvas.getContext('2d');
     if (envCtx) {
       const grad = envCtx.createLinearGradient(0, 0, 0, 64);
-      grad.addColorStop(0.0, '#78a8e2');
-      grad.addColorStop(0.45, '#a8c9ef');
-      grad.addColorStop(0.55, '#bdd4ea');
+      grad.addColorStop(0.0, '#6ba0e2');
+      grad.addColorStop(0.42, '#a2c9f2');
+      grad.addColorStop(0.54, '#d8e8fa');
       grad.addColorStop(1.0, '#5f7354');
       envCtx.fillStyle = grad;
       envCtx.fillRect(0, 0, 4, 64);
@@ -313,11 +316,12 @@ export const BuilderViewport = memo(function BuilderViewport({
     envMat.dispose();
     envSkyTex.dispose();
 
-    const hemiLight = new THREE.HemisphereLight('#c6dbf2', '#55634e', 0.48);
+    const hemiLight = new THREE.HemisphereLight('#d4e8ff', '#6c7c63', 0.70);
     scene.add(hemiLight);
 
-    const keyLight = new THREE.DirectionalLight('#ffeed0', 0.78);
-    keyLight.position.set(18, 28, 16);
+    const keyLight = new THREE.DirectionalLight('#fff0d2', 1.06);
+    // Warm afternoon sun elevation (~30°) so the sun disc, Mie glow & ocean reflection shimmer naturally in view
+    keyLight.position.set(26, 19, 22);
     keyLight.castShadow = !isSoftwareGl;
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 2;
@@ -331,8 +335,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     keyLight.shadow.normalBias = 0.025;
     scene.add(keyLight);
 
-    const rimLight = new THREE.DirectionalLight('#91b6e2', 0.18);
-    rimLight.position.set(-16, 14, -18);
+    const rimLight = new THREE.DirectionalLight('#a4c6f2', 0.32);
+    rimLight.position.set(-20, 14, -20);
     scene.add(rimLight);
 
     const controls = new OrbitControls(camera, renderer.domElement);
@@ -612,9 +616,56 @@ export const BuilderViewport = memo(function BuilderViewport({
     const prevCamPos = camera.position.clone();
 
     const groundSize = GRID_HALF * 2;
-    const mcEnv = createMinecraftEnvironment(GRID_HALF, maxAniso, keyLight.position);
+    const sunDirNorm = keyLight.position.clone().normalize();
+    const mcEnv = createMinecraftEnvironment(GRID_HALF, maxAniso, sunDirNorm, {
+      horizonColor: skyHorizonColor,
+      fogNear,
+      fogFar,
+    });
     const groundPlate = mcEnv.groundPlate;
     scene.add(mcEnv.group);
+
+    const envStartTime = performance.now();
+    const baseExposure = 0.94;
+    const isSunOccludedFrom = (ox: number, oy: number, oz: number, curBlocks: Record<string, string>): boolean => {
+      for (let step = 1; step <= 18; step++) {
+        const dist = step * 0.85;
+        const wx = Math.round(ox + sunDirNorm.x * dist);
+        const wy = Math.round(oy + sunDirNorm.y * dist - 0.5);
+        const wz = Math.round(oz + sunDirNorm.z * dist);
+        if (wy > MAX_HEIGHT) return false;
+        if (wy < 0) continue;
+        const rawId = curBlocks[`${wx},${wy},${wz}`];
+        if (!rawId) continue;
+        const sp = parseBlockSpec(rawId);
+        if (NON_SOLID_CAM_IDS.has(sp.baseId)) continue;
+        const shape = BLOCK_MAP.get(sp.baseId)?.shape ?? 'cube';
+        if (
+          NON_SOLID_CAM_SHAPES.has(shape) ||
+          shape === 'pane' ||
+          shape === 'fence' ||
+          shape === 'fence_gate'
+        ) {
+          continue;
+        }
+        if ((shape === 'door' || shape === 'trapdoor') && sp.open) continue;
+        if (sp.baseId.includes('glass') || sp.baseId.includes('leaves')) continue;
+        return true;
+      }
+      return false;
+    };
+    const updateDynamicAtmosphere = (nowMs: number) => {
+      const elapsedSec = (nowMs - envStartTime) * 0.001;
+      const occluded = isSunOccludedFrom(
+        camera.position.x,
+        camera.position.y,
+        camera.position.z,
+        propsRef.current.blocks,
+      );
+      const flare = mcEnv.update(elapsedSec, camera, occluded);
+      // Subtle dynamic lighting warmth/adaptation when glancing toward the sunlit horizon
+      renderer.toneMappingExposure = baseExposure + flare * 0.045;
+    };
 
     // Crisp tiled 1x1 black grid (avoids WebGL's 1px GridHelper disappearing at distance)
     const createGridTileTexture = (
@@ -1318,6 +1369,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
       updatePreviewRaycast();
       handController.update(dt, speedRatio, playerState.onGround, isSneaking);
+      updateDynamicAtmosphere(now);
 
       renderer.autoClear = true;
       renderer.render(scene, camera);
@@ -1504,13 +1556,14 @@ export const BuilderViewport = memo(function BuilderViewport({
           camera.position.y = CAM_MIN_Y;
         }
         prevCamPos.copy(camera.position);
-        if (didChange && !isSoftwareGl) {
+        if ((didChange || !document.hidden) && !isSoftwareGl) {
           renderDirty = true;
         }
+        updateDynamicAtmosphere(now);
         renderer.render(scene, camera);
         const done = () => {
           renderBusy = false;
-          if (renderDirty) requestRender();
+          if (renderDirty && !previewActive && !document.hidden) requestRender();
         };
         if (isSoftwareGl) afterDraw(done);
         else done();
@@ -2464,6 +2517,11 @@ export const BuilderViewport = memo(function BuilderViewport({
       requestRender();
     };
 
+    const onVisibilityChange = () => {
+      if (!document.hidden && !previewActive) {
+        requestRender();
+      }
+    };
     const dom = renderer.domElement;
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('pointermove', onPointerMove);
@@ -2477,6 +2535,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     window.addEventListener('keyup', onPreviewKeyUp);
     window.addEventListener('blur', onPreviewBlur);
     document.addEventListener('pointerlockchange', onPointerLockChange);
+    document.addEventListener('visibilitychange', onVisibilityChange);
 
     let resizeRafId = 0;
     let pendingW = 0;
@@ -2544,6 +2603,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       window.removeEventListener('keyup', onPreviewKeyUp);
       window.removeEventListener('blur', onPreviewBlur);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
+      document.removeEventListener('visibilitychange', onVisibilityChange);
       if (document.pointerLockElement === dom) {
         document.exitPointerLock?.();
       }
@@ -2676,8 +2736,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     <div
       className={
         previewMode
-          ? 'fixed inset-0 z-40 h-screen w-screen overflow-hidden bg-[#9fc4eb] select-none'
-          : 'relative h-full w-full overflow-hidden bg-[#9fc4eb] select-none'
+          ? 'fixed inset-0 z-40 h-screen w-screen overflow-hidden bg-[#a6cdf2] select-none'
+          : 'relative h-full w-full overflow-hidden bg-[#a6cdf2] select-none'
       }
     >
       <div
@@ -2691,11 +2751,11 @@ export const BuilderViewport = memo(function BuilderViewport({
         </div>
       )}
 
-      {/* Background-free live FPS counter at top-left */}
+      {/* Crisp Minecraft-font live FPS counter at top-left */}
       {showFps && (
         <span
           ref={fpsRef}
-          className="pointer-events-none absolute top-3 left-3 z-10 font-mono text-xs font-bold text-slate-900 tabular-nums [text-shadow:0_1px_2px_rgba(255,255,255,0.85)]"
+          className="font-mc-ui pointer-events-none absolute top-3 left-3 z-10 text-[10px] leading-none font-normal tracking-tight text-white tabular-nums [text-shadow:1px_1px_0_#1e1e1f] sm:text-[11px]"
         >
           FPS: --
         </span>
@@ -2722,25 +2782,16 @@ export const BuilderViewport = memo(function BuilderViewport({
             </div>
           )}
 
-          {/* Top bar: subtle controls hint + Exit Preview button */}
-          <div className="pointer-events-none absolute top-3 right-3 left-3 z-20 flex items-start justify-between gap-2">
-            <div className={`rounded-lg border border-white/20 bg-slate-950/65 px-2.5 py-1 font-mono text-[11px] text-white/95 shadow-md ${showFps ? 'mt-6' : ''}`}>
-              {isTouchDevice ? (
-                <span>Drag to look · Tap door / trapdoor / chest</span>
-              ) : (
-                <span>
-                  {pointerLocked
-                    ? 'WASD Move · Space Jump · Shift Sneak · Click Interact · Esc Unlock'
-                    : 'Click to lock look · Drag to look · WASD Move · Space Jump · Shift Sneak'}
-                </span>
-              )}
-            </div>
+          {/* Top-right Exit Preview icon button */}
+          <div className="pointer-events-none absolute top-3 right-3 z-20 flex items-start justify-end">
             <button
               type="button"
               onClick={() => onExitPreview?.()}
-              className="pointer-events-auto cursor-pointer rounded-lg border border-white/30 bg-slate-950/80 px-3 py-1.5 font-display text-xs font-bold text-white shadow-lg transition-colors hover:bg-rose-600"
+              title="Exit Preview"
+              aria-label="Exit Preview"
+              className="pointer-events-auto flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-white/30 bg-slate-950/75 text-white shadow-lg transition-colors hover:bg-rose-600"
             >
-              Exit Preview
+              <X className="h-4 w-4" />
             </button>
           </div>
 
@@ -2892,15 +2943,15 @@ export const BuilderViewport = memo(function BuilderViewport({
           )}
         </>
       ) : (
-        /* Background-free bottom-left coordinate & live orientation readout */
-        <div className="pointer-events-none absolute bottom-3 left-3 z-10 flex items-center gap-2 font-mono text-[11px] font-bold text-slate-900 tabular-nums [text-shadow:0_1px_2px_rgba(255,255,255,0.85)]">
-          <span ref={coordRef}>Hover 3D grid</span>
-          <span className="text-slate-600">|</span>
-          <span ref={orientRef} className={autoFace ? 'text-emerald-800' : 'text-amber-800'}>
+        /* Crisp Minecraft-font bottom-left coordinate & live orientation readout */
+        <div className="font-mc-ui pointer-events-none absolute bottom-3 left-2.5 z-10 flex max-w-[calc(100%-1.25rem)] items-center gap-1.5 overflow-hidden text-[9px] leading-none font-normal tracking-tight whitespace-nowrap text-white tabular-nums [text-shadow:1px_1px_0_#1e1e1f] sm:left-3 sm:gap-2 sm:text-[11px]">
+          <span ref={coordRef} className="truncate">Hover 3D grid</span>
+          <span className="shrink-0 text-white/75">|</span>
+          <span ref={orientRef} className={`shrink-0 ${autoFace ? 'text-[#55ff55]' : 'text-[#ffaa00]'}`}>
             {autoFace ? `AUTO ${orientLabelRef.current}` : orientLabelRef.current}
           </span>
-          <span className="text-slate-600">|</span>
-          <span className="text-slate-800">{blockCount} blocks</span>
+          <span className="shrink-0 text-white/75">|</span>
+          <span className="shrink-0">{blockCount} blocks</span>
         </div>
       )}
     </div>

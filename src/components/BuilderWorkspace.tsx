@@ -1557,9 +1557,9 @@ export function BuilderWorkspace({
               onClick={enterPreviewMode}
               title="Preview Build (First-Person Minecraft Mode)"
               aria-label="Preview Build"
-              className="hidden h-8 w-8 shrink-0 cursor-pointer items-center justify-center rounded-xl bg-emerald-500 text-slate-950 shadow-[0_2px_0_#065f46] transition-transform hover:bg-emerald-400 active:translate-y-0.5 md:flex lg:hidden"
+              className="hidden h-7 w-7 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-emerald-500 text-slate-950 shadow-[0_2px_0_#065f46] transition-transform hover:bg-emerald-400 active:translate-y-0.5 md:flex lg:hidden"
             >
-              <Play className="h-4 w-4 translate-x-[0.5px] -rotate-12 fill-slate-950" />
+              <Play className="h-3.5 w-3.5 translate-x-[0.5px] -rotate-12 fill-slate-950" />
             </button>
 
             <button
