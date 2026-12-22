@@ -6,8 +6,8 @@ import { BuilderWorkspace } from './components/BuilderWorkspace';
 
 type ViewMode = 'home' | 'tools' | 'workspace';
 
-const SHOW_FPS_KEY = 'bedrockcraft_show_fps_v2';
-const SHOW_GRID_KEY = 'bedrockcraft_show_grid_v1';
+const SHOW_FPS_KEY = 'gridbench_show_fps_v2';
+const SHOW_GRID_KEY = 'gridbench_show_grid_v1';
 
 function readInitialShowFps(): boolean {
   try {

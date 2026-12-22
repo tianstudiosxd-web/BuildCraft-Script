@@ -2,6 +2,7 @@ import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, ty
 import {
   AlertTriangle,
   Box,
+  CheckSquare,
   ClipboardPaste,
   Compass,
   Copy,
@@ -14,6 +15,7 @@ import {
   Play,
   PlusSquare,
   Redo2,
+  Replace,
   RotateCcw,
   RotateCw,
   Save,
@@ -44,7 +46,9 @@ import {
   rotateBlockSpecHorizontalCW,
   toggleDoorOpen,
   toggleTrapdoorOpen,
+  type BlockAxis,
   type BlockFacing,
+  type BlockHalf,
   type BlockVertical,
   type BlockWallMount,
 } from '../lib/blocks';
@@ -470,6 +474,119 @@ export function BuilderWorkspace({
     [autoFace, commitBlocks, facing, manualVertical, manualWall, selectedBlockId, showToast],
   );
 
+  const handleReplaceBlock = useCallback(
+    (x: number, y: number, z: number, blockKey: string, ctx: PlacementContext) => {
+      const oldRawId = blocksRef.current[blockKey];
+      if (!oldRawId) return;
+      const oldSpec = parseBlockSpec(oldRawId);
+      const oldDef = BLOCK_MAP.get(oldSpec.baseId);
+      const selDef = BLOCK_MAP.get(selectedBlockId);
+      const hitWall = normalToWallMount(ctx.normal[0], ctx.normal[1], ctx.normal[2]);
+
+      let usedFacing: BlockFacing;
+      let usedWall: BlockWallMount;
+      let usedHalf: BlockHalf;
+      let usedVertical: BlockVertical;
+      let usedAxis: BlockAxis;
+
+      if (!autoFace) {
+        // Manual mode: strictly follow the user's chosen rotation/direction
+        usedFacing = facing;
+        usedWall = selDef?.wallMountable ? manualWall : hitWall;
+        usedHalf =
+          oldDef?.shape === 'stairs' || oldDef?.shape === 'slab' || oldDef?.shape === 'trapdoor'
+            ? oldSpec.half
+            : ctx.half;
+        usedVertical =
+          selDef?.verticalRotatable || selectedBlockId === 'minecraft:hopper'
+            ? manualVertical
+            : 'none';
+        usedAxis = isAxisRotatableId(selectedBlockId) ? ctx.axis : 'y';
+      } else {
+        // Auto-Face mode: preserve matching orientation from replaced block when compatible,
+        // otherwise apply live hit/camera direction (including Minecraft cocoa & hopper rules).
+        const oldHasFacing = Boolean(
+          oldDef?.rotatable ||
+            isDoorBlockId(oldSpec.baseId) ||
+            isTrapdoorBlockId(oldSpec.baseId) ||
+            isBedBlockId(oldSpec.baseId),
+        );
+        usedFacing = oldHasFacing ? oldSpec.facing : ctx.facing;
+        usedWall = selDef?.wallMountable && oldDef?.wallMountable ? oldSpec.wall : hitWall;
+        usedHalf =
+          oldDef?.shape === 'stairs' || oldDef?.shape === 'slab' || oldDef?.shape === 'trapdoor'
+            ? oldSpec.half
+            : ctx.half;
+        usedVertical =
+          (selDef?.verticalRotatable || selectedBlockId === 'minecraft:hopper') &&
+          (oldDef?.verticalRotatable || oldSpec.baseId === 'minecraft:hopper')
+            ? oldSpec.vertical
+            : ctx.vertical;
+        usedAxis =
+          isAxisRotatableId(selectedBlockId) && isAxisRotatableId(oldSpec.baseId)
+            ? oldSpec.axis
+            : ctx.axis;
+
+        if (!oldHasFacing && selectedBlockId === 'minecraft:cocoa' && hitWall !== 'floor' && hitWall !== 'ceiling') {
+          usedFacing = hitWall;
+        } else if (
+          selectedBlockId === 'minecraft:hopper' &&
+          !(oldDef?.verticalRotatable || oldSpec.baseId === 'minecraft:hopper')
+        ) {
+          if (hitWall === 'floor' || hitWall === 'ceiling') {
+            usedVertical = 'down';
+          } else {
+            usedVertical = 'none';
+            const opp: Record<BlockFacing, BlockFacing> = {
+              north: 'south',
+              south: 'north',
+              east: 'west',
+              west: 'east',
+            };
+            usedFacing = opp[hitWall];
+          }
+        }
+      }
+
+      const usedOpen =
+        (isDoorBlockId(selectedBlockId) || isTrapdoorBlockId(selectedBlockId)) &&
+        (isDoorBlockId(oldSpec.baseId) || isTrapdoorBlockId(oldSpec.baseId))
+          ? Boolean(oldSpec.open)
+          : false;
+
+      if (isBedBlockId(selectedBlockId) && !isBedBlockId(oldSpec.baseId)) {
+        const [dx, dz] = facingToBedOffset(usedFacing);
+        const hx = x + dx;
+        const hz = z + dz;
+        if (hx < GRID_MIN_XZ || hx > GRID_MAX_XZ || hz < GRID_MIN_XZ || hz > GRID_MAX_XZ) {
+          showToast('Not enough space for 2-block bed here.');
+          return;
+        }
+        const headKey = makeBlockKey(hx, y, hz);
+        if (blocksRef.current[headKey] && headKey !== blockKey) {
+          showToast('Space blocked for 2-block bed head.');
+          return;
+        }
+      }
+
+      const nextSpec = formatBlockSpec(
+        selectedBlockId,
+        usedFacing,
+        usedWall,
+        usedHalf,
+        usedVertical,
+        usedAxis,
+        usedOpen,
+      );
+      if (nextSpec === oldRawId) return;
+      commitBlocks((prev) => {
+        if (!(blockKey in prev) || prev[blockKey] === nextSpec) return prev;
+        return { ...prev, [blockKey]: nextSpec };
+      });
+    },
+    [autoFace, commitBlocks, facing, manualVertical, manualWall, selectedBlockId, showToast],
+  );
+
   const handleRotateBlock = useCallback(
     (key: string) => {
       const current = blocks[key];
@@ -553,6 +670,10 @@ export function BuilderWorkspace({
       handleRotateClipboard();
       return;
     }
+    if (mode === 'replace') {
+      rotateFacing();
+      return;
+    }
     if (selectedKeys.length === 0) {
       rotateFacing();
       return;
@@ -630,6 +751,43 @@ export function BuilderWorkspace({
       prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key],
     );
   }, []);
+
+  const handleSelectMany = useCallback(
+    (keys: string[]) => {
+      if (keys.length === 0) return;
+      setSelectedKeys((prev) => {
+        const next = new Set(prev);
+        for (const k of keys) next.add(k);
+        return Array.from(next);
+      });
+      showToast(`Selected ${keys.length} block(s).`);
+    },
+    [showToast],
+  );
+
+  const handleClearSelection = useCallback(() => {
+    setSelectedKeys([]);
+    showToast('Selection cleared.');
+  }, [showToast]);
+
+  const handleSelectAll = useCallback(() => {
+    const airIds = new Set([
+      'minecraft:air',
+      'minecraft:cave_air',
+      'minecraft:void_air',
+      'minecraft:structure_void',
+    ]);
+    const allKeys = Object.entries(blocksRef.current)
+      .filter(([, id]) => Boolean(id) && !airIds.has(id.split('[', 1)[0]))
+      .map(([k]) => k);
+    if (allKeys.length === 0) {
+      showToast('No blocks to select.');
+      return;
+    }
+    setMode('select');
+    setSelectedKeys(allKeys);
+    showToast(`Selected all ${allKeys.length} block${allKeys.length > 1 ? 's' : ''}.`);
+  }, [showToast]);
 
   const handleInteractBlock = useCallback(
     (blockKey: string, undoPlacedKey?: string | null) => {
@@ -728,13 +886,24 @@ export function BuilderWorkspace({
 
   const buildClipboardFromKeys = useCallback(
     (keys: string[]): BlockEntry[] => {
+      const airIds = new Set([
+        'minecraft:air',
+        'minecraft:cave_air',
+        'minecraft:void_air',
+        'minecraft:structure_void',
+      ]);
+      const seen = new Set<string>();
       const raw: BlockEntry[] = [];
       let minX = Infinity;
       let minY = Infinity;
       let minZ = Infinity;
       for (const k of keys) {
+        if (seen.has(k)) continue;
+        seen.add(k);
         const blockId = blocks[k];
         if (!blockId) continue;
+        const baseId = blockId.split('[', 1)[0];
+        if (airIds.has(baseId)) continue;
         const [x, y, z] = parseBlockKey(k);
         minX = Math.min(minX, x);
         minY = Math.min(minY, y);
@@ -1134,6 +1303,12 @@ export function BuilderWorkspace({
         }
       } else if (e.key.toLowerCase() === 'r' && !e.ctrlKey && !e.metaKey) {
         handleRotateSelected();
+      } else if (e.key.toLowerCase() === 'q' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleToggleMode('replace');
+      } else if (e.key.toLowerCase() === 'a' && !e.altKey && modeRef.current === 'select') {
+        e.preventDefault();
+        handleSelectAll();
       } else if (e.key === '1') {
         handleToggleMode('place');
       } else if (e.key === '2') {
@@ -1157,6 +1332,7 @@ export function BuilderWorkspace({
     handlePasteAt,
     handlePasteMode,
     handleRedo,
+    handleSelectAll,
     handleToggleMode,
     handleUndo,
     handleRotateSelected,
@@ -1291,6 +1467,22 @@ export function BuilderWorkspace({
         >
           <RotateCw className={iconSize} />
         </button>
+        {!compact && (
+          <button
+            type="button"
+            onClick={() => handleToggleMode('replace')}
+            title={mode === 'replace' ? 'Replace (Q) · Click again to exit' : 'Replace (Q)'}
+            aria-label="Replace"
+            aria-pressed={mode === 'replace'}
+            className={`hidden ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors lg:flex ${
+              mode === 'replace'
+                ? 'bg-cyan-500 text-slate-950'
+                : 'text-slate-300 hover:bg-slate-800 hover:text-white'
+            }`}
+          >
+            <Replace className={iconSize} />
+          </button>
+        )}
 
         <div className={compact ? 'my-0.5 h-px w-3.5 shrink-0 bg-slate-700/90' : 'my-0.5 h-px w-5 shrink-0 bg-slate-700/90'} />
 
@@ -1444,8 +1636,8 @@ export function BuilderWorkspace({
         </div>
 
         {/* Row 2 (mobile/tablet) / Right (desktop): History, Orientation & Single Export */}
-        <div className="flex min-w-0 flex-nowrap items-center justify-between gap-1 sm:gap-1.5 lg:justify-self-end lg:justify-end">
-          <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
+        <div className="flex min-w-0 flex-nowrap items-center justify-between gap-0.5 sm:gap-1.5 lg:justify-self-end lg:justify-end">
+          <div className="flex min-w-0 items-center gap-0.5 sm:gap-1.5">
             <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/70 p-0.5 lg:hidden">
               <button
                 type="button"
@@ -1478,7 +1670,7 @@ export function BuilderWorkspace({
               </button>
             </div>
 
-            <div className="flex shrink-0 items-center gap-1">
+            <div className="flex shrink-0 items-center gap-0.5 sm:gap-1">
               <button
                 type="button"
                 onClick={toggleAutoFace}
@@ -1572,6 +1764,45 @@ export function BuilderWorkspace({
                 <span className="hidden sm:inline">Front</span>
               </button>
             </div>
+
+            <button
+              type="button"
+              onClick={handleSelectAll}
+              title="Select All Blocks (A)"
+              aria-label="Select All Blocks"
+              className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border p-1 text-xs font-semibold whitespace-nowrap transition-colors sm:px-2 sm:py-1.5 lg:hidden ${
+                mode === 'select' && selectedKeys.length > 0
+                  ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
+                  : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              <CheckSquare
+                className={`h-3.5 w-3.5 ${
+                  mode === 'select' && selectedKeys.length > 0 ? 'text-amber-300' : 'text-slate-400'
+                }`}
+              />
+              <span className="hidden sm:inline">All</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleToggleMode('replace')}
+              title="Replace Mode (Q): click existing blocks to swap with selected block"
+              aria-label="Replace Mode"
+              aria-pressed={mode === 'replace'}
+              className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border p-1 text-xs font-semibold whitespace-nowrap transition-colors sm:px-2 sm:py-1.5 lg:hidden ${
+                mode === 'replace'
+                  ? 'border-cyan-400/60 bg-cyan-500/20 text-cyan-200 hover:bg-cyan-500/30'
+                  : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              <Replace
+                className={`h-3.5 w-3.5 ${
+                  mode === 'replace' ? 'text-cyan-300' : 'text-slate-400'
+                }`}
+              />
+              <span className="hidden sm:inline">Replace</span>
+            </button>
           </div>
 
           <div className="flex shrink-0 items-center gap-1 lg:border-l lg:border-slate-700/80 lg:pl-1.5">
@@ -1602,7 +1833,7 @@ export function BuilderWorkspace({
                   ? 'Export as Minecraft Bedrock .mcstructure'
                   : 'Export as Minecraft Bedrock Script API .js'
               }
-              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-amber-400 px-2 py-1 font-display text-[11px] font-bold text-slate-950 shadow-[0_2px_0_#92400e] transition-transform hover:bg-amber-300 active:translate-y-0.5 sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:py-1.5 sm:text-xs"
+              className="flex shrink-0 cursor-pointer items-center gap-1 rounded-lg bg-amber-400 px-1.5 py-1 font-display text-[11px] font-bold text-slate-950 shadow-[0_2px_0_#92400e] transition-transform hover:bg-amber-300 active:translate-y-0.5 sm:gap-1.5 sm:rounded-xl sm:px-3.5 sm:py-1.5 sm:text-xs"
             >
               <Download className="h-3 w-3 sm:h-3.5 sm:w-3.5" />
               <span className="whitespace-nowrap">Export</span>
@@ -1644,8 +1875,11 @@ export function BuilderWorkspace({
                   selectedKeys={selectedKeys}
                   clipboard={clipboard}
                   onPlaceBlock={handlePlaceBlock}
+                  onReplaceBlock={handleReplaceBlock}
                   onDeleteBlock={handleDeleteBlock}
                   onToggleSelect={handleToggleSelect}
+                  onSelectMany={handleSelectMany}
+                  onClearSelection={handleClearSelection}
                   onRotateBlock={handleRotateBlock}
                   onPasteAt={handlePasteAt}
                   onInteractBlock={handleInteractBlock}
@@ -1762,8 +1996,11 @@ export function BuilderWorkspace({
                 selectedKeys={selectedKeys}
                 clipboard={clipboard}
                 onPlaceBlock={handlePlaceBlock}
+                onReplaceBlock={handleReplaceBlock}
                 onDeleteBlock={handleDeleteBlock}
                 onToggleSelect={handleToggleSelect}
+                onSelectMany={handleSelectMany}
+                onClearSelection={handleClearSelection}
                 onRotateBlock={handleRotateBlock}
                 onPasteAt={handlePasteAt}
                 onInteractBlock={handleInteractBlock}

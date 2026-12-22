@@ -27,7 +27,7 @@ import { makeBlockKey, parseBlockKey, type BlockEntry } from '../lib/scriptGener
 import { createMinecraftEnvironment } from '../lib/environment';
 import { createFirstPersonHand } from '../lib/firstPersonHand';
 
-export type BuilderMode = 'interact' | 'place' | 'delete' | 'select' | 'paste' | 'rotate';
+export type BuilderMode = 'interact' | 'place' | 'delete' | 'select' | 'paste' | 'rotate' | 'replace';
 
 export interface PlacementContext {
   normal: [number, number, number];
@@ -50,8 +50,11 @@ interface BuilderViewportProps {
   selectedKeys: string[];
   clipboard: BlockEntry[];
   onPlaceBlock: (x: number, y: number, z: number, ctx: PlacementContext) => void;
+  onReplaceBlock?: (x: number, y: number, z: number, blockKey: string, ctx: PlacementContext) => void;
   onDeleteBlock: (x: number, y: number, z: number) => void;
   onToggleSelect: (key: string) => void;
+  onSelectMany?: (keys: string[]) => void;
+  onClearSelection?: () => void;
   onRotateBlock: (key: string) => void;
   onPasteAt: (x: number, y: number, z: number) => void;
   onInteractBlock?: (blockKey: string, undoPlacedKey?: string | null) => void;
@@ -66,12 +69,59 @@ interface BuilderViewportProps {
 
 const GRID_HALF = 24;
 const MAX_HEIGHT = 31;
+const AIR_BLOCK_IDS = new Set([
+  'minecraft:air',
+  'minecraft:cave_air',
+  'minecraft:void_air',
+  'minecraft:structure_void',
+]);
+const MAX_DRAG_PREVIEW_OUTLINES = 120;
 
 const _vec3 = new THREE.Vector3();
 const _camDir = new THREE.Vector3();
 const _hitNormal = new THREE.Vector3();
 const _normalMatrix = new THREE.Matrix3();
 const _pointerNdc = new THREE.Vector2();
+const _dragPlane = new THREE.Plane();
+const _dragPlaneHit = new THREE.Vector3();
+const _dragPlaneNormal = new THREE.Vector3(0, 1, 0);
+
+function collectNonAirKeysInBox(
+  a: [number, number, number],
+  b: [number, number, number],
+  curBlocks: Record<string, string>,
+): string[] {
+  const minX = Math.min(a[0], b[0]);
+  const maxX = Math.max(a[0], b[0]);
+  const minY = Math.min(a[1], b[1]);
+  const maxY = Math.max(a[1], b[1]);
+  const minZ = Math.min(a[2], b[2]);
+  const maxZ = Math.max(a[2], b[2]);
+  const volume = (maxX - minX + 1) * (maxY - minY + 1) * (maxZ - minZ + 1);
+  const result: string[] = [];
+  if (volume <= 4096) {
+    for (let x = minX; x <= maxX; x++) {
+      for (let y = minY; y <= maxY; y++) {
+        for (let z = minZ; z <= maxZ; z++) {
+          const key = makeBlockKey(x, y, z);
+          const rawId = curBlocks[key];
+          if (rawId && !AIR_BLOCK_IDS.has(parseBlockSpec(rawId).baseId)) {
+            result.push(key);
+          }
+        }
+      }
+    }
+  } else {
+    for (const [key, rawId] of Object.entries(curBlocks)) {
+      if (!rawId || AIR_BLOCK_IDS.has(parseBlockSpec(rawId).baseId)) continue;
+      const [x, y, z] = parseBlockKey(key);
+      if (x >= minX && x <= maxX && y >= minY && y <= maxY && z >= minZ && z <= maxZ) {
+        result.push(key);
+      }
+    }
+  }
+  return result;
+}
 
 function detectSoftwareWebGL(): boolean {
   try {
@@ -99,8 +149,11 @@ export const BuilderViewport = memo(function BuilderViewport({
   selectedKeys,
   clipboard,
   onPlaceBlock,
+  onReplaceBlock,
   onDeleteBlock,
   onToggleSelect,
+  onSelectMany,
+  onClearSelection,
   onRotateBlock,
   onPasteAt,
   onInteractBlock,
@@ -117,6 +170,7 @@ export const BuilderViewport = memo(function BuilderViewport({
   const coordRef = useRef<HTMLSpanElement>(null);
   const orientRef = useRef<HTMLSpanElement>(null);
   const orientLabelRef = useRef<string>('NORTH');
+  const dragSelectHudRef = useRef<HTMLDivElement>(null);
   const previewPromptRef = useRef<HTMLDivElement>(null);
   const previewCrosshairRef = useRef<HTMLDivElement>(null);
   const [pointerLocked, setPointerLocked] = useState(false);
@@ -189,8 +243,11 @@ export const BuilderViewport = memo(function BuilderViewport({
     selectedKeys,
     clipboard,
     onPlaceBlock,
+    onReplaceBlock,
     onDeleteBlock,
     onToggleSelect,
+    onSelectMany,
+    onClearSelection,
     onRotateBlock,
     onPasteAt,
     onInteractBlock,
@@ -211,8 +268,11 @@ export const BuilderViewport = memo(function BuilderViewport({
     selectedKeys,
     clipboard,
     onPlaceBlock,
+    onReplaceBlock,
     onDeleteBlock,
     onToggleSelect,
+    onSelectMany,
+    onClearSelection,
     onRotateBlock,
     onPasteAt,
     onInteractBlock,
@@ -762,6 +822,27 @@ export const BuilderViewport = memo(function BuilderViewport({
     const selectEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.04, 1.04, 1.04));
     const selectLineMat = new THREE.LineBasicMaterial({ color: '#f59e0b' });
 
+    const dragSelectGroup = new THREE.Group();
+    dragSelectGroup.visible = false;
+    scene.add(dragSelectGroup);
+    const dragBoxFillGeo = new THREE.BoxGeometry(1, 1, 1);
+    const dragBoxFillMat = new THREE.MeshBasicMaterial({
+      color: '#fbbf24',
+      transparent: true,
+      opacity: 0.18,
+      depthWrite: false,
+    });
+    const dragBoxFillMesh = new THREE.Mesh(dragBoxFillGeo, dragBoxFillMat);
+    dragBoxFillMesh.renderOrder = 2;
+    dragSelectGroup.add(dragBoxFillMesh);
+    const dragBoxEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
+    const dragBoxEdgesMat = new THREE.LineBasicMaterial({ color: '#f59e0b' });
+    const dragBoxEdgesMesh = new THREE.LineSegments(dragBoxEdgesGeo, dragBoxEdgesMat);
+    dragBoxEdgesMesh.renderOrder = 3;
+    dragSelectGroup.add(dragBoxEdgesMesh);
+    const dragOutlinesGroup = new THREE.Group();
+    dragSelectGroup.add(dragOutlinesGroup);
+
     const pasteGhostGroup = new THREE.Group();
     pasteGhostGroup.visible = false;
     scene.add(pasteGhostGroup);
@@ -774,6 +855,57 @@ export const BuilderViewport = memo(function BuilderViewport({
     });
     const ghostEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01, 1.01, 1.01));
     const ghostEdgesMat = new THREE.LineBasicMaterial({ color: '#059669' });
+    const ghostBoundsGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1));
+    const ghostBoundsMat = new THREE.LineBasicMaterial({ color: '#10b981' });
+    const ghostMatCache = new WeakMap<THREE.Material, THREE.Material>();
+    const ghostClonedMats: THREE.Material[] = [];
+    const _ghostTint = new THREE.Color('#34d399');
+    const _ghostMatrix = new THREE.Matrix4();
+    let ghostInstancedMesh: THREE.InstancedMesh | null = null;
+
+    function getGhostMaterial(orig: THREE.Material): THREE.Material {
+      const cached = ghostMatCache.get(orig);
+      if (cached) return cached;
+      const cloned = orig.clone();
+      cloned.transparent = true;
+      cloned.opacity = Math.min(orig.opacity ?? 1, 0.66);
+      cloned.depthWrite = false;
+      if ('color' in cloned && cloned.color instanceof THREE.Color) {
+        cloned.color.lerp(_ghostTint, 0.34);
+      }
+      if ('emissive' in cloned && cloned.emissive instanceof THREE.Color) {
+        cloned.emissive.set('#059669');
+        if ('emissiveIntensity' in cloned && typeof cloned.emissiveIntensity === 'number') {
+          cloned.emissiveIntensity = 0.25;
+        }
+      }
+      ghostMatCache.set(orig, cloned);
+      ghostClonedMats.push(cloned);
+      return cloned;
+    }
+
+    function applyGhostStyle(obj: THREE.Object3D) {
+      const toRemove: THREE.Object3D[] = [];
+      obj.traverse((child) => {
+        if (child.userData.isProxy) {
+          toRemove.push(child);
+          return;
+        }
+        if (child instanceof THREE.Mesh) {
+          child.castShadow = false;
+          child.receiveShadow = false;
+          child.renderOrder = 2;
+          if (Array.isArray(child.material)) {
+            child.material = child.material.map((m) => getGhostMaterial(m));
+          } else if (child.material instanceof THREE.Material) {
+            child.material = getGhostMaterial(child.material);
+          }
+        }
+      });
+      for (const rem of toRemove) {
+        rem.parent?.remove(rem);
+      }
+    }
 
     // 1-block wireframe indicator cube + small directional front marker for rotatable blocks
     const indicatorGroup = new THREE.Group();
@@ -1416,6 +1548,9 @@ export const BuilderViewport = memo(function BuilderViewport({
         dropGuide.visible = false;
         pasteGhostGroup.visible = false;
         selectionGroup.visible = false;
+        dragSelectGroup.visible = false;
+        if (dragSelectHudRef.current) dragSelectHudRef.current.style.display = 'none';
+        cancelDragSelect();
         gridGroup.visible = false;
 
         const spawn = computePlayerSpawn(propsRef.current.blocks);
@@ -1585,7 +1720,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     });
     controls.addEventListener('change', () => {
       if (previewActive) return;
-      if (propsRef.current.autoFace && propsRef.current.mode === 'place') {
+      if (propsRef.current.autoFace && (propsRef.current.mode === 'place' || propsRef.current.mode === 'replace')) {
         const nextFacing = getCameraFacing();
         const nextVertical = getEffectiveVertical(lastNormalY);
         if (nextFacing !== lastOrbitFacing || nextVertical !== lastOrbitVertical) {
@@ -1822,6 +1957,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     }
 
     function syncPasteGhost() {
+      if (ghostInstancedMesh) {
+        ghostInstancedMesh.dispose();
+        ghostInstancedMesh = null;
+      }
       while (pasteGhostGroup.children.length > 0) {
         pasteGhostGroup.remove(pasteGhostGroup.children[0]);
       }
@@ -1830,15 +1969,91 @@ export const BuilderViewport = memo(function BuilderViewport({
         requestRender();
         return;
       }
-      const maxPreview = Math.min(clip.length, 180);
-      for (let i = 0; i < maxPreview; i++) {
-        const entry = clip[i];
-        const ghost = new THREE.Mesh(ghostBoxGeo, ghostBoxMat);
-        ghost.position.set(entry.x, entry.y + 0.5, entry.z);
-        const wire = new THREE.LineSegments(ghostEdgesGeo, ghostEdgesMat);
-        wire.position.set(entry.x, entry.y + 0.5, entry.z);
-        pasteGhostGroup.add(ghost);
-        pasteGhostGroup.add(wire);
+
+      // Compute exact bounding box (including bed heads) so outline matches the entire copied shape
+      let minX = Infinity;
+      let maxX = -Infinity;
+      let minY = Infinity;
+      let maxY = -Infinity;
+      let minZ = Infinity;
+      let maxZ = -Infinity;
+      const bedHeads: Array<[number, number, number]> = [];
+      for (const entry of clip) {
+        if (entry.x < minX) minX = entry.x;
+        if (entry.x > maxX) maxX = entry.x;
+        if (entry.y < minY) minY = entry.y;
+        if (entry.y > maxY) maxY = entry.y;
+        if (entry.z < minZ) minZ = entry.z;
+        if (entry.z > maxZ) maxZ = entry.z;
+        const spec = parseBlockSpec(entry.blockId);
+        if (BLOCK_MAP.get(spec.baseId)?.shape === 'bed') {
+          const [dx, dz] = facingToBedOffset(spec.facing);
+          const hx = entry.x + dx;
+          const hz = entry.z + dz;
+          bedHeads.push([hx, entry.y, hz]);
+          if (hx < minX) minX = hx;
+          if (hx > maxX) maxX = hx;
+          if (hz < minZ) minZ = hz;
+          if (hz > maxZ) maxZ = hz;
+        }
+      }
+
+      const boundsWire = new THREE.LineSegments(ghostBoundsGeo, ghostBoundsMat);
+      boundsWire.position.set(
+        (minX + maxX) * 0.5,
+        (minY + maxY) * 0.5 + 0.5,
+        (minZ + maxZ) * 0.5,
+      );
+      boundsWire.scale.set(maxX - minX + 1.04, maxY - minY + 1.04, maxZ - minZ + 1.04);
+      boundsWire.renderOrder = 3;
+      pasteGhostGroup.add(boundsWire);
+
+      if (clip.length <= 240) {
+        // Real 3D shape preview with full block connections (stairs, fences, walls, panes, chests, beds, etc.)
+        const clipMap: Record<string, string> = {};
+        for (const entry of clip) {
+          clipMap[makeBlockKey(entry.x, entry.y, entry.z)] = entry.blockId;
+        }
+        const clipConnectMap = getBlockConnectMap(clipMap);
+        const showPerBlockWire = clip.length <= 48;
+        for (const entry of clip) {
+          const key = makeBlockKey(entry.x, entry.y, entry.z);
+          const obj = buildBlockObject(
+            entry.blockId,
+            key,
+            entry.x,
+            entry.y,
+            entry.z,
+            maxAniso,
+            false,
+            clipConnectMap.get(key) ?? 'none',
+          );
+          applyGhostStyle(obj);
+          pasteGhostGroup.add(obj);
+          if (showPerBlockWire) {
+            const wire = new THREE.LineSegments(ghostEdgesGeo, ghostEdgesMat);
+            wire.position.set(entry.x, entry.y + 0.5, entry.z);
+            wire.renderOrder = 3;
+            pasteGhostGroup.add(wire);
+          }
+        }
+      } else {
+        // Full-structure 1-draw-call InstancedMesh preview (no block cutoff) for huge selections
+        const total = clip.length + bedHeads.length;
+        const inst = new THREE.InstancedMesh(ghostBoxGeo, ghostBoxMat, total);
+        inst.renderOrder = 2;
+        let idx = 0;
+        for (const entry of clip) {
+          _ghostMatrix.makeTranslation(entry.x, entry.y + 0.5, entry.z);
+          inst.setMatrixAt(idx++, _ghostMatrix);
+        }
+        for (const [hx, hy, hz] of bedHeads) {
+          _ghostMatrix.makeTranslation(hx, hy + 0.5, hz);
+          inst.setMatrixAt(idx++, _ghostMatrix);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        ghostInstancedMesh = inst;
+        pasteGhostGroup.add(inst);
       }
       requestRender();
     }
@@ -1894,25 +2109,27 @@ export const BuilderViewport = memo(function BuilderViewport({
       axisOverride?: BlockAxis,
     ) {
       const m = propsRef.current.mode;
+      if (m !== 'select') cancelDragSelect();
       const selId = propsRef.current.selectedBlockId;
       const def = BLOCK_MAP.get(selId);
       const isStair = def?.shape === 'stairs';
       const isHopper = selId === 'minecraft:hopper';
       const isAxis = isAxisRotatableId(selId);
       const curFacing = getEffectiveFacing();
-      const curHalf: BlockHalf = m === 'place' && isStair ? (halfOverride ?? lastHalf) : 'bottom';
+      const showDirPreview = m === 'place' || m === 'replace';
+      const curHalf: BlockHalf = showDirPreview && isStair ? (halfOverride ?? lastHalf) : 'bottom';
       const curVertical: BlockVertical =
-        m === 'place' && (def?.verticalRotatable || isHopper)
+        showDirPreview && (def?.verticalRotatable || isHopper)
           ? propsRef.current.autoFace
             ? (verticalOverride ?? lastVertical)
             : propsRef.current.manualVertical
           : 'none';
-      const curAxis: BlockAxis = m === 'place' && isAxis ? (axisOverride ?? lastAxis) : 'y';
+      const curAxis: BlockAxis = showDirPreview && isAxis ? (axisOverride ?? lastAxis) : 'y';
 
       const isBed = def?.shape === 'bed';
-      facingArrow.visible = m === 'place';
-      stairPreviewGroup.visible = m === 'place' && isStair;
-      bedHeadPreviewGroup.visible = m === 'place' && isBed;
+      facingArrow.visible = showDirPreview;
+      stairPreviewGroup.visible = showDirPreview && isStair;
+      bedHeadPreviewGroup.visible = showDirPreview && isBed;
 
       if (bedHeadPreviewGroup.visible) {
         const [dx, dz] = facingToBedOffset(curFacing);
@@ -1920,7 +2137,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         bedHeadPreviewGroup.rotation.y = facingToRotationY(curFacing);
       }
 
-      if (isAxis && m === 'place') {
+      if (isAxis && showDirPreview) {
         if (curAxis === 'x') {
           facingArrow.rotation.set(0, -Math.PI / 2, 0);
           facingArrow.position.set(0.36, 0, 0);
@@ -1976,25 +2193,32 @@ export const BuilderViewport = memo(function BuilderViewport({
         stairPreviewGroup.rotation.y = facingToRotationY(curFacing);
         stairPrevSlab.position.set(0, isTop ? 0.25 : -0.25, 0);
         stairPrevStep.position.set(0, isTop ? -0.25 : 0.25, -0.25);
-        stairPrevMat.color.set(isTop ? '#fbbf24' : '#38bdf8');
+        stairPrevMat.color.set(m === 'replace' ? '#22d3ee' : isTop ? '#fbbf24' : '#38bdf8');
       }
 
+      const dirLabel = isAxis
+        ? `AXIS ${curAxis.toUpperCase()}`
+        : curVertical !== 'none'
+        ? curVertical.toUpperCase()
+        : isStair && curHalf === 'top'
+        ? `${curFacing.toUpperCase()} · TOP`
+        : curFacing.toUpperCase();
       const nextLabel =
-        m === 'interact'
-          ? 'INTERACT'
-          : isAxis
-          ? `AXIS ${curAxis.toUpperCase()}`
-          : curVertical !== 'none'
-          ? curVertical.toUpperCase()
-          : isStair && curHalf === 'top'
-          ? `${curFacing.toUpperCase()} · TOP`
-          : curFacing.toUpperCase();
+        m === 'interact' ? 'INTERACT' : m === 'replace' ? `REPLACE · ${dirLabel}` : dirLabel;
       if (nextLabel !== lastLabelKey) {
         lastLabelKey = nextLabel;
         orientLabelRef.current = nextLabel;
         if (orientRef.current) {
           orientRef.current.textContent =
-            m === 'interact' ? nextLabel : propsRef.current.autoFace ? `AUTO ${nextLabel}` : nextLabel;
+            m === 'interact'
+              ? nextLabel
+              : m === 'replace'
+              ? propsRef.current.autoFace
+                ? `REPLACE · AUTO ${dirLabel}`
+                : nextLabel
+              : propsRef.current.autoFace
+              ? `AUTO ${nextLabel}`
+              : nextLabel;
         }
       }
 
@@ -2008,6 +2232,12 @@ export const BuilderViewport = memo(function BuilderViewport({
         indicatorFillMat.color.set('#fb7185');
         indicatorFillMat.opacity = 0.28;
         dropGuideMat.color.set('#e11d48');
+      } else if (m === 'replace') {
+        indicatorLineMat.color.set('#0891b2');
+        indicatorFillMat.color.set('#22d3ee');
+        indicatorFillMat.opacity = isStair ? 0.1 : 0.24;
+        arrowMat.color.set('#06b6d4');
+        dropGuideMat.color.set('#06b6d4');
       } else if (m === 'select') {
         indicatorLineMat.color.set('#d97706');
         indicatorFillMat.color.set('#fbbf24');
@@ -2095,7 +2325,35 @@ export const BuilderViewport = memo(function BuilderViewport({
           blockKey: string;
           isTall?: boolean;
         };
-        if (curMode === 'interact' || curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
+        if (curMode === 'replace') {
+          const [bx, by, bz] = parseBlockKey(blockKey);
+          let normal: [number, number, number] = [0, 1, 0];
+          let half: BlockHalf = 'bottom';
+          if (hit.face) {
+            _normalMatrix.getNormalMatrix(hit.object.matrixWorld);
+            _hitNormal.copy(hit.face.normal).applyMatrix3(_normalMatrix).normalize().round();
+            normal = [_hitNormal.x, _hitNormal.y, _hitNormal.z];
+            if (_hitNormal.y < -0.5) {
+              half = 'top';
+            } else if (Math.abs(_hitNormal.y) < 0.5) {
+              const localY = hit.point.y - by;
+              if (localY >= 0.5) half = 'top';
+            }
+          }
+          const vertical = getEffectiveVertical(normal[1]);
+          const axis = getEffectiveAxis(normal[0], normal[2]);
+          return {
+            coord: [bx, by, bz],
+            hitBlockKey: blockKey,
+            ctx: { normal, facing: effFacing, half, vertical, axis },
+          };
+        }
+        if (
+          curMode === 'interact' ||
+          curMode === 'delete' ||
+          curMode === 'select' ||
+          curMode === 'rotate'
+        ) {
           const [bx, by, bz] = parseBlockKey(blockKey);
           return {
             coord: [bx, by, bz],
@@ -2142,7 +2400,13 @@ export const BuilderViewport = memo(function BuilderViewport({
         }
       }
 
-      if (curMode === 'interact' || curMode === 'delete' || curMode === 'select' || curMode === 'rotate') {
+      if (
+        curMode === 'interact' ||
+        curMode === 'delete' ||
+        curMode === 'select' ||
+        curMode === 'rotate' ||
+        curMode === 'replace'
+      ) {
         return null;
       }
       _vec3.copy(hit.point);
@@ -2257,6 +2521,158 @@ export const BuilderViewport = memo(function BuilderViewport({
     let previewDragLastY = 0;
     let previewDownButton = 0;
 
+    let selectHoldTimer: number | null = null;
+    let selectPending = false;
+    let selectPointerId: number | null = null;
+    let selectPointerType = 'mouse';
+    let selectAnchor: [number, number, number] | null = null;
+    let selectEnd: [number, number, number] | null = null;
+    let selectDragActive = false;
+    let dragMatchedKeys: string[] = [];
+    let lastDragMoveTime = 0;
+
+    function clearDragOutlines() {
+      dragOutlinesGroup.clear();
+    }
+
+    function updateDragSelectVisuals() {
+      if (!selectDragActive || !selectAnchor || !selectEnd) {
+        dragSelectGroup.visible = false;
+        if (dragSelectHudRef.current) dragSelectHudRef.current.style.display = 'none';
+        return;
+      }
+      const curBlocks = propsRef.current.blocks;
+      dragMatchedKeys = collectNonAirKeysInBox(selectAnchor, selectEnd, curBlocks);
+
+      const minX = Math.min(selectAnchor[0], selectEnd[0]);
+      const maxX = Math.max(selectAnchor[0], selectEnd[0]);
+      const minY = Math.min(selectAnchor[1], selectEnd[1]);
+      const maxY = Math.max(selectAnchor[1], selectEnd[1]);
+      const minZ = Math.min(selectAnchor[2], selectEnd[2]);
+      const maxZ = Math.max(selectAnchor[2], selectEnd[2]);
+
+      const sx = maxX - minX + 1.06;
+      const sy = maxY - minY + 1.06;
+      const sz = maxZ - minZ + 1.06;
+      const cx = (minX + maxX) * 0.5;
+      const cy = (minY + maxY) * 0.5 + 0.5;
+      const cz = (minZ + maxZ) * 0.5;
+
+      dragBoxFillMesh.position.set(cx, cy, cz);
+      dragBoxFillMesh.scale.set(sx, sy, sz);
+      dragBoxEdgesMesh.position.set(cx, cy, cz);
+      dragBoxEdgesMesh.scale.set(sx, sy, sz);
+
+      clearDragOutlines();
+      const outlineCount = Math.min(dragMatchedKeys.length, MAX_DRAG_PREVIEW_OUTLINES);
+      for (let i = 0; i < outlineCount; i++) {
+        const [bx, by, bz] = parseBlockKey(dragMatchedKeys[i]);
+        const wire = new THREE.LineSegments(selectEdgesGeo, selectLineMat);
+        wire.position.set(bx, by + 0.5, bz);
+        dragOutlinesGroup.add(wire);
+      }
+
+      dragSelectGroup.visible = true;
+      if (dragSelectHudRef.current) {
+        dragSelectHudRef.current.style.display = 'block';
+        dragSelectHudRef.current.textContent = `SELECT: ${dragMatchedKeys.length} ${
+          dragMatchedKeys.length === 1 ? 'block' : 'blocks'
+        }`;
+      }
+      requestRender();
+    }
+
+    function cancelDragSelect() {
+      if (selectHoldTimer !== null) {
+        window.clearTimeout(selectHoldTimer);
+        selectHoldTimer = null;
+      }
+      const wasActive = selectDragActive;
+      const pid = selectPointerId;
+      selectPending = false;
+      selectDragActive = false;
+      selectPointerId = null;
+      selectAnchor = null;
+      selectEnd = null;
+      dragMatchedKeys = [];
+      clearDragOutlines();
+      dragSelectGroup.visible = false;
+      if (dragSelectHudRef.current) {
+        dragSelectHudRef.current.style.display = 'none';
+      }
+      if (wasActive) {
+        if (pid !== null) {
+          try {
+            renderer.domElement.releasePointerCapture?.(pid);
+          } catch {
+            // Pointer capture may already have been released
+          }
+        }
+        if (!previewActive) {
+          controls.enabled = true;
+        }
+        requestRender();
+      }
+    }
+
+    function startDragSelect(anchor: [number, number, number], pointerId: number, pointerType: string) {
+      if (previewActive || propsRef.current.mode !== 'select') return;
+      if (selectHoldTimer !== null) {
+        window.clearTimeout(selectHoldTimer);
+        selectHoldTimer = null;
+      }
+      selectPending = false;
+      selectDragActive = true;
+      selectPointerId = pointerId;
+      selectAnchor = anchor;
+      selectEnd = anchor;
+      if (pointerType === 'touch') {
+        try {
+          navigator.vibrate?.(20);
+        } catch {
+          // Ignore unsupported vibrate
+        }
+      }
+      controls.enabled = false;
+      indicatorGroup.visible = false;
+      dropGuide.visible = false;
+      try {
+        renderer.domElement.setPointerCapture?.(pointerId);
+      } catch {
+        // Ignore capture failure on synthetic pointers
+      }
+      updateDragSelectVisuals();
+    }
+
+    function computeDragTargetCoord(
+      clientX: number,
+      clientY: number,
+      anchorY: number,
+    ): [number, number, number] | null {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+      _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
+      _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      raycaster.setFromCamera(_pointerNdc, camera);
+      const hits = raycaster.intersectObjects(raycastTargets, false);
+      const blockHit = hits.find((h) => h.object !== groundPlate);
+      if (blockHit) {
+        const { blockKey } = blockHit.object.userData as { blockKey?: string };
+        if (blockKey) {
+          const [bx, by, bz] = parseBlockKey(blockKey);
+          return [bx, by, bz];
+        }
+      }
+      _dragPlane.set(_dragPlaneNormal, -(anchorY + 0.5));
+      if (raycaster.ray.intersectPlane(_dragPlane, _dragPlaneHit)) {
+        const gx = THREE.MathUtils.clamp(Math.round(_dragPlaneHit.x), -GRID_HALF, GRID_HALF - 1);
+        const gz = THREE.MathUtils.clamp(Math.round(_dragPlaneHit.z), -GRID_HALF, GRID_HALF - 1);
+        const gy = THREE.MathUtils.clamp(anchorY, 0, MAX_HEIGHT);
+        return [gx, gy, gz];
+      }
+      return null;
+    }
+
     const onPointerDown = (e: PointerEvent) => {
       if (previewActive) {
         if (propsRef.current.previewPaused) return;
@@ -2273,6 +2689,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
       activePointers.add(e.pointerId);
       if (activePointers.size > 1) {
+        cancelDragSelect();
         multiTouchUsed = true;
         pointerActive = false;
         return;
@@ -2285,6 +2702,29 @@ export const BuilderViewport = memo(function BuilderViewport({
       lastClientX = e.clientX;
       lastClientY = e.clientY;
       pointerInsideCanvas = e.pointerType !== 'touch';
+
+      if (propsRef.current.mode === 'select' && e.button === 0) {
+        cancelDragSelect();
+        const target = computeTargetCoord(e.clientX, e.clientY);
+        const hitKey = target?.hitBlockKey;
+        const hitRawId = hitKey ? propsRef.current.blocks[hitKey] : undefined;
+        if (hitKey && hitRawId && !AIR_BLOCK_IDS.has(parseBlockSpec(hitRawId).baseId)) {
+          const anchor = parseBlockKey(hitKey);
+          selectPointerId = e.pointerId;
+          selectPointerType = e.pointerType;
+          if (e.pointerType !== 'touch' && e.shiftKey) {
+            startDragSelect(anchor, e.pointerId, e.pointerType);
+          } else {
+            selectPending = true;
+            const holdMs = e.pointerType === 'touch' ? 260 : 160;
+            selectHoldTimer = window.setTimeout(() => {
+              selectHoldTimer = null;
+              if (!selectPending || selectPointerId !== e.pointerId) return;
+              startDragSelect(anchor, e.pointerId, e.pointerType);
+            }, holdMs);
+          }
+        }
+      }
     };
 
     const onPointerMove = (e: PointerEvent) => {
@@ -2315,6 +2755,32 @@ export const BuilderViewport = memo(function BuilderViewport({
         }
         return;
       }
+
+      if (selectDragActive && e.pointerId === selectPointerId && selectAnchor) {
+        const now = performance.now();
+        if (now - lastDragMoveTime < 24) return;
+        lastDragMoveTime = now;
+        const nextEnd = computeDragTargetCoord(e.clientX, e.clientY, selectAnchor[1]);
+        if (
+          nextEnd &&
+          (!selectEnd ||
+            nextEnd[0] !== selectEnd[0] ||
+            nextEnd[1] !== selectEnd[1] ||
+            nextEnd[2] !== selectEnd[2])
+        ) {
+          selectEnd = nextEnd;
+          updateDragSelectVisuals();
+        }
+        return;
+      }
+
+      if (selectPending && !selectDragActive && e.pointerId === selectPointerId) {
+        const moveLimit = selectPointerType === 'touch' ? 10 : 8;
+        if (Math.hypot(e.clientX - downX, e.clientY - downY) > moveLimit) {
+          cancelDragSelect();
+        }
+      }
+
       if (e.pointerType === 'touch' || activePointers.size > 1 || e.buttons !== 0 || camTransition !== null) return;
       lastClientX = e.clientX;
       lastClientY = e.clientY;
@@ -2331,6 +2797,9 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const onPointerCancel = (e: PointerEvent) => {
       previewDragActive = false;
+      if (e.pointerId === selectPointerId) {
+        cancelDragSelect();
+      }
       activePointers.delete(e.pointerId);
       pointerActive = false;
       if (activePointers.size === 0) multiTouchUsed = false;
@@ -2339,6 +2808,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     let lastTapTime = 0;
     let lastTapHitKey: string | null = null;
     let lastTapPlacedKey: string | null = null;
+    let lastSelectTapWasSelected = false;
 
     const onPointerUp = (e: PointerEvent) => {
       if (previewActive) {
@@ -2368,6 +2838,26 @@ export const BuilderViewport = memo(function BuilderViewport({
       activePointers.delete(e.pointerId);
       const wasMultiTouch = multiTouchUsed;
       if (activePointers.size === 0) multiTouchUsed = false;
+
+      if (selectDragActive && e.pointerId === selectPointerId) {
+        const finalKeys = dragMatchedKeys;
+        const wasDrag =
+          Boolean(selectAnchor && selectEnd) &&
+          (selectAnchor![0] !== selectEnd![0] ||
+            selectAnchor![1] !== selectEnd![1] ||
+            selectAnchor![2] !== selectEnd![2]);
+        cancelDragSelect();
+        pointerActive = false;
+        if (finalKeys.length > 0 && (wasDrag || e.pointerType === 'touch' || Math.hypot(e.clientX - downX, e.clientY - downY) <= 10)) {
+          propsRef.current.onSelectMany?.(finalKeys);
+        }
+        return;
+      }
+
+      if (selectPending && e.pointerId === selectPointerId) {
+        cancelDragSelect();
+      }
+
       if (!pointerActive || wasMultiTouch) return;
       pointerActive = false;
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
@@ -2424,9 +2914,25 @@ export const BuilderViewport = memo(function BuilderViewport({
         lastTapTime = 0;
         lastTapHitKey = null;
         lastTapPlacedKey = null;
+        lastSelectTapWasSelected = false;
         if (interactFn && isInteractable && rawHitKey) {
           interactFn(rawHitKey, null);
         }
+        return;
+      }
+
+      if (
+        curMode === 'select' &&
+        rawHitKey &&
+        lastTapHitKey === rawHitKey &&
+        now - lastTapTime < 360 &&
+        lastSelectTapWasSelected
+      ) {
+        lastTapTime = 0;
+        lastTapHitKey = null;
+        lastTapPlacedKey = null;
+        lastSelectTapWasSelected = false;
+        propsRef.current.onClearSelection?.();
         return;
       }
 
@@ -2435,6 +2941,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         isInteractable &&
         rawHitKey &&
         curMode !== 'delete' &&
+        curMode !== 'replace' &&
         lastTapHitKey === rawHitKey &&
         now - lastTapTime < 360
       ) {
@@ -2442,6 +2949,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         lastTapTime = 0;
         lastTapHitKey = null;
         lastTapPlacedKey = null;
+        lastSelectTapWasSelected = false;
         interactFn(rawHitKey, undoKey);
         return;
       }
@@ -2452,31 +2960,44 @@ export const BuilderViewport = memo(function BuilderViewport({
         lastTapTime = now;
         lastTapHitKey = rawHitKey;
         lastTapPlacedKey = !existedBefore ? placedKey : null;
+        lastSelectTapWasSelected = false;
         placeFn(x, y, z, target.ctx);
+      } else if (curMode === 'replace' && rawHitKey) {
+        lastTapTime = 0;
+        lastTapHitKey = null;
+        lastTapPlacedKey = null;
+        lastSelectTapWasSelected = false;
+        propsRef.current.onReplaceBlock?.(x, y, z, rawHitKey, target.ctx);
       } else if (curMode === 'delete' && rawHitKey) {
         lastTapTime = 0;
         lastTapHitKey = null;
         lastTapPlacedKey = null;
+        lastSelectTapWasSelected = false;
         delFn(x, y, z);
       } else if (curMode === 'select' && rawHitKey) {
+        const wasSelected = propsRef.current.selectedKeys.includes(rawHitKey);
         lastTapTime = now;
         lastTapHitKey = rawHitKey;
         lastTapPlacedKey = null;
+        lastSelectTapWasSelected = wasSelected;
         selFn(rawHitKey);
       } else if (curMode === 'rotate' && rawHitKey) {
         lastTapTime = now;
         lastTapHitKey = rawHitKey;
         lastTapPlacedKey = null;
+        lastSelectTapWasSelected = false;
         rotFn(rawHitKey);
       } else if (curMode === 'paste') {
         lastTapTime = 0;
         lastTapHitKey = null;
         lastTapPlacedKey = null;
+        lastSelectTapWasSelected = false;
         pasteFn(x, y, z);
       } else {
         lastTapTime = 0;
         lastTapHitKey = null;
         lastTapPlacedKey = null;
+        lastSelectTapWasSelected = false;
       }
     };
 
@@ -2492,6 +3013,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         previewDragActive = false;
         return;
       }
+      if (selectDragActive) return;
       pointerInsideCanvas = false;
       applyHover(null);
     };
@@ -2512,6 +3034,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     const onPreviewBlur = () => {
       pressedKeys.clear();
       previewDragActive = false;
+      cancelDragSelect();
     };
     const onPointerLockChange = () => {
       setPointerLocked(document.pointerLockElement === renderer.domElement);
@@ -2625,12 +3148,25 @@ export const BuilderViewport = memo(function BuilderViewport({
       (originX.material as THREE.Material).dispose();
       originZGeo.dispose();
       (originZ.material as THREE.Material).dispose();
+      cancelDragSelect();
       selectEdgesGeo.dispose();
       selectLineMat.dispose();
+      dragBoxFillGeo.dispose();
+      dragBoxFillMat.dispose();
+      dragBoxEdgesGeo.dispose();
+      dragBoxEdgesMat.dispose();
+      if (ghostInstancedMesh) {
+        ghostInstancedMesh.dispose();
+        ghostInstancedMesh = null;
+      }
+      for (const m of ghostClonedMats) m.dispose();
+      ghostClonedMats.length = 0;
       ghostBoxGeo.dispose();
       ghostBoxMat.dispose();
       ghostEdgesGeo.dispose();
       ghostEdgesMat.dispose();
+      ghostBoundsGeo.dispose();
+      ghostBoundsMat.dispose();
       indicatorEdgesGeo.dispose();
       indicatorLineMat.dispose();
       indicatorFillGeo.dispose();
@@ -2680,8 +3216,11 @@ export const BuilderViewport = memo(function BuilderViewport({
 
   useEffect(() => {
     apiRef.current?.syncPasteGhost();
+  }, [clipboard]);
+
+  useEffect(() => {
     apiRef.current?.updateIndicatorStyle();
-  }, [clipboard, mode, facing, manualVertical, manualWall, autoFace, selectedBlockId]);
+  }, [mode, facing, manualVertical, manualWall, autoFace, selectedBlockId]);
 
   useEffect(() => {
     apiRef.current?.setGridVisible(showGrid);
@@ -2952,16 +3491,23 @@ export const BuilderViewport = memo(function BuilderViewport({
           )}
         </>
       ) : (
-        /* Crisp Minecraft-font bottom-left coordinate & live orientation readout */
-        <div className="font-mc-ui pointer-events-none absolute bottom-3 left-2.5 z-10 flex max-w-[calc(100%-1.25rem)] items-center gap-1.5 overflow-hidden text-[9px] leading-none font-normal tracking-tight whitespace-nowrap text-white tabular-nums [text-shadow:1px_1px_0_#1e1e1f] sm:left-3 sm:gap-2 sm:text-[11px]">
-          <span ref={coordRef} className="truncate">Hover 3D grid</span>
-          <span className="shrink-0 text-white/75">|</span>
-          <span ref={orientRef} className={`shrink-0 ${autoFace ? 'text-[#55ff55]' : 'text-[#ffaa00]'}`}>
-            {autoFace ? `AUTO ${orientLabelRef.current}` : orientLabelRef.current}
-          </span>
-          <span className="shrink-0 text-white/75">|</span>
-          <span className="shrink-0">{blockCount} blocks</span>
-        </div>
+        <>
+          <div
+            ref={dragSelectHudRef}
+            style={{ display: 'none' }}
+            className="font-mc-ui pointer-events-none absolute top-3 left-1/2 z-20 -translate-x-1/2 border border-[#f59e0b]/90 bg-[#1e1e1f]/85 px-2.5 py-1 text-[10px] leading-none font-normal tracking-tight whitespace-nowrap text-[#fbbf24] tabular-nums [text-shadow:1px_1px_0_#1e1e1f] sm:text-[11px]"
+          />
+          {/* Crisp Minecraft-font bottom-left coordinate & live orientation readout */}
+          <div className="font-mc-ui pointer-events-none absolute bottom-3 left-2.5 z-10 flex max-w-[calc(100%-1.25rem)] items-center gap-1.5 overflow-hidden text-[9px] leading-none font-normal tracking-tight whitespace-nowrap text-white tabular-nums [text-shadow:1px_1px_0_#1e1e1f] sm:left-3 sm:gap-2 sm:text-[11px]">
+            <span ref={coordRef} className="truncate">Hover 3D grid</span>
+            <span className="shrink-0 text-white/75">|</span>
+            <span ref={orientRef} className={`shrink-0 ${autoFace ? 'text-[#55ff55]' : 'text-[#ffaa00]'}`}>
+              {autoFace ? `AUTO ${orientLabelRef.current}` : orientLabelRef.current}
+            </span>
+            <span className="shrink-0 text-white/75">|</span>
+            <span className="shrink-0">{blockCount} blocks</span>
+          </div>
+        </>
       )}
     </div>
   );

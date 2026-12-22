@@ -21,7 +21,7 @@ export interface BuilderProject {
   storage: 'local';
 }
 
-const LOCAL_STORAGE_KEY = 'bedrockcraft_local_projects_v1';
+const LOCAL_STORAGE_KEY = 'gridbench_local_projects_v1';
 const MAX_TITLE_LEN = 60;
 
 export function sanitizeProjectTitle(raw: string): string {
