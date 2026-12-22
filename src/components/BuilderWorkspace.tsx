@@ -152,6 +152,7 @@ export function BuilderWorkspace({
   const cameraPresetRef = useRef<((preset: CameraPreset) => void) | null>(null);
   const hoverCoordRef = useRef<[number, number, number] | null>(null);
   const modeRef = useRef<BuilderMode>(mode);
+  const selectActivatedBySelectAllRef = useRef(false);
   modeRef.current = mode;
   const handleHoverCoordChange = useCallback((coord: [number, number, number] | null) => {
     hoverCoordRef.current = coord;
@@ -787,9 +788,14 @@ export function BuilderWorkspace({
     const prevSet = new Set(selectedKeys);
     if (allKeys.every((k) => prevSet.has(k))) {
       setSelectedKeys([]);
+      if (selectActivatedBySelectAllRef.current) {
+        setMode('interact');
+      }
+      selectActivatedBySelectAllRef.current = false;
       showToast('Selection cleared.');
       return;
     }
+    selectActivatedBySelectAllRef.current = modeRef.current !== 'select';
     setMode('select');
     setSelectedKeys(allKeys);
     showToast(`Selected all ${allKeys.length} block${allKeys.length > 1 ? 's' : ''}.`);
@@ -944,6 +950,7 @@ export function BuilderWorkspace({
   }, [blocks, buildClipboardFromKeys, selectedKeys, showToast]);
 
   const handleToggleMode = useCallback((target: Exclude<BuilderMode, 'interact'>) => {
+    selectActivatedBySelectAllRef.current = false;
     setMode((prev) => (prev === target ? 'interact' : target));
   }, []);
 
@@ -1324,6 +1331,7 @@ export function BuilderWorkspace({
       } else if (e.key === '4') {
         handleToggleMode('rotate');
       } else if (e.key === 'Escape') {
+        selectActivatedBySelectAllRef.current = false;
         setSelectedKeys([]);
         setMode('interact');
       }
