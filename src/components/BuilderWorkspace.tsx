@@ -127,6 +127,11 @@ export function BuilderWorkspace({
   const [chestInventories, setChestInventories] = useState<Record<string, (ChestSlotItem | null)[]>>({});
   const [medievalLootChests, setMedievalLootChests] = useState<string[]>([]);
   const [activeChestKey, setActiveChestKey] = useState<string | null>(null);
+  const [importedFloorMode, setImportedFloorMode] = useState(false);
+  const [lockedFloorKeys, setLockedFloorKeys] = useState<string[]>([]);
+  const importedFloorModeRef = useRef(false);
+  const importedFloorKeysRef = useRef<Set<string>>(new Set());
+  const lockedFloorKeysRef = useRef<Set<string>>(new Set());
 
   const [history, setHistory] = useState<Record<string, string>[]>([]);
   const [future, setFuture] = useState<Record<string, string>[]>([]);
@@ -428,6 +433,10 @@ export function BuilderWorkspace({
   const handlePlaceBlock = useCallback(
     (x: number, y: number, z: number, ctx: PlacementContext) => {
       const key = makeBlockKey(x, y, z);
+      if (importedFloorModeRef.current && lockedFloorKeysRef.current.has(key)) {
+        showToast('Cannot build on a deleted imported floor slot.', 'warning');
+        return;
+      }
       const selDef = BLOCK_MAP.get(selectedBlockId);
       const hitWall = normalToWallMount(ctx.normal[0], ctx.normal[1], ctx.normal[2]);
       const usedWall: BlockWallMount =
@@ -736,6 +745,10 @@ export function BuilderWorkspace({
   const handleDeleteBlock = useCallback(
     (x: number, y: number, z: number) => {
       const key = makeBlockKey(x, y, z);
+      if (importedFloorModeRef.current && importedFloorKeysRef.current.has(key) && !lockedFloorKeysRef.current.has(key)) {
+        lockedFloorKeysRef.current.add(key);
+        setLockedFloorKeys(Array.from(lockedFloorKeysRef.current));
+      }
       commitBlocks((prev) => {
         if (!(key in prev)) return prev;
         const next = { ...prev };
@@ -987,7 +1000,11 @@ export function BuilderWorkspace({
           ) {
             continue;
           }
-          next[makeBlockKey(tx, ty, tz)] = item.blockId;
+          const targetKey = makeBlockKey(tx, ty, tz);
+          if (importedFloorModeRef.current && lockedFloorKeysRef.current.has(targetKey)) {
+            continue;
+          }
+          next[targetKey] = item.blockId;
           placed++;
         }
         return next;
@@ -1072,6 +1089,11 @@ export function BuilderWorkspace({
     if (Object.keys(blocks).length === 0) return;
     commitBlocks(() => ({}));
     setSelectedKeys([]);
+    importedFloorModeRef.current = false;
+    importedFloorKeysRef.current = new Set();
+    lockedFloorKeysRef.current = new Set();
+    setImportedFloorMode(false);
+    setLockedFloorKeys([]);
     showToast('Grid cleared (Undo available).');
   }, [blocks, commitBlocks, showToast]);
 
@@ -1190,8 +1212,17 @@ export function BuilderWorkspace({
     setSaveState('dirty');
   }, []);
 
+  const resetImportedFloor = () => {
+    importedFloorModeRef.current = false;
+    importedFloorKeysRef.current = new Set();
+    lockedFloorKeysRef.current = new Set();
+    setImportedFloorMode(false);
+    setLockedFloorKeys([]);
+  };
+
   const handleCreateNew = (customTitle?: string) => {
     const cleanTitle = customTitle?.trim() || 'Untitled Build';
+    resetImportedFloor();
     setProjectId(generateProjectId());
     setIsPersisted(false);
     setTitle(cleanTitle);
@@ -1210,6 +1241,7 @@ export function BuilderWorkspace({
   };
 
   const handleCreateFromTemplate = (template: StructureTemplate) => {
+    resetImportedFloor();
     setProjectId(generateProjectId());
     setIsPersisted(false);
     setTitle(template.name);
@@ -1228,6 +1260,20 @@ export function BuilderWorkspace({
   };
 
   const handleImportStructure = (imported: ImportedStructure) => {
+    if (imported.format === 'mcstructure') {
+      const floorKeys = new Set<string>();
+      for (const k in imported.blocks) {
+        const [, y] = parseBlockKey(k);
+        if (y === 0) floorKeys.add(k);
+      }
+      importedFloorModeRef.current = true;
+      importedFloorKeysRef.current = floorKeys;
+      lockedFloorKeysRef.current = new Set();
+      setImportedFloorMode(true);
+      setLockedFloorKeys([]);
+    } else {
+      resetImportedFloor();
+    }
     setProjectId(generateProjectId());
     setIsPersisted(false);
     setTitle(imported.title);
@@ -1254,6 +1300,7 @@ export function BuilderWorkspace({
   };
 
   const handleLoadProject = (proj: BuilderProject) => {
+    resetImportedFloor();
     setProjectId(proj.id);
     setIsPersisted(true);
     setTitle(proj.title);
@@ -1906,6 +1953,8 @@ export function BuilderWorkspace({
                   cameraPresetRef={cameraPresetRef}
                   showFps={showFps}
                   showGrid={showGrid}
+                  importedFloorMode={importedFloorMode}
+                  lockedFloorKeys={lockedFloorKeys}
                   previewMode={previewMode}
                   previewPaused={Boolean(activeChestInfo) && exportFormat !== 'mcstructure'}
                   onExitPreview={exitPreviewMode}
@@ -2027,6 +2076,8 @@ export function BuilderWorkspace({
                 cameraPresetRef={cameraPresetRef}
                 showFps={showFps}
                 showGrid={showGrid}
+                importedFloorMode={importedFloorMode}
+                lockedFloorKeys={lockedFloorKeys}
                 previewMode={previewMode}
                 previewPaused={Boolean(activeChestInfo) && exportFormat !== 'mcstructure'}
                 onExitPreview={exitPreviewMode}

@@ -631,13 +631,21 @@ const REV_TORCH_DIR_MAP: Record<string, string> = {
   north: 'south',
   south: 'north',
 };
+// Official Bedrock facing_direction for buttons/rods/amethyst (outward normal):
+// 0=down(ceiling), 1=up(floor), 2=north(-Z), 3=south(+Z), 4=west(-X), 5=east(+X)
 const REV_BUTTON_FACE_MAP: Record<number, string> = {
   0: 'ceiling',
   1: 'floor',
-  2: 'south',
-  3: 'north',
-  4: 'east',
-  5: 'west',
+  2: 'north',
+  3: 'south',
+  4: 'west',
+  5: 'east',
+};
+const REV_LADDER_FACE_MAP: Record<number, string> = {
+  2: 'north',
+  3: 'south',
+  4: 'west',
+  5: 'east',
 };
 const REV_SIX_FACE_MAP: Record<number, string> = {
   0: 'down',
@@ -647,57 +655,641 @@ const REV_SIX_FACE_MAP: Record<number, string> = {
   4: 'west',
   5: 'east',
 };
+const REV_HORIZONTAL_FACE_MAP: Record<number, string> = {
+  2: 'north',
+  3: 'south',
+  4: 'west',
+  5: 'east',
+};
+const BEDROCK_DYE_COLORS = [
+  'white',
+  'orange',
+  'magenta',
+  'light_blue',
+  'yellow',
+  'lime',
+  'pink',
+  'gray',
+  'light_gray',
+  'cyan',
+  'purple',
+  'blue',
+  'brown',
+  'green',
+  'red',
+  'black',
+] as const;
 
-function convertBedrockPaletteEntry(entry: NbtCompound): string | null {
-  const rawName = typeof entry.name === 'string' ? entry.name : '';
-  if (!rawName || rawName === 'minecraft:air' || rawName === 'air') return null;
+function normColorName(raw: unknown): string {
+  const c = String(raw ?? 'white').toLowerCase();
+  return c === 'silver' ? 'light_gray' : c;
+}
+
+function groundSignDirToFacing(dir: unknown): string {
+  const d = ((Number(dir ?? 0) % 16) + 16) % 16;
+  if (d >= 2 && d <= 5) return 'west';
+  if (d >= 6 && d <= 9) return 'north';
+  if (d >= 10 && d <= 13) return 'east';
+  return 'south';
+}
+
+const OLD_WOOD_TYPES = ['oak', 'spruce', 'birch', 'jungle'] as const;
+const NEW_WOOD_TYPES = ['acacia', 'dark_oak'] as const;
+const ALL_LEGACY_WOODS = ['oak', 'spruce', 'birch', 'jungle', 'acacia', 'dark_oak'] as const;
+const DOUBLE_PLANT_MAP: Record<string, string> = {
+  sunflower: 'minecraft:sunflower',
+  syringa: 'minecraft:lilac',
+  grass: 'minecraft:tall_grass',
+  fern: 'minecraft:large_fern',
+  rose: 'minecraft:rose_bush',
+  paeonia: 'minecraft:peony',
+};
+const DOUBLE_PLANT_BY_VAL = [
+  'minecraft:sunflower',
+  'minecraft:lilac',
+  'minecraft:tall_grass',
+  'minecraft:large_fern',
+  'minecraft:rose_bush',
+  'minecraft:peony',
+] as const;
+const RED_FLOWER_MAP: Record<string, string> = {
+  poppy: 'minecraft:poppy',
+  orchid: 'minecraft:blue_orchid',
+  allium: 'minecraft:allium',
+  houstonia: 'minecraft:azure_bluet',
+  tulip_red: 'minecraft:red_tulip',
+  tulip_orange: 'minecraft:orange_tulip',
+  tulip_white: 'minecraft:white_tulip',
+  tulip_pink: 'minecraft:pink_tulip',
+  oxeye: 'minecraft:oxeye_daisy',
+  cornflower: 'minecraft:cornflower',
+  lily_of_the_valley: 'minecraft:lily_of_the_valley',
+};
+const RED_FLOWER_BY_VAL = [
+  'minecraft:poppy',
+  'minecraft:blue_orchid',
+  'minecraft:allium',
+  'minecraft:azure_bluet',
+  'minecraft:red_tulip',
+  'minecraft:orange_tulip',
+  'minecraft:white_tulip',
+  'minecraft:pink_tulip',
+  'minecraft:oxeye_daisy',
+  'minecraft:cornflower',
+  'minecraft:lily_of_the_valley',
+] as const;
+const SKULL_TYPE_IDS = [
+  'minecraft:skeleton_skull',
+  'minecraft:wither_skeleton_skull',
+  'minecraft:zombie_head',
+  'minecraft:player_head',
+  'minecraft:creeper_head',
+  'minecraft:dragon_head',
+  'minecraft:piglin_head',
+] as const;
+const TECHNICAL_SKIP_IDS = new Set([
+  'minecraft:air',
+  'minecraft:cave_air',
+  'minecraft:void_air',
+  'minecraft:structure_void',
+  'minecraft:barrier',
+  'minecraft:light_block',
+  'minecraft:bubble_column',
+  'minecraft:moving_block',
+  'minecraft:piston_arm_collision',
+  'minecraft:sticky_piston_arm_collision',
+  'minecraft:invisible_bedrock',
+  'minecraft:border_block',
+  'minecraft:structure_block',
+  'minecraft:jigsaw',
+  'minecraft:unknown',
+  'minecraft:frame',
+  'minecraft:glow_frame',
+  'minecraft:item_frame',
+  'minecraft:glow_item_frame',
+  'minecraft:fire',
+  'minecraft:soul_fire',
+  'minecraft:portal',
+  'minecraft:nether_portal',
+  'minecraft:end_portal',
+  'minecraft:end_gateway',
+  'minecraft:water',
+  'minecraft:flowing_water',
+  'minecraft:lava',
+  'minecraft:flowing_lava',
+  'minecraft:wheat',
+  'minecraft:carrots',
+  'minecraft:potatoes',
+  'minecraft:beetroot',
+  'minecraft:beetroots',
+  'minecraft:melon_stem',
+  'minecraft:pumpkin_stem',
+  'minecraft:attached_melon_stem',
+  'minecraft:attached_pumpkin_stem',
+  'minecraft:torchflower_crop',
+  'minecraft:pitcher_crop',
+  'minecraft:cocoa',
+  'minecraft:frogspawn',
+]);
+
+function normalizeStrState(raw: unknown): string {
+  return typeof raw === 'string' ? raw.trim().toLowerCase() : '';
+}
+
+function resolveDoubleSlabToFullBlock(baseId: string): string | null {
+  let stem = '';
+  if (baseId.endsWith('_double_slab')) {
+    stem = baseId.slice('minecraft:'.length, -'_double_slab'.length);
+  } else if (baseId.startsWith('minecraft:double_') && baseId.endsWith('_slab')) {
+    stem = baseId.slice('minecraft:double_'.length, -'_slab'.length);
+  } else if (baseId.includes('_double_cut_copper_slab')) {
+    const prefix = baseId.slice('minecraft:'.length).replace('_double_cut_copper_slab', '');
+    return `minecraft:${prefix}_cut_copper`;
+  } else {
+    return null;
+  }
+  if (!stem) return null;
+  if (stem === 'stone') return 'minecraft:smooth_stone';
+  if (stem === 'normal_stone') return 'minecraft:stone';
+  if (stem === 'wood' || stem === 'oak' || stem === 'spruce' || stem === 'birch' || stem === 'jungle' || stem === 'acacia' || stem === 'dark_oak' || stem === 'mangrove' || stem === 'cherry' || stem === 'pale_oak' || stem === 'bamboo' || stem === 'crimson' || stem === 'warped' || stem === 'poplar') {
+    return `minecraft:${stem === 'wood' ? 'oak' : stem}_planks`;
+  }
+  if (stem === 'brick') return 'minecraft:brick_block';
+  if (stem === 'nether_brick') return 'minecraft:nether_brick';
+  if (stem === 'red_nether_brick') return 'minecraft:red_nether_brick';
+  if (stem === 'stone_brick') return 'minecraft:stone_bricks';
+  if (stem === 'mossy_stone_brick') return 'minecraft:mossy_stone_bricks';
+  if (stem === 'mud_brick') return 'minecraft:mud_bricks';
+  if (stem === 'resin_brick') return 'minecraft:resin_bricks';
+  if (stem === 'tuff_brick') return 'minecraft:tuff_bricks';
+  if (stem === 'deepslate_brick') return 'minecraft:deepslate_bricks';
+  if (stem === 'deepslate_tile') return 'minecraft:deepslate_tiles';
+  if (stem === 'polished_blackstone_brick') return 'minecraft:polished_blackstone_bricks';
+  if (stem === 'end_stone_brick' || stem === 'end_brick') return 'minecraft:end_bricks';
+  if (stem === 'prismarine_brick') return 'minecraft:prismarine_bricks';
+  if (stem === 'quartz') return 'minecraft:quartz_block';
+  return `minecraft:${stem}`;
+}
+
+function normalizeBedrockBlockId(baseId: string, states: NbtCompound, val = 0): string {
+  const woodState = normalizeStrState(states.wood_type);
+  const wood = woodState || ALL_LEGACY_WOODS[val % ALL_LEGACY_WOODS.length] || 'oak';
+  const stripped = Number(states.stripped_bit ?? 0) !== 0;
+
+  if (baseId.endsWith('_double_slab') || (baseId.startsWith('minecraft:double_') && baseId.endsWith('_slab') && !baseId.startsWith('minecraft:double_stone_block_slab') && baseId !== 'minecraft:double_wooden_slab' && baseId !== 'minecraft:double_stone_slab') || baseId.includes('_double_cut_copper_slab')) {
+    const full = resolveDoubleSlabToFullBlock(baseId);
+    if (full) return full;
+  }
+
+  switch (baseId) {
+    case 'minecraft:trip_wire':
+    case 'minecraft:tripwire':
+      return 'minecraft:trip_wire';
+    case 'minecraft:grass':
+      return 'minecraft:grass_block';
+    case 'minecraft:grass_path':
+    case 'minecraft:dirt_path':
+      return 'minecraft:grass_path';
+    case 'minecraft:dirt_with_roots':
+      return 'minecraft:rooted_dirt';
+    case 'minecraft:farmland_wet':
+      return 'minecraft:farmland';
+    case 'minecraft:terracotta':
+      return 'minecraft:hardened_clay';
+    case 'minecraft:bricks':
+      return 'minecraft:brick_block';
+    case 'minecraft:nether_bricks':
+      return 'minecraft:nether_brick';
+    case 'minecraft:red_nether_bricks':
+      return 'minecraft:red_nether_brick';
+    case 'minecraft:end_stone_bricks':
+      return 'minecraft:end_bricks';
+    case 'minecraft:slime':
+      return 'minecraft:slime_block';
+    case 'minecraft:undyed_shulker_box':
+      return 'minecraft:shulker_box';
+    case 'minecraft:normal_stone_slab':
+      return 'minecraft:stone_slab';
+    case 'minecraft:normal_stone_stairs':
+      return 'minecraft:stone_stairs';
+    case 'minecraft:lit_furnace':
+      return 'minecraft:furnace';
+    case 'minecraft:lit_blast_furnace':
+      return 'minecraft:blast_furnace';
+    case 'minecraft:lit_smoker':
+      return 'minecraft:smoker';
+    case 'minecraft:lit_redstone_lamp':
+      return 'minecraft:redstone_lamp';
+    case 'minecraft:lit_redstone_ore':
+      return 'minecraft:redstone_ore';
+    case 'minecraft:lit_deepslate_redstone_ore':
+      return 'minecraft:deepslate_redstone_ore';
+    case 'minecraft:powered_repeater':
+      return 'minecraft:unpowered_repeater';
+    case 'minecraft:powered_comparator':
+      return 'minecraft:unpowered_comparator';
+    case 'minecraft:unlit_redstone_torch':
+    case 'minecraft:redstone_wall_torch':
+      return 'minecraft:redstone_torch';
+    case 'minecraft:wall_torch':
+      return 'minecraft:torch';
+    case 'minecraft:soul_wall_torch':
+      return 'minecraft:soul_torch';
+    case 'minecraft:water_cauldron':
+    case 'minecraft:lava_cauldron':
+    case 'minecraft:powder_snow_cauldron':
+      return 'minecraft:cauldron';
+    case 'minecraft:skull':
+      return 'minecraft:skeleton_skull';
+    case 'minecraft:hard_glass':
+    case 'minecraft:clear_glass':
+      return 'minecraft:glass';
+    case 'minecraft:exposed_copper':
+      return 'minecraft:exposed_copper_block';
+    case 'minecraft:weathered_copper':
+      return 'minecraft:weathered_copper_block';
+    case 'minecraft:oxidized_copper':
+      return 'minecraft:oxidized_copper_block';
+    case 'minecraft:waxed_copper':
+      return 'minecraft:waxed_copper_block';
+    case 'minecraft:waxed_exposed_copper':
+      return 'minecraft:waxed_exposed_copper_block';
+    case 'minecraft:waxed_weathered_copper':
+      return 'minecraft:waxed_weathered_copper_block';
+    case 'minecraft:waxed_oxidized_copper':
+      return 'minecraft:waxed_oxidized_copper_block';
+    case 'minecraft:waxed_copper_chain':
+      return 'minecraft:copper_chain';
+    case 'minecraft:waxed_copper_chest':
+      return 'minecraft:copper_chest';
+    case 'minecraft:exposed_lightning_rod':
+    case 'minecraft:weathered_lightning_rod':
+    case 'minecraft:oxidized_lightning_rod':
+    case 'minecraft:waxed_lightning_rod':
+    case 'minecraft:waxed_exposed_lightning_rod':
+    case 'minecraft:waxed_weathered_lightning_rod':
+    case 'minecraft:waxed_oxidized_lightning_rod':
+      return 'minecraft:lightning_rod';
+    case 'minecraft:lit_pumpkin':
+    case 'minecraft:jack_o_lantern':
+      return 'minecraft:lit_pumpkin';
+    case 'minecraft:oak_door':
+      return 'minecraft:wooden_door';
+    case 'minecraft:oak_trapdoor':
+      return 'minecraft:trapdoor';
+    case 'minecraft:oak_button':
+      return 'minecraft:wooden_button';
+    case 'minecraft:oak_pressure_plate':
+      return 'minecraft:wooden_pressure_plate';
+    case 'minecraft:wooden_stairs':
+      return 'minecraft:oak_stairs';
+    case 'minecraft:wall_sign':
+    case 'minecraft:standing_sign':
+      return 'minecraft:oak_sign';
+    case 'minecraft:wall_banner':
+    case 'minecraft:standing_banner':
+      return 'minecraft:white_banner';
+    case 'minecraft:planks':
+      return `minecraft:${wood}_planks`;
+    case 'minecraft:log': {
+      const t = normalizeStrState(states.old_log_type) || OLD_WOOD_TYPES[val & 3] || 'oak';
+      return `minecraft:${t}_log`;
+    }
+    case 'minecraft:log2': {
+      const t = normalizeStrState(states.new_log_type) || NEW_WOOD_TYPES[val & 1] || 'acacia';
+      return `minecraft:${t}_log`;
+    }
+    case 'minecraft:wood':
+      return `minecraft:${stripped ? 'stripped_' : ''}${wood}_wood`;
+    case 'minecraft:leaves': {
+      const raw = normalizeStrState(states.old_leaf_type);
+      const t = OLD_WOOD_TYPES.includes(raw as (typeof OLD_WOOD_TYPES)[number])
+        ? raw
+        : OLD_WOOD_TYPES[val & 3] || 'oak';
+      return `minecraft:${t}_leaves`;
+    }
+    case 'minecraft:leaves2': {
+      const raw = normalizeStrState(states.new_leaf_type);
+      const t = NEW_WOOD_TYPES.includes(raw as (typeof NEW_WOOD_TYPES)[number])
+        ? raw
+        : NEW_WOOD_TYPES[val & 1] || 'acacia';
+      return `minecraft:${t}_leaves`;
+    }
+    case 'minecraft:azalea_leaves_flowered':
+      return 'minecraft:flowering_azalea_leaves';
+    case 'minecraft:poplar_leaves':
+      return 'minecraft:yellow_poplar_leaves';
+    case 'minecraft:double_plant': {
+      const raw = normalizeStrState(states.double_plant_type);
+      if (raw && DOUBLE_PLANT_MAP[raw]) return DOUBLE_PLANT_MAP[raw];
+      return DOUBLE_PLANT_BY_VAL[val % DOUBLE_PLANT_BY_VAL.length] ?? 'minecraft:tall_grass';
+    }
+    case 'minecraft:sapling': {
+      const raw = normalizeStrState(states.sapling_type);
+      const t = ALL_LEGACY_WOODS.includes(raw as (typeof ALL_LEGACY_WOODS)[number])
+        ? raw
+        : ALL_LEGACY_WOODS[val % ALL_LEGACY_WOODS.length] || 'oak';
+      return `minecraft:${t}_sapling`;
+    }
+    case 'minecraft:bamboo_sapling':
+      return 'minecraft:bamboo';
+    case 'minecraft:kelp_plant':
+      return 'minecraft:kelp';
+    case 'minecraft:tall_seagrass':
+      return 'minecraft:seagrass';
+    case 'minecraft:weeping_vines_plant':
+      return 'minecraft:weeping_vines';
+    case 'minecraft:twisting_vines_plant':
+      return 'minecraft:twisting_vines';
+    case 'minecraft:cave_vines_body_with_berries':
+    case 'minecraft:cave_vines_head_with_berries':
+    case 'minecraft:cave_vines_plant':
+    case 'minecraft:cave_vines_head':
+      return 'minecraft:cave_vines';
+    case 'minecraft:coral_block': {
+      const c = normalizeStrState(states.coral_color) || 'blue';
+      const dead = Number(states.dead_bit ?? 0) !== 0 ? 'dead_' : '';
+      const mapped = c === 'blue' ? 'tube' : c === 'pink' ? 'brain' : c === 'purple' ? 'bubble' : c === 'red' ? 'fire' : c === 'yellow' ? 'horn' : c;
+      return `minecraft:${dead}${mapped}_coral_block`;
+    }
+    case 'minecraft:coral': {
+      const c = normalizeStrState(states.coral_color) || 'blue';
+      const dead = Number(states.dead_bit ?? 0) !== 0 ? 'dead_' : '';
+      const mapped = c === 'blue' ? 'tube' : c === 'pink' ? 'brain' : c === 'purple' ? 'bubble' : c === 'red' ? 'fire' : c === 'yellow' ? 'horn' : c;
+      return `minecraft:${dead}${mapped}_coral`;
+    }
+    case 'minecraft:coral_fan':
+    case 'minecraft:coral_fan_dead':
+    case 'minecraft:coral_fan_hang':
+    case 'minecraft:coral_fan_hang2':
+    case 'minecraft:coral_fan_hang3': {
+      const c = normalizeStrState(states.coral_color) || 'blue';
+      const dead = baseId === 'minecraft:coral_fan_dead' || Number(states.dead_bit ?? 0) !== 0 ? 'dead_' : '';
+      const mapped = c === 'blue' ? 'tube' : c === 'pink' ? 'brain' : c === 'purple' ? 'bubble' : c === 'red' ? 'fire' : c === 'yellow' ? 'horn' : c;
+      return `minecraft:${dead}${mapped}_coral_fan`;
+    }
+    case 'minecraft:monster_egg': {
+      const t = normalizeStrState(states.monster_egg_stone_type);
+      if (t === 'cobblestone') return 'minecraft:cobblestone';
+      if (t === 'stone_brick') return 'minecraft:stone_bricks';
+      if (t === 'mossy_stone_brick') return 'minecraft:mossy_stone_bricks';
+      if (t === 'cracked_stone_brick') return 'minecraft:cracked_stone_bricks';
+      if (t === 'chiseled_stone_brick') return 'minecraft:chiseled_stone_bricks';
+      return 'minecraft:stone';
+    }
+    case 'minecraft:fence':
+      return `minecraft:${wood}_fence`;
+    case 'minecraft:wooden_fence':
+      return 'minecraft:oak_fence';
+    case 'minecraft:fence_gate':
+      return 'minecraft:oak_fence_gate';
+    case 'minecraft:cobblestone_wall': {
+      const t = normalizeStrState(states.wall_block_type) || 'cobblestone';
+      return `minecraft:${t === 'cobblestone' ? 'cobblestone_wall' : `${t}_wall`}`;
+    }
+    case 'minecraft:stone': {
+      const t = normalizeStrState(states.stone_type) || 'stone';
+      if (t === 'granite_smooth') return 'minecraft:polished_granite';
+      if (t === 'diorite_smooth') return 'minecraft:polished_diorite';
+      if (t === 'andesite_smooth') return 'minecraft:polished_andesite';
+      return `minecraft:${t}`;
+    }
+    case 'minecraft:stonebrick': {
+      const t = normalizeStrState(states.stone_brick_type) || 'default';
+      if (t === 'mossy') return 'minecraft:mossy_stone_bricks';
+      if (t === 'cracked') return 'minecraft:cracked_stone_bricks';
+      if (t === 'chiseled') return 'minecraft:chiseled_stone_bricks';
+      return 'minecraft:stone_bricks';
+    }
+    case 'minecraft:sand':
+      return normalizeStrState(states.sand_type) === 'red' ? 'minecraft:red_sand' : 'minecraft:sand';
+    case 'minecraft:sandstone': {
+      const t = normalizeStrState(states.sand_stone_type) || 'default';
+      if (t === 'heiroglyphs' || t === 'chiseled') return 'minecraft:chiseled_sandstone';
+      if (t === 'cut') return 'minecraft:cut_sandstone';
+      if (t === 'smooth') return 'minecraft:smooth_sandstone';
+      return 'minecraft:sandstone';
+    }
+    case 'minecraft:red_sandstone': {
+      const t = normalizeStrState(states.sand_stone_type) || 'default';
+      if (t === 'heiroglyphs' || t === 'chiseled') return 'minecraft:chiseled_red_sandstone';
+      if (t === 'cut') return 'minecraft:cut_red_sandstone';
+      if (t === 'smooth') return 'minecraft:smooth_red_sandstone';
+      return 'minecraft:red_sandstone';
+    }
+    case 'minecraft:wool':
+      return `minecraft:${normColorName(states.color)}_wool`;
+    case 'minecraft:carpet':
+      return `minecraft:${normColorName(states.color)}_carpet`;
+    case 'minecraft:concrete':
+      return `minecraft:${normColorName(states.color)}_concrete`;
+    case 'minecraft:concrete_powder':
+      return `minecraft:${normColorName(states.color)}_concrete_powder`;
+    case 'minecraft:stained_glass':
+      return `minecraft:${normColorName(states.color)}_stained_glass`;
+    case 'minecraft:stained_glass_pane':
+      return `minecraft:${normColorName(states.color)}_stained_glass_pane`;
+    case 'minecraft:stained_hardened_clay':
+      return `minecraft:${normColorName(states.color)}_terracotta`;
+    case 'minecraft:wooden_slab':
+      return `minecraft:${wood}_slab`;
+    case 'minecraft:double_wooden_slab':
+      return `minecraft:${wood}_planks`;
+    case 'minecraft:stone_block_slab':
+    case 'minecraft:stone_slab': {
+      const t = normalizeStrState(states.stone_slab_type) || 'smooth_stone';
+      if (t === 'wood') return 'minecraft:oak_slab';
+      if (t === 'brick') return 'minecraft:brick_slab';
+      if (t === 'stone_brick') return 'minecraft:stone_brick_slab';
+      if (t === 'nether_brick') return 'minecraft:nether_brick_slab';
+      return `minecraft:${t}_slab`;
+    }
+    case 'minecraft:stone_block_slab2': {
+      const t = normalizeStrState(states.stone_slab_type_2) || 'red_sandstone';
+      if (t === 'prismarine_rough') return 'minecraft:prismarine_slab';
+      if (t === 'prismarine_dark') return 'minecraft:dark_prismarine_slab';
+      if (t === 'prismarine_brick') return 'minecraft:prismarine_brick_slab';
+      return `minecraft:${t}_slab`;
+    }
+    case 'minecraft:stone_block_slab3': {
+      const t = normalizeStrState(states.stone_slab_type_3) || 'andesite';
+      if (t === 'end_stone_brick') return 'minecraft:end_stone_brick_slab';
+      return `minecraft:${t}_slab`;
+    }
+    case 'minecraft:stone_block_slab4': {
+      const t = normalizeStrState(states.stone_slab_type_4) || 'stone';
+      if (t === 'mossy_stone_brick') return 'minecraft:mossy_stone_brick_slab';
+      return `minecraft:${t}_slab`;
+    }
+    case 'minecraft:double_stone_block_slab':
+    case 'minecraft:double_stone_slab': {
+      const t = normalizeStrState(states.stone_slab_type) || 'smooth_stone';
+      if (t === 'wood') return 'minecraft:oak_planks';
+      if (t === 'brick') return 'minecraft:brick_block';
+      if (t === 'stone_brick') return 'minecraft:stone_bricks';
+      if (t === 'nether_brick') return 'minecraft:nether_brick';
+      if (t === 'quartz') return 'minecraft:quartz_block';
+      return `minecraft:${t}`;
+    }
+    case 'minecraft:double_stone_block_slab2': {
+      const t = normalizeStrState(states.stone_slab_type_2) || 'red_sandstone';
+      if (t === 'prismarine_rough') return 'minecraft:prismarine';
+      if (t === 'prismarine_dark') return 'minecraft:dark_prismarine';
+      if (t === 'prismarine_brick') return 'minecraft:prismarine_bricks';
+      return `minecraft:${t}`;
+    }
+    case 'minecraft:double_stone_block_slab3': {
+      const t = normalizeStrState(states.stone_slab_type_3) || 'andesite';
+      if (t === 'end_stone_brick') return 'minecraft:end_bricks';
+      return `minecraft:${t}`;
+    }
+    case 'minecraft:double_stone_block_slab4': {
+      const t = normalizeStrState(states.stone_slab_type_4) || 'stone';
+      if (t === 'mossy_stone_brick') return 'minecraft:mossy_stone_bricks';
+      return `minecraft:${t}`;
+    }
+    case 'minecraft:tallgrass': {
+      const t = normalizeStrState(states.tall_grass_type);
+      return t === 'fern' || (!t && (val & 3) === 2) ? 'minecraft:fern' : 'minecraft:short_grass';
+    }
+    case 'minecraft:yellow_flower':
+      return 'minecraft:dandelion';
+    case 'minecraft:red_flower': {
+      const t = normalizeStrState(states.flower_type);
+      if (t && RED_FLOWER_MAP[t]) return RED_FLOWER_MAP[t];
+      return RED_FLOWER_BY_VAL[val % RED_FLOWER_BY_VAL.length] ?? 'minecraft:poppy';
+    }
+    case 'minecraft:stonecutter_block':
+      return 'minecraft:stonecutter';
+    case 'minecraft:candle_cake':
+      return 'minecraft:cake';
+    default:
+      if (baseId.startsWith('minecraft:light_block')) return 'minecraft:air';
+      if (baseId.startsWith('minecraft:infested_')) {
+        return `minecraft:${baseId.slice('minecraft:infested_'.length)}`;
+      }
+      if (baseId.startsWith('minecraft:potted_')) {
+        return 'minecraft:flower_pot';
+      }
+      if (baseId.endsWith('_candle_cake')) {
+        return 'minecraft:cake';
+      }
+      if (baseId.endsWith('_wall_hanging_sign')) {
+        return baseId.replace(/_wall_hanging_sign$/, '_hanging_sign');
+      }
+      if (baseId.endsWith('_wall_sign')) {
+        return baseId.replace(/_wall_sign$/, '_sign');
+      }
+      if (baseId.endsWith('_standing_sign')) {
+        return baseId.replace(/_standing_sign$/, '_sign');
+      }
+      if (baseId.endsWith('_wall_banner')) {
+        return baseId.replace(/_wall_banner$/, '_banner');
+      }
+      return baseId;
+  }
+}
+
+function convertBedrockPaletteEntry(entry: NbtCompound): {
+  spec: string;
+  isBed: boolean;
+  isBanner: boolean;
+  isSkull: boolean;
+} | null {
+  const rawName = typeof entry.name === 'string' ? entry.name.trim().toLowerCase() : '';
+  if (!rawName) return null;
 
   const baseId = rawName.startsWith('minecraft:') ? rawName : `minecraft:${rawName}`;
+  if (TECHNICAL_SKIP_IDS.has(baseId) || baseId.startsWith('minecraft:light_block')) {
+    return null;
+  }
+
   const states =
     entry.states && typeof entry.states === 'object' && !Array.isArray(entry.states)
       ? (entry.states as NbtCompound)
       : {};
+  const val = typeof entry.val === 'number' && Number.isFinite(entry.val) ? entry.val : 0;
 
-  // Skip upper halves of double-block doors and head pieces of beds (app expands them automatically)
-  if (baseId.endsWith('_door') && Number(states.upper_block_bit ?? 0) !== 0) {
+  // Skip upper halves of double-block doors, double plants, and head pieces of beds (app expands them automatically)
+  if (
+    (baseId.endsWith('_door') ||
+      baseId === 'minecraft:double_plant' ||
+      baseId === 'minecraft:tall_grass' ||
+      baseId === 'minecraft:large_fern' ||
+      baseId === 'minecraft:sunflower' ||
+      baseId === 'minecraft:lilac' ||
+      baseId === 'minecraft:rose_bush' ||
+      baseId === 'minecraft:peony' ||
+      baseId === 'minecraft:pitcher_plant') &&
+    Number(states.upper_block_bit ?? 0) !== 0
+  ) {
     return null;
   }
   if ((baseId === 'minecraft:bed' || baseId.endsWith('_bed')) && Number(states.head_piece_bit ?? 0) !== 0) {
     return null;
   }
 
-  const normalizedId = baseId === 'minecraft:trip_wire' ? 'minecraft:tripwire' : baseId;
+  const normalizedId = normalizeBedrockBlockId(baseId, states, val);
+  if (TECHNICAL_SKIP_IDS.has(normalizedId)) {
+    return null;
+  }
   const props: string[] = [];
+  const isBed = baseId === 'minecraft:bed' || baseId.endsWith('_bed');
+  const isBanner =
+    baseId === 'minecraft:wall_banner' ||
+    baseId === 'minecraft:standing_banner' ||
+    baseId.endsWith('_banner');
+  const isSkull = baseId === 'minecraft:skull';
+
+  const cardinal =
+    typeof states['minecraft:cardinal_direction'] === 'string'
+      ? states['minecraft:cardinal_direction']
+      : null;
 
   if (normalizedId.endsWith('_door')) {
-    const facing = REV_DOOR_DIR_MAP[Number(states.direction ?? 3)] ?? 'north';
+    const facing = cardinal ?? REV_DOOR_DIR_MAP[Number(states.direction ?? 3)] ?? 'north';
     if (facing !== 'north') props.push(`facing=${facing}`);
     if (Number(states.open_bit ?? 0) !== 0) props.push('open=true');
-  } else if (normalizedId === 'minecraft:bed' || normalizedId.endsWith('_bed')) {
-    const facing = REV_BED_DIR_MAP[Number(states.direction ?? 2)] ?? 'north';
+  } else if (isBed) {
+    const facing = cardinal ?? REV_BED_DIR_MAP[Number(states.direction ?? 2)] ?? 'north';
     if (facing !== 'north') props.push(`facing=${facing}`);
   } else if (normalizedId === 'minecraft:torch' || normalizedId.endsWith('_torch')) {
     const tdir = String(states.torch_facing_direction ?? 'top');
     const wall = REV_TORCH_DIR_MAP[tdir] ?? 'floor';
     if (wall !== 'floor') props.push(`wall=${wall}`);
+  } else if (normalizedId === 'minecraft:ladder') {
+    const wall = cardinal ?? REV_LADDER_FACE_MAP[Number(states.facing_direction ?? 2)] ?? 'north';
+    if (wall !== 'floor') props.push(`wall=${wall}`);
+  } else if (
+    baseId === 'minecraft:wall_sign' ||
+    baseId.endsWith('_wall_sign') ||
+    baseId === 'minecraft:wall_banner' ||
+    baseId.endsWith('_wall_banner')
+  ) {
+    const wall = cardinal ?? REV_LADDER_FACE_MAP[Number(states.facing_direction ?? 2)] ?? 'north';
+    if (wall !== 'floor') props.push(`wall=${wall}`);
   } else if (normalizedId.endsWith('_button')) {
     const wall = REV_BUTTON_FACE_MAP[Number(states.facing_direction ?? 1)] ?? 'floor';
     if (wall !== 'floor') props.push(`wall=${wall}`);
   } else if (normalizedId.endsWith('_stairs')) {
-    const facing = REV_DIR_MAP[Number(states.weirdo_direction ?? 3)] ?? 'north';
+    const facing = cardinal ?? REV_DIR_MAP[Number(states.weirdo_direction ?? 3)] ?? 'north';
     const isTop = Number(states.upside_down_bit ?? 0) !== 0;
     if (facing !== 'north') props.push(`facing=${facing}`);
     if (isTop) props.push('half=top');
   } else if (normalizedId.endsWith('_slab')) {
     const vhalf = String(states['minecraft:vertical_half'] ?? 'bottom');
-    if (vhalf === 'top') props.push('half=top');
-  } else if (normalizedId.endsWith('_trapdoor')) {
-    const facing = REV_DIR_MAP[Number(states.direction ?? 3)] ?? 'north';
+    if (vhalf === 'top' || Number(states.top_slot_bit ?? 0) !== 0) props.push('half=top');
+  } else if (normalizedId === 'minecraft:trapdoor' || normalizedId.endsWith('_trapdoor')) {
+    const facing = cardinal ?? REV_DIR_MAP[Number(states.direction ?? 3)] ?? 'north';
     const isTop = Number(states.upside_down_bit ?? 0) !== 0;
     const isOpen = Number(states.open_bit ?? 0) !== 0;
     if (facing !== 'north') props.push(`facing=${facing}`);
     if (isTop) props.push('half=top');
     if (isOpen) props.push('open=true');
+  } else if (normalizedId === 'minecraft:fence_gate' || normalizedId.endsWith('_fence_gate')) {
+    const facing = cardinal ?? REV_BED_DIR_MAP[Number(states.direction ?? 2)] ?? 'north';
+    if (facing !== 'north') props.push(`facing=${facing}`);
+    if (Number(states.open_bit ?? 0) !== 0) props.push('open=true');
   } else if (normalizedId === 'minecraft:lever') {
     const ldir = String(states.lever_direction ?? 'up_north_south');
     if (ldir === 'up_east_west') {
@@ -724,6 +1316,36 @@ function convertBedrockPaletteEntry(entry: NbtCompound): string | null {
     const f = REV_SIX_FACE_MAP[Number(states.facing_direction ?? 1)] ?? 'north';
     if (f !== 'north') props.push(`facing=${f}`);
   } else if (
+    normalizedId === 'minecraft:chest' ||
+    normalizedId === 'minecraft:trapped_chest' ||
+    normalizedId === 'minecraft:ender_chest' ||
+    normalizedId === 'minecraft:furnace' ||
+    normalizedId === 'minecraft:blast_furnace' ||
+    normalizedId === 'minecraft:smoker' ||
+    normalizedId === 'minecraft:lectern' ||
+    normalizedId === 'minecraft:loom' ||
+    normalizedId === 'minecraft:cartography_table' ||
+    normalizedId === 'minecraft:grindstone' ||
+    normalizedId === 'minecraft:stonecutter' ||
+    normalizedId === 'minecraft:beehive' ||
+    normalizedId === 'minecraft:bee_nest' ||
+    normalizedId === 'minecraft:carved_pumpkin' ||
+    normalizedId === 'minecraft:lit_pumpkin' ||
+    normalizedId.endsWith('_hanging_sign')
+  ) {
+    if (cardinal) {
+      if (cardinal !== 'north') props.push(`facing=${cardinal}`);
+    } else if (states.facing_direction !== undefined) {
+      const f = REV_HORIZONTAL_FACE_MAP[Number(states.facing_direction)] ?? 'north';
+      if (f !== 'north') props.push(`facing=${f}`);
+    }
+  } else if (baseId === 'minecraft:standing_sign' || baseId === 'minecraft:standing_banner') {
+    const f = groundSignDirToFacing(states.ground_sign_direction);
+    if (f !== 'north') props.push(`facing=${f}`);
+  } else if (normalizedId === 'minecraft:anvil') {
+    const f = cardinal ?? REV_BED_DIR_MAP[Number(states.direction ?? 2)] ?? 'north';
+    if (f !== 'north') props.push(`facing=${f}`);
+  } else if (
     normalizedId === 'minecraft:lightning_rod' ||
     normalizedId === 'minecraft:end_rod' ||
     normalizedId.includes('amethyst_bud') ||
@@ -732,10 +1354,10 @@ function convertBedrockPaletteEntry(entry: NbtCompound): string | null {
     const wall = REV_BUTTON_FACE_MAP[Number(states.facing_direction ?? 1)] ?? 'floor';
     if (wall !== 'floor') props.push(`wall=${wall}`);
   } else if (normalizedId === 'minecraft:tripwire_hook') {
-    const dir = REV_HOOK_DIR_MAP[Number(states.direction ?? 2)] ?? 'north';
+    const dir = cardinal ?? REV_HOOK_DIR_MAP[Number(states.direction ?? 2)] ?? 'north';
     if (dir !== 'floor') props.push(`wall=${dir}`);
   } else if (normalizedId === 'minecraft:cocoa' || normalizedId === 'minecraft:end_portal_frame') {
-    const facing = REV_DIR_MAP[Number(states.direction ?? 3)] ?? 'north';
+    const facing = cardinal ?? REV_DIR_MAP[Number(states.direction ?? 3)] ?? 'north';
     if (facing !== 'north') props.push(`facing=${facing}`);
   } else if (
     normalizedId === 'minecraft:rail' ||
@@ -754,9 +1376,36 @@ function convertBedrockPaletteEntry(entry: NbtCompound): string | null {
     states['minecraft:cardinal_direction'] !== 'north'
   ) {
     props.push(`facing=${states['minecraft:cardinal_direction']}`);
+  } else if (states.facing_direction !== undefined) {
+    const f = REV_HORIZONTAL_FACE_MAP[Number(states.facing_direction)];
+    if (f && f !== 'north') props.push(`facing=${f}`);
   }
 
-  return props.length > 0 ? `${normalizedId}[${props.join(',')}]` : normalizedId;
+  return {
+    spec: props.length > 0 ? `${normalizedId}[${props.join(',')}]` : normalizedId,
+    isBed,
+    isBanner,
+    isSkull,
+  };
+}
+
+function parseBlockEntityChestItems(beData: NbtCompound): (ChestSlotItem | null)[] | null {
+  const itemsRaw = beData.Items;
+  if (!Array.isArray(itemsRaw) || itemsRaw.length === 0) return null;
+  const slots: (ChestSlotItem | null)[] = Array(27).fill(null);
+  let hasAny = false;
+  for (const item of itemsRaw) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const comp = item as NbtCompound;
+    const slot = Number(comp.Slot ?? -1);
+    const name = typeof comp.Name === 'string' ? comp.Name : '';
+    const count = Math.max(1, Math.min(64, Math.trunc(Number(comp.Count ?? 1))));
+    if (slot < 0 || slot >= 27 || !name) continue;
+    const id = name.startsWith('minecraft:') ? name : `minecraft:${name}`;
+    slots[slot] = { id, count };
+    hasAny = true;
+  }
+  return hasAny ? slots : null;
 }
 
 function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): ImportedStructure {
@@ -792,13 +1441,21 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
     throw new Error('Invalid .mcstructure file (missing block_palette).');
   }
 
-  const paletteSpecs = blockPaletteRaw.map((entry) =>
+  const blockPosData =
+    defaultPalette?.block_position_data &&
+    typeof defaultPalette.block_position_data === 'object' &&
+    !Array.isArray(defaultPalette.block_position_data)
+      ? (defaultPalette.block_position_data as NbtCompound)
+      : null;
+
+  const paletteEntries = blockPaletteRaw.map((entry) =>
     entry && typeof entry === 'object' && !Array.isArray(entry)
       ? convertBedrockPaletteEntry(entry as NbtCompound)
       : null,
   );
 
   const rawEntries: Array<[number, number, number, string]> = [];
+  const rawChestMap = new Map<string, (ChestSlotItem | null)[]>();
   const total = sizeX * sizeY * sizeZ;
   const limit = Math.min(total, layer0.length);
 
@@ -808,9 +1465,39 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
         const flatIdx = (x * sizeY + y) * sizeZ + z;
         if (flatIdx >= limit) continue;
         const pIdx = Number(layer0[flatIdx]);
-        if (pIdx < 0 || pIdx >= paletteSpecs.length) continue;
-        const spec = paletteSpecs[pIdx];
-        if (!spec) continue;
+        if (pIdx < 0 || pIdx >= paletteEntries.length) continue;
+        const entry = paletteEntries[pIdx];
+        if (!entry) continue;
+
+        let spec = entry.spec;
+        const posDataRaw = blockPosData?.[String(flatIdx)];
+        const beData =
+          posDataRaw &&
+          typeof posDataRaw === 'object' &&
+          !Array.isArray(posDataRaw) &&
+          (posDataRaw as NbtCompound).block_entity_data &&
+          typeof (posDataRaw as NbtCompound).block_entity_data === 'object'
+            ? ((posDataRaw as NbtCompound).block_entity_data as NbtCompound)
+            : null;
+
+        if (entry.isBed && (spec === 'minecraft:bed' || spec.startsWith('minecraft:bed['))) {
+          const colorIdx = Number(beData?.color ?? 14);
+          const colorName = BEDROCK_DYE_COLORS[colorIdx] ?? 'red';
+          spec = spec.replace(/^minecraft:bed/, `minecraft:${colorName}_bed`);
+        } else if (entry.isBanner && beData && beData.Base !== undefined && spec.startsWith('minecraft:white_banner')) {
+          const baseColorIdx = Math.max(0, Math.min(15, 15 - Number(beData.Base)));
+          const colorName = BEDROCK_DYE_COLORS[baseColorIdx] ?? 'white';
+          spec = spec.replace(/^minecraft:white_banner/, `minecraft:${colorName}_banner`);
+        } else if (entry.isSkull && beData && beData.SkullType !== undefined) {
+          const skullId = SKULL_TYPE_IDS[Number(beData.SkullType)] ?? 'minecraft:skeleton_skull';
+          spec = spec.replace(/^minecraft:skeleton_skull/, skullId);
+        }
+
+        if (beData && spec.includes('chest')) {
+          const chestItems = parseBlockEntityChestItems(beData);
+          if (chestItems) rawChestMap.set(`${x},${y},${z}`, chestItems);
+        }
+
         rawEntries.push([x, y, z, spec]);
       }
     }
@@ -820,7 +1507,19 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
     throw new Error('No blocks found in this .mcstructure file.');
   }
 
-  const { blocks, clippedCount } = centerAndClampBlocks(rawEntries);
+  const { blocks, dx, dy, dz, clippedCount } = centerAndClampBlocks(rawEntries);
+  const chestInventories: Record<string, (ChestSlotItem | null)[]> = {};
+  for (const [rawKey, items] of rawChestMap.entries()) {
+    const parts = rawKey.split(',');
+    const tx = Number(parts[0]) + dx;
+    const ty = Number(parts[1]) + dy;
+    const tz = Number(parts[2]) + dz;
+    const shiftedKey = `${tx},${ty},${tz}`;
+    if (shiftedKey in blocks) {
+      chestInventories[shiftedKey] = items;
+    }
+  }
+
   const blockCount = Object.keys(blocks).length;
   if (blockCount === 0) {
     throw new Error('Structure could not be placed inside the 48×32×48 grid.');
@@ -832,7 +1531,7 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
     title,
     commandName: sanitizeCommandName(title) || 'imported_build',
     blocks,
-    chestInventories: {},
+    chestInventories,
     blockCount,
     clippedCount,
   };

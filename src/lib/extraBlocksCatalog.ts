@@ -565,7 +565,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     ['peony', 'Peony', '#4e8a29', '#ed9cc0', '#ffdbf0', 'tall'],
     ['pitcher_plant', 'Pitcher Plant', '#4e8a29', '#39a399', '#e68c5c', 'tall'],
     ['short_grass', 'Short Grass', '#4f8a2a', '#6ca840', '#84bd55', 'grass'],
-    ['tall_grass', 'Tall Grass', '#4f8a2a', '#6ca840', '#84bd55', 'tall'],
+    ['tall_grass', 'Tall Grass', '#4f8a2a', '#6ca840', '#84bd55', 'grass'],
     ['fern', 'Fern', '#3e7323', '#529132', '#6bad47', 'fern'],
     ['large_fern', 'Large Fern', '#3e7323', '#529132', '#6bad47', 'fern'],
     ['deadbush', 'Dead Bush', '#6e502f', '#8c6b43', '#4f381f', 'bush'],

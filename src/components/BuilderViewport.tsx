@@ -9,9 +9,11 @@ import {
   facingToBedOffset,
   facingToRotationY,
   getBlockConnectMap,
+  getInstancedCubeInfo,
   isAxisRotatableId,
   isChestBlockId,
   isDoorBlockId,
+  isOpaqueFullCubeId,
   isTrapdoorBlockId,
   parseBlockSpec,
   updateBlockConnectForKeys,
@@ -62,6 +64,8 @@ interface BuilderViewportProps {
   cameraPresetRef?: MutableRefObject<((preset: CameraPreset) => void) | null>;
   showFps: boolean;
   showGrid: boolean;
+  importedFloorMode?: boolean;
+  lockedFloorKeys?: string[];
   previewMode?: boolean;
   previewPaused?: boolean;
   onExitPreview?: () => void;
@@ -161,6 +165,8 @@ export const BuilderViewport = memo(function BuilderViewport({
   cameraPresetRef,
   showFps,
   showGrid,
+  importedFloorMode = false,
+  lockedFloorKeys = [],
   previewMode = false,
   previewPaused = false,
   onExitPreview,
@@ -253,6 +259,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     onInteractBlock,
     onHoverCoordChange,
     showGrid,
+    importedFloorMode,
+    lockedFloorKeys,
     previewMode,
     previewPaused,
     onExitPreview,
@@ -278,6 +286,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     onInteractBlock,
     onHoverCoordChange,
     showGrid,
+    importedFloorMode,
+    lockedFloorKeys,
     previewMode,
     previewPaused,
     onExitPreview,
@@ -287,6 +297,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     syncBlocks: () => void;
     syncSelection: () => void;
     syncPasteGhost: () => void;
+    syncGridMask: () => void;
     updateIndicatorStyle: () => void;
     setCameraPreset: (preset: 'iso' | 'top' | 'front') => void;
     setGridVisible: (visible: boolean) => void;
@@ -781,12 +792,62 @@ export const BuilderViewport = memo(function BuilderViewport({
       polygonOffsetFactor: -1,
       polygonOffsetUnits: -1,
     });
+    const gridMaskSize = GRID_HALF * 2;
+    const gridMaskData = new Uint8Array(gridMaskSize * gridMaskSize * 4);
+    gridMaskData.fill(255);
+    const gridMaskTex = new THREE.DataTexture(gridMaskData, gridMaskSize, gridMaskSize, THREE.RGBAFormat);
+    gridMaskTex.minFilter = THREE.NearestFilter;
+    gridMaskTex.magFilter = THREE.NearestFilter;
+    gridMaskTex.generateMipmaps = false;
+    gridMaskTex.flipY = false;
+    gridMaskTex.needsUpdate = true;
+
     const minorGridMesh = new THREE.Mesh(minorGridGeo, minorGridMat);
     minorGridMesh.renderOrder = 2;
     gridGroup.add(minorGridMesh);
 
+    const lockedFloorSet = new Set<string>();
+    function syncGridMask() {
+      const isImported = Boolean(propsRef.current.importedFloorMode);
+      const curLocked = propsRef.current.lockedFloorKeys;
+      lockedFloorSet.clear();
+      for (let i = 0; i < curLocked.length; i++) {
+        lockedFloorSet.add(curLocked[i]);
+      }
+      if (!isImported) {
+        if (minorGridMat.alphaMap !== null) {
+          minorGridMat.alphaMap = null;
+          minorGridMat.needsUpdate = true;
+          requestRender();
+        }
+        return;
+      }
+      const curBlocks = propsRef.current.blocks;
+      for (let z = -GRID_HALF; z < GRID_HALF; z++) {
+        const row = GRID_HALF - 1 - z;
+        for (let x = -GRID_HALF; x < GRID_HALF; x++) {
+          const col = x + GRID_HALF;
+          const idx = (row * gridMaskSize + col) * 4;
+          const key = `${x},0,${z}`;
+          const showCell = lockedFloorSet.has(key) || !(key in curBlocks);
+          const v = showCell ? 255 : 0;
+          gridMaskData[idx] = v;
+          gridMaskData[idx + 1] = v;
+          gridMaskData[idx + 2] = v;
+          gridMaskData[idx + 3] = 255;
+        }
+      }
+      gridMaskTex.needsUpdate = true;
+      if (minorGridMat.alphaMap !== gridMaskTex) {
+        minorGridMat.alphaMap = gridMaskTex;
+        minorGridMat.needsUpdate = true;
+      }
+      requestRender();
+    }
+
     gridGroup.visible = propsRef.current.showGrid;
     scene.add(gridGroup);
+    syncGridMask();
 
     const originXGeo = new THREE.BoxGeometry(1.1, 0.02, 0.08);
     const originX = new THREE.Mesh(originXGeo, new THREE.MeshBasicMaterial({ color: '#ef4444' }));
@@ -800,11 +861,140 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const blocksGroup = new THREE.Group();
     scene.add(blocksGroup);
+    const instancedGroup = new THREE.Group();
+    scene.add(instancedGroup);
+    const instancedMeshes: THREE.InstancedMesh[] = [];
     const objectByKey = new Map<string, THREE.Object3D>();
     const raycastTargets: THREE.Object3D[] = [];
+    const opaqueIdCache = new Map<string, boolean>();
+    const _instMatrix = new THREE.Matrix4();
+    const _instPos = new THREE.Vector3();
+    const _instOne = new THREE.Vector3(1, 1, 1);
+    const _instWorldMat = new THREE.Matrix4();
+    const _instNormalMat = new THREE.Matrix3();
+
+    function isOpaqueCubeCached(rawId: string | undefined): boolean {
+      if (!rawId) return false;
+      let cached = opaqueIdCache.get(rawId);
+      if (cached === undefined) {
+        cached = isOpaqueFullCubeId(rawId);
+        opaqueIdCache.set(rawId, cached);
+      }
+      return cached;
+    }
+
+    function isCubeOccluded(targetBlocks: Record<string, string>, x: number, y: number, z: number): boolean {
+      if (!isOpaqueCubeCached(targetBlocks[`${x + 1},${y},${z}`])) return false;
+      if (!isOpaqueCubeCached(targetBlocks[`${x - 1},${y},${z}`])) return false;
+      if (!isOpaqueCubeCached(targetBlocks[`${x},${y + 1},${z}`])) return false;
+      if (y > 0 && !isOpaqueCubeCached(targetBlocks[`${x},${y - 1},${z}`])) return false;
+      if (!isOpaqueCubeCached(targetBlocks[`${x},${y},${z + 1}`])) return false;
+      if (!isOpaqueCubeCached(targetBlocks[`${x},${y},${z - 1}`])) return false;
+      return true;
+    }
+
+    function getHitBlockInfo(hit: THREE.Intersection): {
+      x: number;
+      y: number;
+      z: number;
+      blockKey: string;
+      isTall?: boolean;
+    } | null {
+      const ud = hit.object.userData as {
+        isInstancedBatch?: boolean;
+        instanceKeys?: string[];
+        x?: number;
+        y?: number;
+        z?: number;
+        blockKey?: string;
+        isTall?: boolean;
+      };
+      if (ud.isInstancedBatch) {
+        if (hit.instanceId === undefined || !ud.instanceKeys) return null;
+        const blockKey = ud.instanceKeys[hit.instanceId];
+        if (!blockKey) return null;
+        const [x, y, z] = parseBlockKey(blockKey);
+        return { x, y, z, blockKey, isTall: false };
+      }
+      if (!ud.blockKey) return null;
+      return {
+        x: ud.x ?? 0,
+        y: ud.y ?? 0,
+        z: ud.z ?? 0,
+        blockKey: ud.blockKey,
+        isTall: ud.isTall,
+      };
+    }
+
+    function getHitWorldNormal(hit: THREE.Intersection, out: THREE.Vector3): THREE.Vector3 {
+      if (!hit.face) return out.set(0, 1, 0);
+      const ud = hit.object.userData as { isInstancedBatch?: boolean };
+      if (ud.isInstancedBatch && hit.instanceId !== undefined && hit.object instanceof THREE.InstancedMesh) {
+        hit.object.getMatrixAt(hit.instanceId, _instMatrix);
+        _instWorldMat.multiplyMatrices(hit.object.matrixWorld, _instMatrix);
+        _instNormalMat.getNormalMatrix(_instWorldMat);
+        return out.copy(hit.face.normal).applyMatrix3(_instNormalMat).normalize().round();
+      }
+      _normalMatrix.getNormalMatrix(hit.object.matrixWorld);
+      return out.copy(hit.face.normal).applyMatrix3(_normalMatrix).normalize().round();
+    }
+
+    function clearInstancedCubes() {
+      for (const inst of instancedMeshes) {
+        instancedGroup.remove(inst);
+        inst.dispose();
+      }
+      instancedMeshes.length = 0;
+    }
+
+    function rebuildInstancedCubes(targetBlocks: Record<string, string>) {
+      clearInstancedCubes();
+      const groups = new Map<string, Array<{ key: string; x: number; y: number; z: number }>>();
+      for (const key in targetBlocks) {
+        const rawId = targetBlocks[key];
+        if (!isOpaqueCubeCached(rawId)) continue;
+        const [x, y, z] = parseBlockKey(key);
+        if (isCubeOccluded(targetBlocks, x, y, z)) continue;
+        let bucket = groups.get(rawId);
+        if (!bucket) {
+          bucket = [];
+          groups.set(rawId, bucket);
+        }
+        bucket.push({ key, x, y, z });
+      }
+      for (const [rawId, list] of groups.entries()) {
+        const info = getInstancedCubeInfo(rawId, maxAniso);
+        if (!info || list.length === 0) continue;
+        const inst = new THREE.InstancedMesh(info.geometry, info.material, list.length);
+        const instanceKeys: string[] = new Array(list.length);
+        for (let i = 0; i < list.length; i++) {
+          const entry = list[i];
+          instanceKeys[i] = entry.key;
+          _instPos.set(entry.x, entry.y + 0.5, entry.z);
+          _instMatrix.compose(_instPos, info.quaternion, _instOne);
+          inst.setMatrixAt(i, _instMatrix);
+        }
+        inst.instanceMatrix.needsUpdate = true;
+        inst.castShadow = !isSoftwareGl;
+        inst.receiveShadow = !isSoftwareGl;
+        inst.frustumCulled = true;
+        inst.computeBoundingSphere();
+        inst.userData = {
+          isInstancedBatch: true,
+          isProxy: true,
+          instanceKeys,
+        };
+        instancedGroup.add(inst);
+        instancedMeshes.push(inst);
+      }
+      instancedGroup.updateMatrixWorld(true);
+    }
 
     function rebuildRaycastList() {
       raycastTargets.length = 0;
+      for (const inst of instancedMeshes) {
+        raycastTargets.push(inst);
+      }
       for (const obj of objectByKey.values()) {
         if (obj.userData.isProxy) {
           raycastTargets.push(obj);
@@ -1196,11 +1386,11 @@ export const BuilderViewport = memo(function BuilderViewport({
       let nextPrompt = '';
 
       if (hit) {
-        const { blockKey } = hit.object.userData as { blockKey?: string };
-        if (blockKey) {
-          const rawId = curBlocks[blockKey];
+        const info = getHitBlockInfo(hit);
+        if (info) {
+          const rawId = curBlocks[info.blockKey];
           if (isInteractableBlockId(rawId) && rawId) {
-            nextKey = blockKey;
+            nextKey = info.blockKey;
             nextPrompt = getInteractPromptLabel(rawId);
           }
         }
@@ -1781,11 +1971,19 @@ export const BuilderViewport = memo(function BuilderViewport({
       const targetBlocks = propsRef.current.blocks;
       let changed = false;
       let shadowChanged = false;
+      let cubesDirty = false;
 
       if (!hasSyncedOnce) {
         hasSyncedOnce = true;
         connectCache = getBlockConnectMap(targetBlocks);
+        let hasAnyCube = false;
         for (const [key, rawId] of Object.entries(targetBlocks)) {
+          if (isOpaqueCubeCached(rawId)) {
+            hasAnyCube = true;
+            changed = true;
+            shadowChanged = true;
+            continue;
+          }
           const connect = connectCache.get(key);
           const [x, y, z] = parseBlockKey(key);
           const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
@@ -1794,6 +1992,9 @@ export const BuilderViewport = memo(function BuilderViewport({
           objectByKey.set(key, obj);
           changed = true;
           if (castsShadowId(rawId)) shadowChanged = true;
+        }
+        if (hasAnyCube) {
+          rebuildInstancedCubes(targetBlocks);
         }
         prevBlocksSnapshot = targetBlocks;
         rebuildRaycastList();
@@ -1832,6 +2033,11 @@ export const BuilderViewport = memo(function BuilderViewport({
           affected.add(k);
           const prevId = oldSnapshot[k];
           const nextId = targetBlocks[k];
+          if (isOpaqueCubeCached(prevId) || isOpaqueCubeCached(nextId)) {
+            cubesDirty = true;
+            shadowChanged = true;
+            changed = true;
+          }
           if ((prevId && isChestBlockId(prevId)) || (nextId && isChestBlockId(nextId))) {
             hasChestChange = true;
           }
@@ -1857,7 +2063,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         for (const key of affected) {
           const rawId = targetBlocks[key];
           const existing = objectByKey.get(key);
-          if (!rawId) {
+          if (!rawId || isOpaqueCubeCached(rawId)) {
             if (existing) {
               if (castsShadowId(existing.userData.blockId as string | undefined)) shadowChanged = true;
               blocksGroup.remove(existing);
@@ -1890,8 +2096,10 @@ export const BuilderViewport = memo(function BuilderViewport({
       } else if (changedKeys.length > 24) {
         // Bulk path (project load, large paste, big undo/redo)
         connectCache = getBlockConnectMap(targetBlocks);
+        cubesDirty = true;
         for (const [key, obj] of objectByKey.entries()) {
-          if (!(key in targetBlocks)) {
+          const nextId = targetBlocks[key];
+          if (!nextId || isOpaqueCubeCached(nextId)) {
             blocksGroup.remove(obj);
             objectByKey.delete(key);
             changed = true;
@@ -1899,6 +2107,11 @@ export const BuilderViewport = memo(function BuilderViewport({
           }
         }
         for (const [key, rawId] of Object.entries(targetBlocks)) {
+          if (isOpaqueCubeCached(rawId)) {
+            changed = true;
+            shadowChanged = true;
+            continue;
+          }
           const connect = connectCache.get(key);
           const connectKey = connect ? connect.key : 'none|straight|0000|1';
           const existing = objectByKey.get(key);
@@ -1915,7 +2128,13 @@ export const BuilderViewport = memo(function BuilderViewport({
           changed = true;
           shadowChanged = true;
         }
-        if (changed) rebuildRaycastList();
+      }
+
+      if (cubesDirty) {
+        rebuildInstancedCubes(targetBlocks);
+        rebuildRaycastList();
+      } else if (changedKeys.length > 24 && changed) {
+        rebuildRaycastList();
       }
 
       if (raycastTargets.length === 0) {
@@ -2286,6 +2505,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       syncBlocks,
       syncSelection,
       syncPasteGhost,
+      syncGridMask,
       updateIndicatorStyle,
       setCameraPreset,
       setGridVisible,
@@ -2318,85 +2538,80 @@ export const BuilderViewport = memo(function BuilderViewport({
       const effFacing = getEffectiveFacing();
 
       if (hit.object !== groundPlate) {
-        const { x, y, z, blockKey, isTall } = hit.object.userData as {
-          x: number;
-          y: number;
-          z: number;
-          blockKey: string;
-          isTall?: boolean;
-        };
-        if (curMode === 'replace') {
-          const [bx, by, bz] = parseBlockKey(blockKey);
-          let normal: [number, number, number] = [0, 1, 0];
-          let half: BlockHalf = 'bottom';
+        const hitInfo = getHitBlockInfo(hit);
+        if (hitInfo) {
+          const { x, y, z, blockKey, isTall } = hitInfo;
+          if (curMode === 'replace') {
+            const [bx, by, bz] = parseBlockKey(blockKey);
+            let normal: [number, number, number] = [0, 1, 0];
+            let half: BlockHalf = 'bottom';
+            if (hit.face) {
+              getHitWorldNormal(hit, _hitNormal);
+              normal = [_hitNormal.x, _hitNormal.y, _hitNormal.z];
+              if (_hitNormal.y < -0.5) {
+                half = 'top';
+              } else if (Math.abs(_hitNormal.y) < 0.5) {
+                const localY = hit.point.y - by;
+                if (localY >= 0.5) half = 'top';
+              }
+            }
+            const vertical = getEffectiveVertical(normal[1]);
+            const axis = getEffectiveAxis(normal[0], normal[2]);
+            return {
+              coord: [bx, by, bz],
+              hitBlockKey: blockKey,
+              ctx: { normal, facing: effFacing, half, vertical, axis },
+            };
+          }
+          if (
+            curMode === 'interact' ||
+            curMode === 'delete' ||
+            curMode === 'select' ||
+            curMode === 'rotate'
+          ) {
+            const [bx, by, bz] = parseBlockKey(blockKey);
+            return {
+              coord: [bx, by, bz],
+              hitBlockKey: blockKey,
+              ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none', axis: 'y' },
+            };
+          }
           if (hit.face) {
-            _normalMatrix.getNormalMatrix(hit.object.matrixWorld);
-            _hitNormal.copy(hit.face.normal).applyMatrix3(_normalMatrix).normalize().round();
-            normal = [_hitNormal.x, _hitNormal.y, _hitNormal.z];
+            // Convert hit face normal from object-local space to world space so rotated cubes
+            // (sideways logs, pistons, observers, dispensers, furnaces, etc.) always stack cleanly
+            // on their true top/side world face instead of using local rotated axes.
+            getHitWorldNormal(hit, _hitNormal);
+            const baseY = isTall
+              ? Math.max(y, Math.floor(hit.point.y - _hitNormal.y * 0.01))
+              : y;
+            const nx = x + _hitNormal.x;
+            const ny = baseY + _hitNormal.y;
+            const nz = z + _hitNormal.z;
+            if (nx < -GRID_HALF || nx >= GRID_HALF || nz < -GRID_HALF || nz >= GRID_HALF || ny < 0 || ny > MAX_HEIGHT) {
+              return null;
+            }
+            // Minecraft upside-down stair logic: clicking underside OR upper half of a side face
+            let half: BlockHalf = 'bottom';
             if (_hitNormal.y < -0.5) {
               half = 'top';
             } else if (Math.abs(_hitNormal.y) < 0.5) {
-              const localY = hit.point.y - by;
+              const localY = hit.point.y - baseY;
               if (localY >= 0.5) half = 'top';
             }
+            const vertical = getEffectiveVertical(_hitNormal.y);
+            const axis = getEffectiveAxis(_hitNormal.x, _hitNormal.z);
+            return {
+              coord: [nx, ny, nz],
+              hitBlockKey: blockKey,
+              ctx: {
+                normal: [_hitNormal.x, _hitNormal.y, _hitNormal.z],
+                facing: effFacing,
+                half,
+                vertical,
+                axis,
+              },
+            };
           }
-          const vertical = getEffectiveVertical(normal[1]);
-          const axis = getEffectiveAxis(normal[0], normal[2]);
-          return {
-            coord: [bx, by, bz],
-            hitBlockKey: blockKey,
-            ctx: { normal, facing: effFacing, half, vertical, axis },
-          };
-        }
-        if (
-          curMode === 'interact' ||
-          curMode === 'delete' ||
-          curMode === 'select' ||
-          curMode === 'rotate'
-        ) {
-          const [bx, by, bz] = parseBlockKey(blockKey);
-          return {
-            coord: [bx, by, bz],
-            hitBlockKey: blockKey,
-            ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none', axis: 'y' },
-          };
-        }
-        if (hit.face) {
-          // Convert hit face normal from object-local space to world space so rotated cubes
-          // (sideways logs, pistons, observers, dispensers, furnaces, etc.) always stack cleanly
-          // on their true top/side world face instead of using local rotated axes.
-          _normalMatrix.getNormalMatrix(hit.object.matrixWorld);
-          _hitNormal.copy(hit.face.normal).applyMatrix3(_normalMatrix).normalize().round();
-          const baseY = isTall
-            ? Math.max(y, Math.floor(hit.point.y - _hitNormal.y * 0.01))
-            : y;
-          const nx = x + _hitNormal.x;
-          const ny = baseY + _hitNormal.y;
-          const nz = z + _hitNormal.z;
-          if (nx < -GRID_HALF || nx >= GRID_HALF || nz < -GRID_HALF || nz >= GRID_HALF || ny < 0 || ny > MAX_HEIGHT) {
-            return null;
-          }
-          // Minecraft upside-down stair logic: clicking underside OR upper half of a side face
-          let half: BlockHalf = 'bottom';
-          if (_hitNormal.y < -0.5) {
-            half = 'top';
-          } else if (Math.abs(_hitNormal.y) < 0.5) {
-            const localY = hit.point.y - baseY;
-            if (localY >= 0.5) half = 'top';
-          }
-          const vertical = getEffectiveVertical(_hitNormal.y);
-          const axis = getEffectiveAxis(_hitNormal.x, _hitNormal.z);
-          return {
-            coord: [nx, ny, nz],
-            hitBlockKey: blockKey,
-            ctx: {
-              normal: [_hitNormal.x, _hitNormal.y, _hitNormal.z],
-              facing: effFacing,
-              half,
-              vertical,
-              axis,
-            },
-          };
         }
       }
 
@@ -2448,14 +2663,18 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
       const [x, y, z] = target.coord;
       const key = makeBlockKey(x, y, z);
-      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${propsRef.current.mode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}`;
+      const isLockedSlot =
+        propsRef.current.mode === 'place' &&
+        Boolean(propsRef.current.importedFloorMode) &&
+        lockedFloorSet.has(key);
+      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${propsRef.current.mode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${isLockedSlot ? 1 : 0}`;
       if (sig === lastHoverSig) return;
       lastHoverSig = sig;
 
       indicatorGroup.position.set(x, y + 0.5, z);
       indicatorGroup.visible = true;
 
-      if (propsRef.current.mode === 'place') {
+      if (propsRef.current.mode === 'place' && !isLockedSlot) {
         const [hnx, hny, hnz] = target.ctx.normal;
         attachFace.visible = true;
         attachFace.position.set(-hnx * 0.495, -hny * 0.495, -hnz * 0.495);
@@ -2474,6 +2693,12 @@ export const BuilderViewport = memo(function BuilderViewport({
       lastNormalY = target.ctx.normal[1];
       lastAxis = target.ctx.axis;
       updateIndicatorStyle(target.ctx.half, target.ctx.vertical, target.ctx.axis);
+      if (isLockedSlot) {
+        indicatorLineMat.color.set('#ef4444');
+        indicatorFillMat.color.set('#ef4444');
+        indicatorFillMat.opacity = 0.28;
+        dropGuideMat.color.set('#ef4444');
+      }
 
       if (propsRef.current.mode === 'paste' && propsRef.current.clipboard.length > 0) {
         pasteGhostGroup.position.set(x, y, z);
@@ -2657,9 +2882,9 @@ export const BuilderViewport = memo(function BuilderViewport({
       const hits = raycaster.intersectObjects(raycastTargets, false);
       const blockHit = hits.find((h) => h.object !== groundPlate);
       if (blockHit) {
-        const { blockKey } = blockHit.object.userData as { blockKey?: string };
-        if (blockKey) {
-          const [bx, by, bz] = parseBlockKey(blockKey);
+        const hitInfo = getHitBlockInfo(blockHit);
+        if (hitInfo) {
+          const [bx, by, bz] = parseBlockKey(hitInfo.blockKey);
           return [bx, by, bz];
         }
       }
@@ -2885,7 +3110,9 @@ export const BuilderViewport = memo(function BuilderViewport({
         const hits = raycaster.intersectObjects(raycastTargets, false);
         const hit = hits.find((h) => h.object !== groundPlate);
         if (hit) {
-          const { blockKey } = hit.object.userData as { blockKey: string };
+          const hitInfo = getHitBlockInfo(hit);
+          if (!hitInfo) return;
+          const { blockKey } = hitInfo;
           if (curMode === 'interact') {
             const hitId = curBlocks[blockKey];
             if (interactFn && isInteractableBlockId(hitId)) {
@@ -3143,11 +3370,13 @@ export const BuilderViewport = memo(function BuilderViewport({
       minorGridGeo.dispose();
       minorGridMat.dispose();
       minorGridTex.dispose();
+      gridMaskTex.dispose();
       mcEnv.dispose();
       originXGeo.dispose();
       (originX.material as THREE.Material).dispose();
       originZGeo.dispose();
       (originZ.material as THREE.Material).dispose();
+      clearInstancedCubes();
       cancelDragSelect();
       selectEdgesGeo.dispose();
       selectLineMat.dispose();
@@ -3225,6 +3454,10 @@ export const BuilderViewport = memo(function BuilderViewport({
   useEffect(() => {
     apiRef.current?.setGridVisible(showGrid);
   }, [showGrid]);
+
+  useEffect(() => {
+    apiRef.current?.syncGridMask();
+  }, [importedFloorMode, lockedFloorKeys, blocks]);
 
   useEffect(() => {
     apiRef.current?.setPreviewMode(previewMode);

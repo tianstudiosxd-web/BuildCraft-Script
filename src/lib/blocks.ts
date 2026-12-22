@@ -657,10 +657,14 @@ function normalizeDirectionFlags(def: BlockDefinition): BlockDefinition {
     s === 'wall_torch' ||
     s === 'soul_wall_torch' ||
     s === 'redstone_wall_torch' ||
-    s === 'tripwire_hook'
+    s === 'tripwire_hook' ||
+    (s.endsWith('_sign') && !s.endsWith('_hanging_sign')) ||
+    s.endsWith('_banner')
   ) {
     next.wallMountable = true;
-    if (s === 'tripwire_hook') next.rotatable = true;
+    if (s === 'tripwire_hook' || s.endsWith('_sign') || s.endsWith('_banner')) {
+      next.rotatable = true;
+    }
     return next;
   }
 
@@ -714,6 +718,44 @@ export const BLOCK_CATALOG: BlockDefinition[] = [
 export const BLOCK_MAP = new Map<string, BlockDefinition>(
   BLOCK_CATALOG.map((b) => [b.id, b]),
 );
+
+function resolveBlockDef(baseId: string): BlockDefinition {
+  const exact = BLOCK_MAP.get(baseId);
+  if (exact) return exact;
+  const s = baseId.replace(/^minecraft:/, '');
+  let fallbackId = 'minecraft:stone';
+  if (s.endsWith('_leaves') || s === 'leaves' || s === 'leaves2') fallbackId = 'minecraft:oak_leaves';
+  else if (s.endsWith('_hanging_sign')) fallbackId = 'minecraft:oak_hanging_sign';
+  else if (s.endsWith('_sign')) fallbackId = 'minecraft:oak_sign';
+  else if (s.endsWith('_banner')) fallbackId = 'minecraft:white_banner';
+  else if (s.endsWith('_bed')) fallbackId = 'minecraft:red_bed';
+  else if (s.endsWith('_trapdoor')) fallbackId = 'minecraft:trapdoor';
+  else if (s.endsWith('_door')) fallbackId = 'minecraft:wooden_door';
+  else if (s.endsWith('_button')) fallbackId = 'minecraft:wooden_button';
+  else if (s.endsWith('_pressure_plate')) fallbackId = 'minecraft:wooden_pressure_plate';
+  else if (s.endsWith('_fence_gate')) fallbackId = 'minecraft:oak_fence_gate';
+  else if (s.endsWith('_fence')) fallbackId = 'minecraft:oak_fence';
+  else if (s.endsWith('_wall')) fallbackId = 'minecraft:cobblestone_wall';
+  else if (s.endsWith('_stairs')) fallbackId = 'minecraft:oak_stairs';
+  else if (s.endsWith('_slab')) fallbackId = 'minecraft:oak_slab';
+  else if (s.endsWith('_planks')) fallbackId = 'minecraft:oak_planks';
+  else if (s.endsWith('_log') || s.endsWith('_stem')) fallbackId = 'minecraft:oak_log';
+  else if (s.endsWith('_wood') || s.endsWith('_hyphae')) fallbackId = 'minecraft:oak_wood';
+  else if (s.endsWith('_carpet')) fallbackId = 'minecraft:white_carpet';
+  else if (s.endsWith('_wool')) fallbackId = 'minecraft:white_wool';
+  else if (s.endsWith('_concrete_powder')) fallbackId = 'minecraft:white_concrete_powder';
+  else if (s.endsWith('_concrete')) fallbackId = 'minecraft:white_concrete';
+  else if (s.endsWith('_glazed_terracotta')) fallbackId = 'minecraft:white_glazed_terracotta';
+  else if (s.endsWith('_terracotta')) fallbackId = 'minecraft:hardened_clay';
+  else if (s.endsWith('_stained_glass_pane')) fallbackId = 'minecraft:glass_pane';
+  else if (s.endsWith('_stained_glass')) fallbackId = 'minecraft:glass';
+  else if (s.endsWith('_shulker_box')) fallbackId = 'minecraft:shulker_box';
+  else if (s.endsWith('_candle')) fallbackId = 'minecraft:candle';
+  else if (s.endsWith('_sapling')) fallbackId = 'minecraft:oak_sapling';
+  else if (s.includes('copper')) fallbackId = 'minecraft:copper_block';
+  else if (s.includes('grass') || s.includes('fern')) fallbackId = 'minecraft:short_grass';
+  return BLOCK_MAP.get(fallbackId) ?? BLOCK_CATALOG[0];
+}
 
 const FACING_CYCLE: BlockFacing[] = ['north', 'east', 'south', 'west'];
 
@@ -2490,7 +2532,13 @@ function getCanvasForNamedTex(texName: string): HTMLCanvasElement {
       rctx.drawImage(real, 0, 0);
     }
   } else if (isNamedRealTexFailed(texName)) {
-    drawPattern(ctx, texName);
+    if (texName === 'tall_grass_bottom' || texName === 'tall_grass_top') {
+      drawExtraRecipe(ctx, { kind: 'cross_plant', stem: '#5d9132', top: '#80b54a', accent: '#91bd59', style: 'grass' });
+    } else if (texName === 'large_fern_bottom' || texName === 'large_fern_top') {
+      drawExtraRecipe(ctx, { kind: 'cross_plant', stem: '#4a7a28', top: '#6ea33d', accent: '#91bd59', style: 'fern' });
+    } else {
+      drawPattern(ctx, texName);
+    }
   } else {
     ctx.clearRect(0, 0, 16, 16);
     ensureNamedRealTex(texName, (img) => upgradeNamedCanvas(texName, img));
@@ -2935,7 +2983,7 @@ export function getBlockMaterial(
   const cached = materialCache.get(baseId);
   if (cached) return cached;
 
-  const def = BLOCK_MAP.get(baseId) ?? BLOCK_CATALOG[0];
+  const def = resolveBlockDef(baseId);
 
   // Authentic per-block Minecraft 26.3 texture override takes highest priority
   const realFaces = getBlockRealFaces(baseId);
@@ -4043,6 +4091,82 @@ function getTintMat(hex: string): THREE.MeshStandardMaterial {
  * 2-block-tall doors, surface-mounted buttons, pressure plates, levers, redstone dust,
  * repeaters, comparators, hoppers, stairs, beds, lanterns, and chests.
  */
+const NON_OCCLUDING_CUBE_PATTERNS = /glass|leaves|ice|slime|honey|spawner|water|lava|scaffolding|barrier|light_block|structure_void|mangrove_roots|tinted_glass|azalea|bamboo|copper_grate|web|cobweb/;
+
+/**
+ * Returns true if the block is a completely opaque 1×1×1 solid cube that can safely
+ * occlude neighboring faces and be batched into a shared InstancedMesh draw call.
+ */
+export function isOpaqueFullCubeId(rawId: string): boolean {
+  const { baseId } = parseBlockSpec(rawId);
+  const def = BLOCK_MAP.get(baseId);
+  if (!def) return false;
+  const shape = def.shape ?? 'cube';
+  if (shape !== 'cube') return false;
+  if (def.transparent || (def.opacity !== undefined && def.opacity < 1)) return false;
+  const shortId = baseId.replace(/^minecraft:/, '');
+  if (
+    shortId === 'stonecutter' ||
+    shortId === 'stonecutter_block' ||
+    shortId === 'grass_path' ||
+    shortId === 'dirt_path' ||
+    shortId === 'farmland' ||
+    shortId === 'farmland_wet' ||
+    shortId === 'scaffolding' ||
+    shortId === 'piston' ||
+    shortId === 'sticky_piston' ||
+    shortId === 'chorus_plant' ||
+    shortId === 'chorus_flower' ||
+    shortId === 'composter' ||
+    shortId === 'lectern' ||
+    shortId === 'bell'
+  ) {
+    return false;
+  }
+  return !NON_OCCLUDING_CUBE_PATTERNS.test(shortId);
+}
+
+const _batchEuler = new THREE.Euler();
+
+/**
+ * Returns the shared geometry, material, and local rotation quaternion for batching
+ * an opaque full cube spec (`rawId`) into a single Three.js InstancedMesh.
+ */
+export function getInstancedCubeInfo(
+  rawId: string,
+  maxAnisotropy: number,
+): {
+  geometry: THREE.BufferGeometry;
+  material: THREE.MeshStandardMaterial | THREE.MeshStandardMaterial[];
+  quaternion: THREE.Quaternion;
+} | null {
+  if (!isOpaqueFullCubeId(rawId)) return null;
+  const { baseId, facing, vertical, axis } = parseBlockSpec(rawId);
+  const def = BLOCK_MAP.get(baseId);
+  if (!def) return null;
+  _batchEuler.set(0, 0, 0, 'XYZ');
+  if (isAxisRotatableId(baseId)) {
+    if (axis === 'x') _batchEuler.z = Math.PI / 2;
+    else if (axis === 'z') _batchEuler.x = Math.PI / 2;
+  } else if (isTopFrontVerticalId(baseId)) {
+    if (vertical === 'down') {
+      _batchEuler.x = Math.PI;
+    } else if (vertical === 'none') {
+      _batchEuler.set(Math.PI / 2, facingToRotationY(facing), 0, 'YXZ');
+    }
+  } else if (def.verticalRotatable && vertical !== 'none') {
+    _batchEuler.x = vertical === 'up' ? -Math.PI / 2 : Math.PI / 2;
+  } else if (def.rotatable) {
+    _batchEuler.y = facingToRotationY(facing);
+  }
+  const quaternion = new THREE.Quaternion().setFromEuler(_batchEuler);
+  return {
+    geometry: SHARED_UNIT_GEO,
+    material: getBlockMaterial(baseId, maxAnisotropy),
+    quaternion,
+  };
+}
+
 export function buildBlockObject(
   rawId: string,
   key: string,
@@ -4060,7 +4184,7 @@ export function buildBlockObject(
   const chestConnect = connect.chest;
 
   const { baseId, facing, wall, half, vertical, axis, open } = parseBlockSpec(rawId);
-  const def = BLOCK_MAP.get(baseId) ?? BLOCK_CATALOG[0];
+  const def = resolveBlockDef(baseId);
   const shape = def.shape ?? 'cube';
 
   const shortBaseId = baseId.replace(/^minecraft:/, '');
@@ -5707,25 +5831,52 @@ export function buildBlockObject(
       visual.add(cMesh, flame);
     }
   } else if (shape === 'banner') {
-    visual.rotation.y = facingToRotationY(facing);
     const poleMat = getNamedOpaqueMaterial('oak_planks', maxAnisotropy);
     const woolColor = shortBaseId.replace(/_wall_banner$/, '').replace(/_banner$/, '');
     const clothMat = getNamedOpaqueMaterial(`${woolColor}_wool`, maxAnisotropy, { roughness: 0.94 });
-    const pole = new THREE.Mesh(SHARED_BANNER_POLE_GEO, poleMat);
-    pole.position.set(0, 0.25, -0.1);
-    const cloth = new THREE.Mesh(SHARED_BANNER_CLOTH_GEO, clothMat);
-    cloth.position.set(0, 0.36, 0.02);
-    visual.add(pole, cloth);
+    if (wall === 'east' || wall === 'west' || wall === 'south' || wall === 'north') {
+      const mount = new THREE.Group();
+      if (wall === 'east') { mount.position.set(-0.44, 0, 0); mount.rotation.y = Math.PI / 2; }
+      else if (wall === 'west') { mount.position.set(0.44, 0, 0); mount.rotation.y = -Math.PI / 2; }
+      else if (wall === 'south') { mount.position.set(0, 0, -0.44); mount.rotation.y = 0; }
+      else { mount.position.set(0, 0, 0.44); mount.rotation.y = Math.PI; }
+      const pole = new THREE.Mesh(SHARED_BANNER_POLE_GEO, poleMat);
+      pole.scale.set(1, 0.6, 1);
+      pole.rotation.z = Math.PI / 2;
+      pole.position.set(0, 0.42, 0.02);
+      const cloth = new THREE.Mesh(SHARED_BANNER_CLOTH_GEO, clothMat);
+      cloth.position.set(0, -0.16, 0.05);
+      mount.add(pole, cloth);
+      visual.add(mount);
+    } else {
+      visual.rotation.y = facingToRotationY(facing);
+      const pole = new THREE.Mesh(SHARED_BANNER_POLE_GEO, poleMat);
+      pole.position.set(0, 0.25, -0.1);
+      const cloth = new THREE.Mesh(SHARED_BANNER_CLOTH_GEO, clothMat);
+      cloth.position.set(0, 0.36, 0.02);
+      visual.add(pole, cloth);
+    }
   } else if (shape === 'sign' || shape === 'hanging_sign') {
-    visual.rotation.y = facingToRotationY(facing);
     const mat = getBlockMaterial(baseId, maxAnisotropy);
     const board = new THREE.Mesh(SHARED_SIGN_BOARD_GEO, mat);
-    board.position.set(0, shape === 'hanging_sign' ? 0.06 : 0.08, 0);
-    if (shape === 'sign') {
+    if (shape === 'sign' && (wall === 'east' || wall === 'west' || wall === 'south' || wall === 'north')) {
+      const mount = new THREE.Group();
+      if (wall === 'east') { mount.position.set(-0.45, 0, 0); mount.rotation.y = Math.PI / 2; }
+      else if (wall === 'west') { mount.position.set(0.45, 0, 0); mount.rotation.y = -Math.PI / 2; }
+      else if (wall === 'south') { mount.position.set(0, 0, -0.45); mount.rotation.y = 0; }
+      else { mount.position.set(0, 0, 0.45); mount.rotation.y = Math.PI; }
+      board.position.set(0, 0, 0);
+      mount.add(board);
+      visual.add(mount);
+    } else if (shape === 'sign') {
+      visual.rotation.y = facingToRotationY(facing);
+      board.position.set(0, 0.08, 0);
       const post = new THREE.Mesh(SHARED_SIGN_POST_GEO, SHARED_TORCH_STICK_MAT);
       post.position.set(0, -0.2, 0);
       visual.add(post, board);
     } else {
+      visual.rotation.y = facingToRotationY(facing);
+      board.position.set(0, 0.06, 0);
       const c1 = new THREE.Mesh(SHARED_LANTERN_BAR_GEO, SHARED_IRON_DARK_MAT); c1.position.set(-0.28, 0.38, 0);
       const c2 = new THREE.Mesh(SHARED_LANTERN_BAR_GEO, SHARED_IRON_DARK_MAT); c2.position.set(0.28, 0.38, 0);
       visual.add(c1, c2, board);
@@ -6321,7 +6472,7 @@ export function getBlockThumbnail(rawId: string): string | null {
   const cached = thumbCache.get(baseId);
   if (cached) return cached;
 
-  const def = BLOCK_MAP.get(baseId) ?? BLOCK_CATALOG[0];
+  const def = resolveBlockDef(baseId);
   const shape = def.shape ?? 'cube';
   const shortId = baseId.replace(/^minecraft:/, '');
   const realFaces = getBlockRealFaces(baseId);
@@ -6810,9 +6961,9 @@ export function getBlockThumbnail(rawId: string): string | null {
       }
       const bC = getRealTexCanvas(botName);
       const tC = getRealTexCanvas(topName);
-      if (bC) ctx.drawImage(bC, 0, 0, 16, 16, 12, 23, 24, 21);
-      if (tC) ctx.drawImage(tC, 0, 0, 16, 16, 12, 4, 24, 21);
-      if (shortId === 'sunflower') ctx.drawImage(sideC, 0, 0, 16, 16, 12, 4, 24, 22);
+      if (bC) ctx.drawImage(bC, 0, 0, 16, 16, 14, 24, 20, 20);
+      if (tC) ctx.drawImage(tC, 0, 0, 16, 16, 14, 4, 20, 20);
+      if (shortId === 'sunflower') ctx.drawImage(sideC, 0, 0, 16, 16, 14, 4, 20, 20);
     } else if (shortId === 'big_dripleaf') {
       registerNamedThumbDep('big_dripleaf_stem', baseId);
       if (!isNamedRealTexReady('big_dripleaf_stem') && !isNamedRealTexFailed('big_dripleaf_stem')) {
