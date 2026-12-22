@@ -784,10 +784,16 @@ export function BuilderWorkspace({
       showToast('No blocks to select.');
       return;
     }
+    const prevSet = new Set(selectedKeys);
+    if (allKeys.every((k) => prevSet.has(k))) {
+      setSelectedKeys([]);
+      showToast('Selection cleared.');
+      return;
+    }
     setMode('select');
     setSelectedKeys(allKeys);
     showToast(`Selected all ${allKeys.length} block${allKeys.length > 1 ? 's' : ''}.`);
-  }, [showToast]);
+  }, [selectedKeys, showToast]);
 
   const handleInteractBlock = useCallback(
     (blockKey: string, undoPlacedKey?: string | null) => {
@@ -1768,8 +1774,13 @@ export function BuilderWorkspace({
             <button
               type="button"
               onClick={handleSelectAll}
-              title="Select All Blocks (A)"
+              title={
+                mode === 'select' && selectedKeys.length > 0
+                  ? 'Cancel Select All (A)'
+                  : 'Select All Blocks (A)'
+              }
               aria-label="Select All Blocks"
+              aria-pressed={mode === 'select' && selectedKeys.length > 0}
               className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border p-1 text-xs font-semibold whitespace-nowrap transition-colors sm:px-2 sm:py-1.5 lg:hidden ${
                 mode === 'select' && selectedKeys.length > 0
                   ? 'border-amber-400/60 bg-amber-500/20 text-amber-200 hover:bg-amber-500/30'
