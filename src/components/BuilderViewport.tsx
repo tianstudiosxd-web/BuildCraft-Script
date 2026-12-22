@@ -2778,10 +2778,10 @@ export const BuilderViewport = memo(function BuilderViewport({
               <div
                 ref={previewCrosshairRef}
                 data-interact="false"
-                className="relative h-6 w-6 mix-blend-difference transition-transform duration-75 data-[interact=true]:scale-115"
+                className="relative h-4 w-4 mix-blend-difference transition-transform duration-75 data-[interact=true]:scale-115"
               >
-                <span className="absolute top-1/2 left-0 h-[2px] w-full -translate-y-1/2 bg-white shadow-[0_0_2px_rgba(0,0,0,0.65)]" />
-                <span className="absolute top-0 left-1/2 h-full w-[2px] -translate-x-1/2 bg-white shadow-[0_0_2px_rgba(0,0,0,0.65)]" />
+                <span className="absolute top-1/2 left-0 h-[1.5px] w-full -translate-y-1/2 bg-white shadow-[0_0_2px_rgba(0,0,0,0.65)]" />
+                <span className="absolute top-0 left-1/2 h-full w-[1.5px] -translate-x-1/2 bg-white shadow-[0_0_2px_rgba(0,0,0,0.65)]" />
               </div>
               <div
                 ref={previewPromptRef}
