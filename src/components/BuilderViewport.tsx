@@ -247,10 +247,14 @@ export const BuilderViewport = memo(function BuilderViewport({
       if (disposed || !mountRef.current) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
+    const isMobileOrTablet =
+      /Android|iPhone|iPad|iPod|Tablet/i.test(navigator.userAgent) ||
+      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
+      ('ontouchstart' in window && navigator.maxTouchPoints > 0);
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl,
+        antialias: !isSoftwareGl && !isMobileOrTablet,
         powerPreference: 'high-performance',
       });
     } catch {
@@ -261,7 +265,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.94;
-    renderer.setPixelRatio(isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, 1.5));
+    // Smart DPR cap drastically cuts GPU fill-rate on high-DPI phones/tablets & Windows laptops while staying crisp
+    renderer.setPixelRatio(
+      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobileOrTablet ? 1.05 : 1.25),
+    );
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
@@ -621,6 +628,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       horizonColor: skyHorizonColor,
       fogNear,
       fogFar,
+      isMobile: isMobileOrTablet,
     });
     const groundPlate = mcEnv.groundPlate;
     scene.add(mcEnv.group);
@@ -2297,9 +2305,10 @@ export const BuilderViewport = memo(function BuilderViewport({
           previewDragLastX = e.clientX;
           previewDragLastY = e.clientY;
           if (Math.hypot(dx, dy) > 2) previewDragMoved = true;
-          playerState.yaw -= dx * 0.0042;
+          const lookSens = e.pointerType === 'touch' ? 0.0064 : 0.0045;
+          playerState.yaw -= dx * lookSens;
           playerState.pitch = THREE.MathUtils.clamp(
-            playerState.pitch - dy * 0.0042,
+            playerState.pitch - dy * lookSens,
             -Math.PI / 2 + 0.04,
             Math.PI / 2 - 0.04,
           );
