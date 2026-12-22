@@ -149,3 +149,116 @@ export function isJavaOnlyId(shortId: string): boolean {
   const clean = shortId.replace(/^minecraft:/, '');
   return JAVA_ONLY_IDS.has(clean);
 }
+
+export interface PottedPlantEntry {
+  pottedShortId: string;
+  plantShortId: string;
+  bedrockPlantId: string;
+  displayName: string;
+  accentColor: string;
+}
+
+/**
+ * Complete catalog of blocks that can be placed inside a Minecraft flower pot,
+ * including cactus, bamboo, saplings, flowers, mushrooms, fern, dead bush,
+ * fungi, roots, azaleas, and eyeblossoms.
+ */
+export const POTTED_PLANT_ENTRIES: PottedPlantEntry[] = [
+  { pottedShortId: 'potted_cactus', plantShortId: 'cactus', bedrockPlantId: 'cactus', displayName: 'Cactus', accentColor: '#537b2c' },
+  { pottedShortId: 'potted_bamboo', plantShortId: 'bamboo', bedrockPlantId: 'bamboo', displayName: 'Bamboo', accentColor: '#76ab41' },
+  { pottedShortId: 'potted_oak_sapling', plantShortId: 'oak_sapling', bedrockPlantId: 'oak_sapling', displayName: 'Oak Sapling', accentColor: '#4e8a29' },
+  { pottedShortId: 'potted_spruce_sapling', plantShortId: 'spruce_sapling', bedrockPlantId: 'spruce_sapling', displayName: 'Spruce Sapling', accentColor: '#3b6138' },
+  { pottedShortId: 'potted_birch_sapling', plantShortId: 'birch_sapling', bedrockPlantId: 'birch_sapling', displayName: 'Birch Sapling', accentColor: '#6b9444' },
+  { pottedShortId: 'potted_jungle_sapling', plantShortId: 'jungle_sapling', bedrockPlantId: 'jungle_sapling', displayName: 'Jungle Sapling', accentColor: '#3c7a1f' },
+  { pottedShortId: 'potted_acacia_sapling', plantShortId: 'acacia_sapling', bedrockPlantId: 'acacia_sapling', displayName: 'Acacia Sapling', accentColor: '#5c8f2e' },
+  { pottedShortId: 'potted_dark_oak_sapling', plantShortId: 'dark_oak_sapling', bedrockPlantId: 'dark_oak_sapling', displayName: 'Dark Oak Sapling', accentColor: '#3b6e20' },
+  { pottedShortId: 'potted_mangrove_propagule', plantShortId: 'mangrove_propagule', bedrockPlantId: 'mangrove_propagule', displayName: 'Mangrove Propagule', accentColor: '#5e822e' },
+  { pottedShortId: 'potted_cherry_sapling', plantShortId: 'cherry_sapling', bedrockPlantId: 'cherry_sapling', displayName: 'Cherry Sapling', accentColor: '#f2adc6' },
+  { pottedShortId: 'potted_pale_oak_sapling', plantShortId: 'pale_oak_sapling', bedrockPlantId: 'pale_oak_sapling', displayName: 'Pale Oak Sapling', accentColor: '#737a6f' },
+  { pottedShortId: 'potted_poplar_sapling', plantShortId: 'poplar_sapling', bedrockPlantId: 'poplar_sapling', displayName: 'Poplar Sapling', accentColor: '#d48a2e' },
+  { pottedShortId: 'potted_dandelion', plantShortId: 'dandelion', bedrockPlantId: 'dandelion', displayName: 'Dandelion', accentColor: '#f7da33' },
+  { pottedShortId: 'potted_poppy', plantShortId: 'poppy', bedrockPlantId: 'poppy', displayName: 'Poppy', accentColor: '#e32b2b' },
+  { pottedShortId: 'potted_blue_orchid', plantShortId: 'blue_orchid', bedrockPlantId: 'blue_orchid', displayName: 'Blue Orchid', accentColor: '#2bb8e3' },
+  { pottedShortId: 'potted_allium', plantShortId: 'allium', bedrockPlantId: 'allium', displayName: 'Allium', accentColor: '#b86be3' },
+  { pottedShortId: 'potted_azure_bluet', plantShortId: 'azure_bluet', bedrockPlantId: 'azure_bluet', displayName: 'Azure Bluet', accentColor: '#e8eef2' },
+  { pottedShortId: 'potted_red_tulip', plantShortId: 'red_tulip', bedrockPlantId: 'red_tulip', displayName: 'Red Tulip', accentColor: '#cf2b2b' },
+  { pottedShortId: 'potted_orange_tulip', plantShortId: 'orange_tulip', bedrockPlantId: 'orange_tulip', displayName: 'Orange Tulip', accentColor: '#e87e24' },
+  { pottedShortId: 'potted_white_tulip', plantShortId: 'white_tulip', bedrockPlantId: 'white_tulip', displayName: 'White Tulip', accentColor: '#e8ecee' },
+  { pottedShortId: 'potted_pink_tulip', plantShortId: 'pink_tulip', bedrockPlantId: 'pink_tulip', displayName: 'Pink Tulip', accentColor: '#eb8fb5' },
+  { pottedShortId: 'potted_oxeye_daisy', plantShortId: 'oxeye_daisy', bedrockPlantId: 'oxeye_daisy', displayName: 'Oxeye Daisy', accentColor: '#f0f4f5' },
+  { pottedShortId: 'potted_cornflower', plantShortId: 'cornflower', bedrockPlantId: 'cornflower', displayName: 'Cornflower', accentColor: '#3f6fe3' },
+  { pottedShortId: 'potted_lily_of_the_valley', plantShortId: 'lily_of_the_valley', bedrockPlantId: 'lily_of_the_valley', displayName: 'Lily of the Valley', accentColor: '#f2f5f7' },
+  { pottedShortId: 'potted_wither_rose', plantShortId: 'wither_rose', bedrockPlantId: 'wither_rose', displayName: 'Wither Rose', accentColor: '#292929' },
+  { pottedShortId: 'potted_torchflower', plantShortId: 'torchflower', bedrockPlantId: 'torchflower', displayName: 'Torchflower', accentColor: '#f5761a' },
+  { pottedShortId: 'potted_open_eyeblossom', plantShortId: 'open_eyeblossom', bedrockPlantId: 'open_eyeblossom', displayName: 'Open Eyeblossom', accentColor: '#e87e24' },
+  { pottedShortId: 'potted_closed_eyeblossom', plantShortId: 'closed_eyeblossom', bedrockPlantId: 'closed_eyeblossom', displayName: 'Closed Eyeblossom', accentColor: '#6e6a63' },
+  { pottedShortId: 'potted_red_mushroom', plantShortId: 'red_mushroom', bedrockPlantId: 'red_mushroom', displayName: 'Red Mushroom', accentColor: '#d92b2b' },
+  { pottedShortId: 'potted_brown_mushroom', plantShortId: 'brown_mushroom', bedrockPlantId: 'brown_mushroom', displayName: 'Brown Mushroom', accentColor: '#8f6c4e' },
+  { pottedShortId: 'potted_fern', plantShortId: 'fern', bedrockPlantId: 'fern', displayName: 'Fern', accentColor: '#529132' },
+  { pottedShortId: 'potted_dead_bush', plantShortId: 'deadbush', bedrockPlantId: 'deadbush', displayName: 'Dead Bush', accentColor: '#8c6b43' },
+  { pottedShortId: 'potted_crimson_fungus', plantShortId: 'crimson_fungus', bedrockPlantId: 'crimson_fungus', displayName: 'Crimson Fungus', accentColor: '#a3262e' },
+  { pottedShortId: 'potted_warped_fungus', plantShortId: 'warped_fungus', bedrockPlantId: 'warped_fungus', displayName: 'Warped Fungus', accentColor: '#169c92' },
+  { pottedShortId: 'potted_crimson_roots', plantShortId: 'crimson_roots', bedrockPlantId: 'crimson_roots', displayName: 'Crimson Roots', accentColor: '#a82a34' },
+  { pottedShortId: 'potted_warped_roots', plantShortId: 'warped_roots', bedrockPlantId: 'warped_roots', displayName: 'Warped Roots', accentColor: '#26a399' },
+  { pottedShortId: 'potted_azalea_bush', plantShortId: 'azalea', bedrockPlantId: 'azalea', displayName: 'Azalea', accentColor: '#597a33' },
+  { pottedShortId: 'potted_flowering_azalea_bush', plantShortId: 'flowering_azalea', bedrockPlantId: 'flowering_azalea', displayName: 'Flowering Azalea', accentColor: '#b366a8' },
+];
+
+const PLANT_SHORT_TO_POTTED_ENTRY = new Map<string, PottedPlantEntry>();
+const POTTED_SHORT_TO_ENTRY = new Map<string, PottedPlantEntry>();
+for (const entry of POTTED_PLANT_ENTRIES) {
+  PLANT_SHORT_TO_POTTED_ENTRY.set(entry.plantShortId, entry);
+  PLANT_SHORT_TO_POTTED_ENTRY.set(entry.bedrockPlantId, entry);
+  POTTED_SHORT_TO_ENTRY.set(entry.pottedShortId, entry);
+}
+// Extra Bedrock/Java aliases
+const deadBushEntry = POTTED_SHORT_TO_ENTRY.get('potted_dead_bush');
+if (deadBushEntry) PLANT_SHORT_TO_POTTED_ENTRY.set('dead_bush', deadBushEntry);
+const bambooEntry = POTTED_SHORT_TO_ENTRY.get('potted_bamboo');
+if (bambooEntry) PLANT_SHORT_TO_POTTED_ENTRY.set('bamboo_sapling', bambooEntry);
+const azaleaEntry = POTTED_SHORT_TO_ENTRY.get('potted_azalea_bush');
+if (azaleaEntry) PLANT_SHORT_TO_POTTED_ENTRY.set('azalea_bush', azaleaEntry);
+const floweringAzaleaEntry = POTTED_SHORT_TO_ENTRY.get('potted_flowering_azalea_bush');
+if (floweringAzaleaEntry) PLANT_SHORT_TO_POTTED_ENTRY.set('flowering_azalea_bush', floweringAzaleaEntry);
+
+function getShortBaseId(rawId: string): string {
+  const bracketIdx = rawId.indexOf('[');
+  const base = bracketIdx === -1 ? rawId : rawId.slice(0, bracketIdx);
+  return base.replace(/^minecraft:/, '');
+}
+
+export function isEmptyFlowerPotBlockId(rawId: string): boolean {
+  return getShortBaseId(rawId) === 'flower_pot';
+}
+
+export function isFlowerPotBlockId(rawId: string): boolean {
+  const shortId = getShortBaseId(rawId);
+  return shortId === 'flower_pot' || POTTED_SHORT_TO_ENTRY.has(shortId);
+}
+
+export function getPottedBlockIdForPlant(rawId: string): string | null {
+  const shortId = getShortBaseId(rawId);
+  const entry = PLANT_SHORT_TO_POTTED_ENTRY.get(shortId);
+  return entry ? `minecraft:${entry.pottedShortId}` : null;
+}
+
+export function getPottedPlantEntry(rawId: string): PottedPlantEntry | null {
+  const shortId = getShortBaseId(rawId);
+  return POTTED_SHORT_TO_ENTRY.get(shortId) ?? PLANT_SHORT_TO_POTTED_ENTRY.get(shortId) ?? null;
+}
+
+export function getPlantBlockIdFromPotted(rawId: string): string | null {
+  const shortId = getShortBaseId(rawId);
+  const entry = POTTED_SHORT_TO_ENTRY.get(shortId);
+  return entry ? `minecraft:${entry.bedrockPlantId}` : null;
+}
+
+export function is3DPottedBlockShortId(shortId: string): boolean {
+  return (
+    shortId === 'potted_cactus' ||
+    shortId === 'potted_bamboo' ||
+    shortId === 'potted_azalea_bush' ||
+    shortId === 'potted_flowering_azalea_bush'
+  );
+}
+

@@ -35,10 +35,14 @@ import {
   facingToBedOffset,
   formatBlockSpec,
   getChestGroupInfo,
+  getPottedBlockIdForPlant,
+  getPottedPlantEntry,
   isAxisRotatableId,
   isBedBlockId,
   isChestBlockId,
   isDoorBlockId,
+  isEmptyFlowerPotBlockId,
+  isFlowerPotBlockId,
   isTrapdoorBlockId,
   normalToWallMount,
   parseBlockSpec,
@@ -863,9 +867,65 @@ export function BuilderWorkspace({
           return;
         }
         setActiveChestKey(blockKey);
+        return;
+      }
+
+      if (isFlowerPotBlockId(current)) {
+        if (isEmptyFlowerPotBlockId(current)) {
+          const pottedId = getPottedBlockIdForPlant(selectedBlockId);
+          if (!pottedId) {
+            showToast('Select a cactus, bamboo, flower, or sapling to pot.');
+            return;
+          }
+          const plantEntry = getPottedPlantEntry(pottedId);
+          commitBlocks((prev) => {
+            const next = { ...prev };
+            if (undoPlacedKey && undoPlacedKey !== blockKey) {
+              delete next[undoPlacedKey];
+            }
+            if (next[blockKey]) next[blockKey] = pottedId;
+            return next;
+          });
+          showToast(`Placed ${plantEntry?.displayName ?? 'plant'} in Flower Pot.`);
+          return;
+        }
+
+        const plantEntry = getPottedPlantEntry(current);
+        commitBlocks((prev) => {
+          const next = { ...prev };
+          if (undoPlacedKey && undoPlacedKey !== blockKey) {
+            delete next[undoPlacedKey];
+          }
+          if (next[blockKey]) next[blockKey] = 'minecraft:flower_pot';
+          return next;
+        });
+        showToast(`Removed ${plantEntry?.displayName ?? 'plant'} from Flower Pot.`);
       }
     },
-    [commitBlocks, showToast],
+    [commitBlocks, selectedBlockId, showToast],
+  );
+
+  const handlePotBlock = useCallback(
+    (potKey: string) => {
+      const current = blocksRef.current[potKey];
+      if (!current || !isFlowerPotBlockId(current)) return;
+      const pottedId = getPottedBlockIdForPlant(selectedBlockId);
+      if (!pottedId) return;
+      const currentBase = parseBlockSpec(current).baseId;
+      if (currentBase === pottedId) return;
+      const plantEntry = getPottedPlantEntry(pottedId);
+      const plantName = plantEntry?.displayName ?? 'plant';
+      commitBlocks((prev) => {
+        if (!prev[potKey] || prev[potKey] === pottedId) return prev;
+        return { ...prev, [potKey]: pottedId };
+      });
+      showToast(
+        isEmptyFlowerPotBlockId(current)
+          ? `Placed ${plantName} in Flower Pot.`
+          : `Swapped to ${plantName} in Flower Pot.`,
+      );
+    },
+    [commitBlocks, selectedBlockId, showToast],
   );
 
   const handleExportFormatChange = useCallback(
@@ -1949,6 +2009,7 @@ export function BuilderWorkspace({
                   onRotateBlock={handleRotateBlock}
                   onPasteAt={handlePasteAt}
                   onInteractBlock={handleInteractBlock}
+                  onPotBlock={handlePotBlock}
                   onHoverCoordChange={handleHoverCoordChange}
                   cameraPresetRef={cameraPresetRef}
                   showFps={showFps}
@@ -2072,6 +2133,7 @@ export function BuilderWorkspace({
                 onRotateBlock={handleRotateBlock}
                 onPasteAt={handlePasteAt}
                 onInteractBlock={handleInteractBlock}
+                onPotBlock={handlePotBlock}
                 onHoverCoordChange={handleHoverCoordChange}
                 cameraPresetRef={cameraPresetRef}
                 showFps={showFps}

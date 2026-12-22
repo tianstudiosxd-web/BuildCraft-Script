@@ -425,6 +425,13 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       return;
     }
 
+    if (baseId === "minecraft:vine") {
+      const vineDirBits = { north: 1, east: 2, south: 4, west: 8 };
+      const bits = vineDirBits[wall] ?? vineDirBits[facing] ?? 4;
+      block.setPermutation(BlockPermutation.resolve(baseId, { vine_direction_bits: bits }));
+      return;
+    }
+
     if (baseId.endsWith("_button")) {
       block.setPermutation(BlockPermutation.resolve(baseId, { facing_direction: buttonFaceMap[wall] ?? 1 }));
       return;

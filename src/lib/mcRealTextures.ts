@@ -1088,6 +1088,10 @@ export const POTTED_PLANT_TEX_MAP: Record<string, string> = {
   potted_flowering_azalea_bush: 'potted_flowering_azalea_bush_plant',
   potted_open_eyeblossom: 'open_eyeblossom',
   potted_closed_eyeblossom: 'closed_eyeblossom',
+  potted_deadbush: 'dead_bush',
+  potted_azalea: 'potted_azalea_bush_plant',
+  potted_flowering_azalea: 'potted_flowering_azalea_bush_plant',
+  potted_bamboo_sapling: 'bamboo_stage0',
 };
 
 const loadedImages = new Map<string, HTMLImageElement>();

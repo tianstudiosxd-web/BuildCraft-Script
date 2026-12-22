@@ -93,18 +93,23 @@ export interface FirstPersonHandController {
 const DEG2RAD = Math.PI / 180;
 const SWING_DURATION = 0.28;
 const HAND_CAM_FOV = 70;
-const HAND_DEPTH = 0.72;
+const HAND_DEPTH = 0.8155;
 const TAN_HALF_FOV = Math.tan((HAND_CAM_FOV * 0.5) * DEG2RAD);
+const REF_ASPECT = 1.258;
+const REF_HALF_H = HAND_DEPTH * TAN_HALF_FOV;
+const REF_HALF_W = REF_HALF_H * REF_ASPECT;
+const OFFSET_FROM_RIGHT = REF_HALF_W - 0.3871;
+const OFFSET_FROM_BOTTOM = REF_HALF_H - 0.6195;
 
 export function createFirstPersonHand(initialAspect: number): FirstPersonHandController {
   const scene = new THREE.Scene();
   const camera = new THREE.PerspectiveCamera(HAND_CAM_FOV, Math.max(initialAspect, 0.1), 0.05, 10);
 
-  // Clean crisp directional shading (brighter top face, shaded inner left side)
+  // Clean crisp directional shading matching Minecraft first-person lighting (brighter right face, shaded left face)
   const hemi = new THREE.HemisphereLight('#f5efe8', '#68594f', 0.86);
   scene.add(hemi);
-  const key = new THREE.DirectionalLight('#fff5e4', 0.76);
-  key.position.set(1.4, 2.6, 1.6);
+  const key = new THREE.DirectionalLight('#fff5e4', 0.78);
+  key.position.set(1.6, 2.2, 1.8);
   scene.add(key);
 
   const frontTex = makeNearestTexture(createPixelCanvas(4, 12, (ctx) => drawArmFace(ctx, 1, false)));
@@ -117,22 +122,22 @@ export function createFirstPersonHand(initialAspect: number): FirstPersonHandCon
   const matOpts = { roughness: 0.96, metalness: 0.0 };
   const materials = [
     new THREE.MeshStandardMaterial({ map: rightTex, ...matOpts }),  // +x outer
-    new THREE.MeshStandardMaterial({ map: leftTex, ...matOpts }),   // -x inner (shaded left face)
-    new THREE.MeshStandardMaterial({ map: topTex, ...matOpts }),    // +y open palm/tip facing forward (-Z)
-    new THREE.MeshStandardMaterial({ map: bottomTex, ...matOpts }), // -y base (below bottom edge)
-    new THREE.MeshStandardMaterial({ map: frontTex, ...matOpts }),  // +z upper broad face
+    new THREE.MeshStandardMaterial({ map: leftTex, ...matOpts }),   // -x broad shaded left face
+    new THREE.MeshStandardMaterial({ map: topTex, ...matOpts }),    // +y fist end
+    new THREE.MeshStandardMaterial({ map: bottomTex, ...matOpts }), // -y shoulder base (below screen edge)
+    new THREE.MeshStandardMaterial({ map: frontTex, ...matOpts }),  // +z narrower brighter right face
     new THREE.MeshStandardMaterial({ map: backTex, ...matOpts }),   // -z underside
   ];
 
-  // Classic chunky Minecraft right arm extended forward with slightly broader palm silhouette
-  const armGeo = new THREE.BoxGeometry(0.25, 0.50, 0.22);
+  // Exact Minecraft 4:12:4 right arm proportions
+  const armGeo = new THREE.BoxGeometry(0.25, 0.75, 0.25);
   const armMesh = new THREE.Mesh(armGeo, materials);
   armMesh.position.set(0, 0, 0);
 
-  // Straight-forward rest angle: reaches truly ahead (-Z) from bottom edge, not sideways from corner
+  // Exact angle matching real Minecraft first-person empty right arm silhouette from the reference screenshot
   const armPivot = new THREE.Group();
   armPivot.rotation.order = 'YXZ';
-  armPivot.rotation.set(-1.24, 0.14, 0.06);
+  armPivot.rotation.set(-0.6602, 0.7633, -0.6389);
   armPivot.add(armMesh);
 
   const swingGroup = new THREE.Group();
@@ -151,12 +156,12 @@ export function createFirstPersonHand(initialAspect: number): FirstPersonHandCon
     const equipEase = 1 - Math.pow(1 - equipProgress, 3);
     const equipOffset = -(1 - equipEase) * 0.36;
 
-    // Anchor along the BOTTOM edge (right of center), keeping identical framing on phone/tablet/desktop
+    // Anchor relative to the bottom-right corner matching the reference framing across aspect ratios
     const halfH = HAND_DEPTH * TAN_HALF_FOV;
     const halfW = halfH * camera.aspect;
-    const baseX = halfW * 0.56;
-    const baseY = -halfH * 0.88;
-    const armScale = Math.min(1, Math.max(0.72, camera.aspect / 1.15));
+    const armScale = Math.min(1, Math.max(0.76, camera.aspect / 1.15));
+    const baseX = halfW - OFFSET_FROM_RIGHT * armScale;
+    const baseY = -halfH + OFFSET_FROM_BOTTOM * armScale;
     armPivot.scale.setScalar(armScale);
 
     // Authentic Minecraft 6-tick swing curve (forward thrust, inward sweep, subtle dip)
@@ -166,12 +171,12 @@ export function createFirstPersonHand(initialAspect: number): FirstPersonHandCon
     const f2 = Math.sin(p * Math.PI);
     const f3 = Math.sin(p * p * Math.PI);
 
-    const swingTx = -0.18 * f;
-    const swingTy = 0.20 * Math.sin(sqrtP * Math.PI * 2) - 0.04 * f2;
+    const swingTx = -0.22 * f;
+    const swingTy = 0.22 * Math.sin(sqrtP * Math.PI * 2) - 0.04 * f2;
     const swingTz = -0.24 * f2;
 
-    const swingRotX = -0.34 * f;
-    const swingRotY = 0.52 * f;
+    const swingRotX = -0.32 * f;
+    const swingRotY = 0.50 * f;
     const swingRotZ = -0.18 * f3;
 
     // Gentle walking bobbing synced to movement

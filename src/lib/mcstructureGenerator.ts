@@ -1,4 +1,4 @@
-import { toBedrockBlockId } from './bedrockIds';
+import { getPlantBlockIdFromPotted, toBedrockBlockId } from './bedrockIds';
 import { entriesFromMap, sanitizeFileName } from './scriptGenerator';
 
 export type ExportFormat = 'js' | 'mcstructure';
@@ -102,6 +102,16 @@ function parseSpecToBedrock(rawSpec: string): {
     };
   }
 
+  if (getPlantBlockIdFromPotted(rawBaseId)) {
+    return {
+      primary: {
+        name: 'minecraft:flower_pot',
+        states: {},
+        version: BEDROCK_BLOCK_VERSION,
+      },
+    };
+  }
+
   if (rawBaseId.endsWith('_door')) {
     const dir = DOOR_DIR_MAP[facing] ?? 3;
     return {
@@ -173,6 +183,23 @@ function parseSpecToBedrock(rawSpec: string): {
       primary: {
         name: rawBaseId,
         states: { torch_facing_direction: nbtString(TORCH_DIR_MAP[wall] ?? 'top') },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+    };
+  }
+
+  if (rawBaseId === 'minecraft:vine') {
+    const vineDirBits: Record<string, number> = {
+      north: 1,
+      east: 2,
+      south: 4,
+      west: 8,
+    };
+    const bits = vineDirBits[wall] ?? vineDirBits[facing] ?? 4;
+    return {
+      primary: {
+        name: rawBaseId,
+        states: { vine_direction_bits: nbtInt(bits) },
         version: BEDROCK_BLOCK_VERSION,
       },
     };
@@ -356,12 +383,21 @@ function parseSpecToBedrock(rawSpec: string): {
   };
 }
 
+interface PotEntityEntry {
+  flatIdx: number;
+  x: number;
+  y: number;
+  z: number;
+  plantName: string;
+}
+
 interface BuiltStructure {
   sizeX: number;
   sizeY: number;
   sizeZ: number;
   layer0: number[];
   palette: PaletteEntry[];
+  potEntities: PotEntityEntry[];
   blockCount: number;
 }
 
@@ -374,11 +410,12 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
       sizeZ: 1,
       layer0: [-1],
       palette: [],
+      potEntities: [],
       blockCount: 0,
     };
   }
 
-  const placed: Array<{ x: number; y: number; z: number; entry: PaletteEntry }> = [];
+  const placed: Array<{ x: number; y: number; z: number; entry: PaletteEntry; plantName?: string | null }> = [];
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -386,19 +423,20 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
   let maxY = -Infinity;
   let maxZ = -Infinity;
 
-  const track = (x: number, y: number, z: number, entry: PaletteEntry) => {
+  const track = (x: number, y: number, z: number, entry: PaletteEntry, plantName?: string | null) => {
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     if (z < minZ) minZ = z;
     if (x > maxX) maxX = x;
     if (y > maxY) maxY = y;
     if (z > maxZ) maxZ = z;
-    placed.push({ x, y, z, entry });
+    placed.push({ x, y, z, entry, plantName });
   };
 
   for (const b of entries) {
     const { primary, extra } = parseSpecToBedrock(b.blockId);
-    track(b.x, b.y, b.z, primary);
+    const plantName = getPlantBlockIdFromPotted(b.blockId);
+    track(b.x, b.y, b.z, primary, plantName);
     if (extra) {
       track(b.x + extra.dx, b.y + extra.dy, b.z + extra.dz, extra.entry);
     }
@@ -424,6 +462,7 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
     return idx;
   };
 
+  const potEntityByIdx = new Map<number, PotEntityEntry>();
   for (const p of placed) {
     const rx = p.x - minX;
     const ry = p.y - minY;
@@ -431,6 +470,17 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
     // Exact Bedrock .mcstructure flat order: X-major, Y-middle, Z-minor
     const flatIdx = (rx * sizeY + ry) * sizeZ + rz;
     layer0[flatIdx] = getPaletteIndex(p.entry);
+    if (p.plantName) {
+      potEntityByIdx.set(flatIdx, {
+        flatIdx,
+        x: rx,
+        y: ry,
+        z: rz,
+        plantName: p.plantName,
+      });
+    } else {
+      potEntityByIdx.delete(flatIdx);
+    }
   }
 
   return {
@@ -439,6 +489,7 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
     sizeZ,
     layer0,
     palette,
+    potEntities: Array.from(potEntityByIdx.values()),
     blockCount: entries.length,
   };
 }
@@ -556,8 +607,30 @@ export function generateMcStructureBinary(blocks: Record<string, string>): Uint8
     w.writeByte(TAG_END);
   }
 
-  // block_position_data: TAG_Compound (empty)
+  // block_position_data: TAG_Compound (includes FlowerPot PlantBlock tile entities)
   w.writeTagHeader(TAG_COMPOUND, 'block_position_data');
+  for (const pe of data.potEntities) {
+    w.writeTagHeader(TAG_COMPOUND, String(pe.flatIdx));
+    w.writeTagHeader(TAG_COMPOUND, 'block_entity_data');
+    w.writeTagHeader(TAG_STRING, 'id');
+    w.writeStringPayload('FlowerPot');
+    w.writeTagHeader(TAG_INT, 'x');
+    w.writeInt32(pe.x);
+    w.writeTagHeader(TAG_INT, 'y');
+    w.writeInt32(pe.y);
+    w.writeTagHeader(TAG_INT, 'z');
+    w.writeInt32(pe.z);
+    w.writeTagHeader(TAG_COMPOUND, 'PlantBlock');
+    w.writeTagHeader(TAG_STRING, 'name');
+    w.writeStringPayload(pe.plantName);
+    w.writeTagHeader(TAG_COMPOUND, 'states');
+    w.writeByte(TAG_END);
+    w.writeTagHeader(TAG_INT, 'version');
+    w.writeInt32(BEDROCK_BLOCK_VERSION);
+    w.writeByte(TAG_END); // end PlantBlock
+    w.writeByte(TAG_END); // end block_entity_data
+    w.writeByte(TAG_END); // end flatIdx compound
+  }
   w.writeByte(TAG_END);
 
   w.writeByte(TAG_END); // end default
@@ -613,14 +686,25 @@ export function generateMcStructurePreview(
     lines.push(`          { name: ${JSON.stringify(p.name)}, states: ${statesStr}, version: ${p.version} }${comma}`);
   });
 
-  lines.push(
-    `        ],`,
-    `        block_position_data: {}`,
-    `      }`,
-    `    }`,
-    `  }`,
-    `}`,
-  );
+  if (data.potEntities.length === 0) {
+    lines.push(
+      `        ],`,
+      `        block_position_data: {}`,
+      `      }`,
+      `    }`,
+      `  }`,
+      `}`,
+    );
+  } else {
+    lines.push(`        ],`, `        block_position_data: {`);
+    data.potEntities.forEach((pe, idx) => {
+      const comma = idx < data.potEntities.length - 1 ? ',' : '';
+      lines.push(
+        `          "${pe.flatIdx}": { block_entity_data: { id: "FlowerPot", x: ${pe.x}, y: ${pe.y}, z: ${pe.z}, PlantBlock: { name: ${JSON.stringify(pe.plantName)}, states: {}, version: ${BEDROCK_BLOCK_VERSION} } } }${comma}`,
+      );
+    });
+    lines.push(`        }`, `      }`, `    }`, `  }`, `}`);
+  }
 
   return {
     text: lines.join('\n'),

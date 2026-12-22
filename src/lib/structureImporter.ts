@@ -1,5 +1,6 @@
 import type { ChestSlotItem } from './projects';
 import type { ExportFormat } from './mcstructureGenerator';
+import { getPottedBlockIdForPlant } from './bedrockIds';
 import { makeEnchantedBookKey, type ItemEnchantment } from './enchantments';
 import { sanitizeCommandName } from './scriptGenerator';
 
@@ -715,13 +716,20 @@ const DOUBLE_PLANT_BY_VAL = [
 const RED_FLOWER_MAP: Record<string, string> = {
   poppy: 'minecraft:poppy',
   orchid: 'minecraft:blue_orchid',
+  blue_orchid: 'minecraft:blue_orchid',
   allium: 'minecraft:allium',
   houstonia: 'minecraft:azure_bluet',
+  azure_bluet: 'minecraft:azure_bluet',
   tulip_red: 'minecraft:red_tulip',
+  red_tulip: 'minecraft:red_tulip',
   tulip_orange: 'minecraft:orange_tulip',
+  orange_tulip: 'minecraft:orange_tulip',
   tulip_white: 'minecraft:white_tulip',
+  white_tulip: 'minecraft:white_tulip',
   tulip_pink: 'minecraft:pink_tulip',
+  pink_tulip: 'minecraft:pink_tulip',
   oxeye: 'minecraft:oxeye_daisy',
+  oxeye_daisy: 'minecraft:oxeye_daisy',
   cornflower: 'minecraft:cornflower',
   lily_of_the_valley: 'minecraft:lily_of_the_valley',
 };
@@ -1169,7 +1177,7 @@ function normalizeBedrockBlockId(baseId: string, states: NbtCompound, val = 0): 
         return `minecraft:${baseId.slice('minecraft:infested_'.length)}`;
       }
       if (baseId.startsWith('minecraft:potted_')) {
-        return 'minecraft:flower_pot';
+        return getPottedBlockIdForPlant(baseId.slice('minecraft:potted_'.length)) ?? baseId;
       }
       if (baseId.endsWith('_candle_cake')) {
         return 'minecraft:cake';
@@ -1260,6 +1268,12 @@ function convertBedrockPaletteEntry(entry: NbtCompound): {
   } else if (normalizedId === 'minecraft:ladder') {
     const wall = cardinal ?? REV_LADDER_FACE_MAP[Number(states.facing_direction ?? 2)] ?? 'north';
     if (wall !== 'floor') props.push(`wall=${wall}`);
+  } else if (normalizedId === 'minecraft:vine') {
+    const bits = Number(states.vine_direction_bits ?? 0);
+    if (bits & 1) props.push('wall=north');
+    else if (bits & 2) props.push('wall=east');
+    else if (bits & 4) props.push('wall=south');
+    else if (bits & 8) props.push('wall=west');
   } else if (
     baseId === 'minecraft:wall_sign' ||
     baseId.endsWith('_wall_sign') ||
@@ -1491,6 +1505,66 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
         } else if (entry.isSkull && beData && beData.SkullType !== undefined) {
           const skullId = SKULL_TYPE_IDS[Number(beData.SkullType)] ?? 'minecraft:skeleton_skull';
           spec = spec.replace(/^minecraft:skeleton_skull/, skullId);
+        } else if (
+          beData &&
+          spec.split('[')[0] === 'minecraft:flower_pot' &&
+          (String(beData.id ?? '').toLowerCase() === 'flowerpot' ||
+            beData.PlantBlock !== undefined ||
+            beData.item !== undefined)
+        ) {
+          let pottedId: string | null = null;
+          const plantBlock =
+            beData.PlantBlock && typeof beData.PlantBlock === 'object' && !Array.isArray(beData.PlantBlock)
+              ? (beData.PlantBlock as NbtCompound)
+              : null;
+          if (plantBlock && typeof plantBlock.name === 'string' && plantBlock.name.trim()) {
+            const rawPlantName = plantBlock.name.trim().toLowerCase();
+            const fullPlantName = rawPlantName.startsWith('minecraft:')
+              ? rawPlantName
+              : `minecraft:${rawPlantName}`;
+            const plantStates =
+              plantBlock.states && typeof plantBlock.states === 'object' && !Array.isArray(plantBlock.states)
+                ? (plantBlock.states as NbtCompound)
+                : {};
+            const plantVal =
+              typeof plantBlock.val === 'number' && Number.isFinite(plantBlock.val) ? plantBlock.val : 0;
+            const normalizedPlant = normalizeBedrockBlockId(fullPlantName, plantStates, plantVal);
+            pottedId =
+              getPottedBlockIdForPlant(normalizedPlant) ??
+              getPottedBlockIdForPlant(fullPlantName);
+          } else if (beData.item !== undefined && beData.item !== null) {
+            const LEGACY_POT_ITEM_IDS: Record<number, string> = {
+              6: 'minecraft:sapling',
+              31: 'minecraft:tallgrass',
+              32: 'minecraft:deadbush',
+              37: 'minecraft:yellow_flower',
+              38: 'minecraft:red_flower',
+              39: 'minecraft:brown_mushroom',
+              40: 'minecraft:red_mushroom',
+              81: 'minecraft:cactus',
+            };
+            let rawItemName = '';
+            if (typeof beData.item === 'string' && beData.item.trim()) {
+              rawItemName = beData.item.trim().toLowerCase();
+              if (!rawItemName.startsWith('minecraft:')) rawItemName = `minecraft:${rawItemName}`;
+            } else if (typeof beData.item === 'number' && LEGACY_POT_ITEM_IDS[beData.item]) {
+              rawItemName = LEGACY_POT_ITEM_IDS[beData.item];
+            }
+            if (rawItemName) {
+              const mData = Number(beData.mData ?? beData.data ?? 0);
+              const normalizedItem = normalizeBedrockBlockId(
+                rawItemName,
+                {},
+                Number.isFinite(mData) ? mData : 0,
+              );
+              pottedId =
+                getPottedBlockIdForPlant(normalizedItem) ??
+                getPottedBlockIdForPlant(rawItemName);
+            }
+          }
+          if (pottedId) {
+            spec = pottedId;
+          }
         }
 
         if (beData && spec.includes('chest')) {

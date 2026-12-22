@@ -2,6 +2,8 @@ import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } fro
 import * as THREE from 'three';
 import { X } from 'lucide-react';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
+import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import {
   BLOCK_MAP,
   buildBlockObject,
@@ -9,11 +11,11 @@ import {
   facingToBedOffset,
   facingToRotationY,
   getBlockConnectMap,
-  getInstancedCubeInfo,
+  getPottedBlockIdForPlant,
   isAxisRotatableId,
   isChestBlockId,
   isDoorBlockId,
-  isOpaqueFullCubeId,
+  isFlowerPotBlockId,
   isTrapdoorBlockId,
   parseBlockSpec,
   updateBlockConnectForKeys,
@@ -24,6 +26,12 @@ import {
   type BlockVertical,
   type BlockWallMount,
 } from '../lib/blocks';
+import {
+  BlockShapeCache,
+  MinecraftChunkMesher,
+  intersectGroundPlane,
+  raycastVoxelsDDA,
+} from '../lib/chunkMesher';
 import { subscribeRealTextureUpdates } from '../lib/mcRealTextures';
 import { makeBlockKey, parseBlockKey, type BlockEntry } from '../lib/scriptGenerator';
 import { createMinecraftEnvironment } from '../lib/environment';
@@ -60,6 +68,7 @@ interface BuilderViewportProps {
   onRotateBlock: (key: string) => void;
   onPasteAt: (x: number, y: number, z: number) => void;
   onInteractBlock?: (blockKey: string, undoPlacedKey?: string | null) => void;
+  onPotBlock?: (potKey: string) => void;
   onHoverCoordChange?: (coord: [number, number, number] | null) => void;
   cameraPresetRef?: MutableRefObject<((preset: CameraPreset) => void) | null>;
   showFps: boolean;
@@ -161,6 +170,7 @@ export const BuilderViewport = memo(function BuilderViewport({
   onRotateBlock,
   onPasteAt,
   onInteractBlock,
+  onPotBlock,
   onHoverCoordChange,
   cameraPresetRef,
   showFps,
@@ -257,6 +267,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     onRotateBlock,
     onPasteAt,
     onInteractBlock,
+    onPotBlock,
     onHoverCoordChange,
     showGrid,
     importedFloorMode,
@@ -284,6 +295,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     onRotateBlock,
     onPasteAt,
     onInteractBlock,
+    onPotBlock,
     onHoverCoordChange,
     showGrid,
     importedFloorMode,
@@ -362,7 +374,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.25, 420);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.05, 420);
     camera.position.set(11, 10, 12);
 
     // Panel-free outdoor sky-to-grass gradient environment: keeps metals reflective without white softbox glare blobs
@@ -420,15 +432,14 @@ export const BuilderViewport = memo(function BuilderViewport({
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = !isSoftwareGl;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 4;
+    controls.minDistance = 0.05;
     controls.maxDistance = 68;
     controls.minPolarAngle = 0;
     controls.maxPolarAngle = Math.PI - 0.01;
     controls.target.set(0, 1.5, 0);
     controls.update();
 
-    // Camera physics: swept-sphere collision against placed solid blocks & ground floor.
-    const CAM_RADIUS = 0.32;
+    // Camera physics: floor clamp in Edit Mode (free passage through walls for interior decorating) + solid boxes for Preview Mode.
     const CAM_MIN_Y = 0.32;
     const NON_SOLID_CAM_SHAPES = new Set([
       'cross',
@@ -551,147 +562,8 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
       return boxes;
     };
-    const pushOutOfBlocks = (pos: THREE.Vector3, blocks: Record<string, string>) => {
-      if (pos.y < CAM_MIN_Y) pos.y = CAM_MIN_Y;
-      for (let iter = 0; iter < 4; iter++) {
-        const boxes = collectExpandedBoxes(blocks, pos.x, pos.y, pos.z, pos.x, pos.y, pos.z, CAM_RADIUS);
-        let moved = false;
-        let bestPen = Infinity;
-        let bestAxis = 0;
-        let bestTarget = 0;
-        for (const b of boxes) {
-          if (
-            pos.x > b[0] && pos.x < b[3] &&
-            pos.y > b[1] && pos.y < b[4] &&
-            pos.z > b[2] && pos.z < b[5]
-          ) {
-            const dxMin = pos.x - b[0];
-            const dxMax = b[3] - pos.x;
-            const dyMin = pos.y - b[1];
-            const dyMax = b[4] - pos.y;
-            const dzMin = pos.z - b[2];
-            const dzMax = b[5] - pos.z;
-            const candidates: Array<[number, number, number]> = [
-              [dxMin, 0, b[0] - 0.001],
-              [dxMax, 0, b[3] + 0.001],
-              [dyMax, 1, b[4] + 0.001],
-              [dzMin, 2, b[2] - 0.001],
-              [dzMax, 2, b[5] + 0.001],
-            ];
-            if (b[1] >= CAM_MIN_Y) candidates.push([dyMin, 1, b[1] - 0.001]);
-            for (const [pen, axis, target] of candidates) {
-              if (pen < bestPen) {
-                bestPen = pen;
-                bestAxis = axis;
-                bestTarget = target;
-                moved = true;
-              }
-            }
-          }
-        }
-        if (!moved) break;
-        if (bestAxis === 0) pos.x = bestTarget;
-        else if (bestAxis === 1) pos.y = Math.max(CAM_MIN_Y, bestTarget);
-        else pos.z = bestTarget;
-      }
-      if (pos.y < CAM_MIN_Y) pos.y = CAM_MIN_Y;
-    };
-    const sweepBoxRay = (
-      ox: number, oy: number, oz: number,
-      dx: number, dy: number, dz: number,
-      b: CamBox,
-    ): { t: number; nx: number; ny: number; nz: number } | null => {
-      let tMin = 0;
-      let tMax = 1;
-      let nx = 0;
-      let ny = 0;
-      let nz = 0;
-      const checkAxis = (o: number, d: number, mn: number, mx: number, axis: 0 | 1 | 2): boolean => {
-        if (Math.abs(d) < 1e-8) {
-          return o >= mn && o <= mx;
-        }
-        let t1 = (mn - o) / d;
-        let t2 = (mx - o) / d;
-        let sign = -1;
-        if (t1 > t2) {
-          const tmp = t1;
-          t1 = t2;
-          t2 = tmp;
-          sign = 1;
-        }
-        if (t1 > tMin) {
-          tMin = t1;
-          nx = axis === 0 ? sign : 0;
-          ny = axis === 1 ? sign : 0;
-          nz = axis === 2 ? sign : 0;
-        }
-        if (t2 < tMax) tMax = t2;
-        return tMin <= tMax;
-      };
-      if (!checkAxis(ox, dx, b[0], b[3], 0)) return null;
-      if (!checkAxis(oy, dy, b[1], b[4], 1)) return null;
-      if (!checkAxis(oz, dz, b[2], b[5], 2)) return null;
-      if (tMin < 0 || tMin > 1 || (nx === 0 && ny === 0 && nz === 0)) return null;
-      return { t: tMin, nx, ny, nz };
-    };
-    const resolveCameraCollision = (prevPos: THREE.Vector3, curPos: THREE.Vector3, blocks: Record<string, string>) => {
-      if (curPos.y < CAM_MIN_Y) curPos.y = CAM_MIN_Y;
-      const rem = new THREE.Vector3().subVectors(curPos, prevPos);
-      if (rem.lengthSq() < 1e-9) {
-        pushOutOfBlocks(curPos, blocks);
-        return;
-      }
-      const pos = prevPos.clone();
-      pushOutOfBlocks(pos, blocks);
-      // After push-out, recompute remaining delta toward desired curPos.
-      rem.subVectors(curPos, pos);
-      const boxes = collectExpandedBoxes(
-        blocks,
-        Math.min(pos.x, curPos.x), Math.min(pos.y, curPos.y), Math.min(pos.z, curPos.z),
-        Math.max(pos.x, curPos.x), Math.max(pos.y, curPos.y), Math.max(pos.z, curPos.z),
-        CAM_RADIUS,
-      );
-      if (boxes.length === 0) {
-        if (curPos.y < CAM_MIN_Y) curPos.y = CAM_MIN_Y;
-        return;
-      }
-      for (let iter = 0; iter < 3; iter++) {
-        if (rem.lengthSq() < 1e-8) break;
-        let bestT = 2;
-        let hitNx = 0;
-        let hitNy = 0;
-        let hitNz = 0;
-        for (const b of boxes) {
-          const hit = sweepBoxRay(pos.x, pos.y, pos.z, rem.x, rem.y, rem.z, b);
-          if (hit && hit.t < bestT) {
-            bestT = hit.t;
-            hitNx = hit.nx;
-            hitNy = hit.ny;
-            hitNz = hit.nz;
-          }
-        }
-        if (bestT > 1) {
-          pos.add(rem);
-          break;
-        }
-        const safeT = Math.max(0, bestT - 0.002);
-        pos.addScaledVector(rem, safeT);
-        pos.x += hitNx * 0.001;
-        pos.y += hitNy * 0.001;
-        pos.z += hitNz * 0.001;
-        const left = 1 - safeT;
-        rem.multiplyScalar(left);
-        const dot = rem.x * hitNx + rem.y * hitNy + rem.z * hitNz;
-        if (dot < 0) {
-          rem.x -= hitNx * dot;
-          rem.y -= hitNy * dot;
-          rem.z -= hitNz * dot;
-        }
-      }
-      pushOutOfBlocks(pos, blocks);
-      curPos.copy(pos);
-    };
-    const prevCamPos = camera.position.clone();
+    let prevCamDist = camera.position.distanceTo(controls.target);
+    const _glideForward = new THREE.Vector3();
 
     const groundSize = GRID_HALF * 2;
     const sunDirNorm = keyLight.position.clone().normalize();
@@ -701,7 +573,6 @@ export const BuilderViewport = memo(function BuilderViewport({
       fogFar,
       isMobile: isMobileOrTablet,
     });
-    const groundPlate = mcEnv.groundPlate;
     scene.add(mcEnv.group);
 
     const envStartTime = performance.now();
@@ -733,15 +604,30 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
       return false;
     };
+    let lastSunOccX = Infinity;
+    let lastSunOccY = Infinity;
+    let lastSunOccZ = Infinity;
+    let lastSunOccBlocks: Record<string, string> | null = null;
+    let cachedSunOccluded = false;
     const updateDynamicAtmosphere = (nowMs: number) => {
       const elapsedSec = (nowMs - envStartTime) * 0.001;
-      const occluded = isSunOccludedFrom(
-        camera.position.x,
-        camera.position.y,
-        camera.position.z,
-        propsRef.current.blocks,
-      );
-      const flare = mcEnv.update(elapsedSec, camera, occluded);
+      const curBlocks = propsRef.current.blocks;
+      const cx = camera.position.x;
+      const cy = camera.position.y;
+      const cz = camera.position.z;
+      if (
+        curBlocks !== lastSunOccBlocks ||
+        Math.abs(cx - lastSunOccX) > 0.35 ||
+        Math.abs(cy - lastSunOccY) > 0.35 ||
+        Math.abs(cz - lastSunOccZ) > 0.35
+      ) {
+        lastSunOccX = cx;
+        lastSunOccY = cy;
+        lastSunOccZ = cz;
+        lastSunOccBlocks = curBlocks;
+        cachedSunOccluded = isSunOccludedFrom(cx, cy, cz, curBlocks);
+      }
+      const flare = mcEnv.update(elapsedSec, camera, cachedSunOccluded);
       // Subtle dynamic lighting warmth/adaptation when glancing toward the sunlit horizon
       renderer.toneMappingExposure = baseExposure + flare * 0.045;
     };
@@ -859,158 +745,41 @@ export const BuilderViewport = memo(function BuilderViewport({
     originZ.position.set(-0.5, 0.022, 0.05);
     scene.add(originZ);
 
-    const blocksGroup = new THREE.Group();
-    scene.add(blocksGroup);
-    const instancedGroup = new THREE.Group();
-    scene.add(instancedGroup);
-    const instancedMeshes: THREE.InstancedMesh[] = [];
-    const objectByKey = new Map<string, THREE.Object3D>();
-    const raycastTargets: THREE.Object3D[] = [];
-    const opaqueIdCache = new Map<string, boolean>();
-    const _instMatrix = new THREE.Matrix4();
-    const _instPos = new THREE.Vector3();
-    const _instOne = new THREE.Vector3(1, 1, 1);
-    const _instWorldMat = new THREE.Matrix4();
-    const _instNormalMat = new THREE.Matrix3();
-
-    function isOpaqueCubeCached(rawId: string | undefined): boolean {
+    const castsShadowId = (rawId: string | undefined): boolean => {
       if (!rawId) return false;
-      let cached = opaqueIdCache.get(rawId);
-      if (cached === undefined) {
-        cached = isOpaqueFullCubeId(rawId);
-        opaqueIdCache.set(rawId, cached);
-      }
-      return cached;
-    }
+      const spec = parseBlockSpec(rawId);
+      const shape = BLOCK_MAP.get(spec.baseId)?.shape ?? 'cube';
+      return (
+        shape !== 'redstone_wire' &&
+        shape !== 'carpet' &&
+        shape !== 'rail' &&
+        shape !== 'cross' &&
+        shape !== 'torch' &&
+        shape !== 'button' &&
+        shape !== 'pressure_plate' &&
+        shape !== 'ladder' &&
+        shape !== 'flower_pot'
+      );
+    };
 
-    function isCubeOccluded(targetBlocks: Record<string, string>, x: number, y: number, z: number): boolean {
-      if (!isOpaqueCubeCached(targetBlocks[`${x + 1},${y},${z}`])) return false;
-      if (!isOpaqueCubeCached(targetBlocks[`${x - 1},${y},${z}`])) return false;
-      if (!isOpaqueCubeCached(targetBlocks[`${x},${y + 1},${z}`])) return false;
-      if (y > 0 && !isOpaqueCubeCached(targetBlocks[`${x},${y - 1},${z}`])) return false;
-      if (!isOpaqueCubeCached(targetBlocks[`${x},${y},${z + 1}`])) return false;
-      if (!isOpaqueCubeCached(targetBlocks[`${x},${y},${z - 1}`])) return false;
-      return true;
-    }
+    const chunkMesher = new MinecraftChunkMesher({
+      maxAniso,
+      isSoftwareGl,
+      castsShadow: castsShadowId,
+    });
+    scene.add(chunkMesher.root);
 
-    function getHitBlockInfo(hit: THREE.Intersection): {
-      x: number;
-      y: number;
-      z: number;
-      blockKey: string;
-      isTall?: boolean;
-    } | null {
-      const ud = hit.object.userData as {
-        isInstancedBatch?: boolean;
-        instanceKeys?: string[];
-        x?: number;
-        y?: number;
-        z?: number;
-        blockKey?: string;
-        isTall?: boolean;
-      };
-      if (ud.isInstancedBatch) {
-        if (hit.instanceId === undefined || !ud.instanceKeys) return null;
-        const blockKey = ud.instanceKeys[hit.instanceId];
-        if (!blockKey) return null;
-        const [x, y, z] = parseBlockKey(blockKey);
-        return { x, y, z, blockKey, isTall: false };
-      }
-      if (!ud.blockKey) return null;
-      return {
-        x: ud.x ?? 0,
-        y: ud.y ?? 0,
-        z: ud.z ?? 0,
-        blockKey: ud.blockKey,
-        isTall: ud.isTall,
-      };
-    }
-
-    function getHitWorldNormal(hit: THREE.Intersection, out: THREE.Vector3): THREE.Vector3 {
-      if (!hit.face) return out.set(0, 1, 0);
-      const ud = hit.object.userData as { isInstancedBatch?: boolean };
-      if (ud.isInstancedBatch && hit.instanceId !== undefined && hit.object instanceof THREE.InstancedMesh) {
-        hit.object.getMatrixAt(hit.instanceId, _instMatrix);
-        _instWorldMat.multiplyMatrices(hit.object.matrixWorld, _instMatrix);
-        _instNormalMat.getNormalMatrix(_instWorldMat);
-        return out.copy(hit.face.normal).applyMatrix3(_instNormalMat).normalize().round();
-      }
-      _normalMatrix.getNormalMatrix(hit.object.matrixWorld);
-      return out.copy(hit.face.normal).applyMatrix3(_normalMatrix).normalize().round();
-    }
-
-    function clearInstancedCubes() {
-      for (const inst of instancedMeshes) {
-        instancedGroup.remove(inst);
-        inst.dispose();
-      }
-      instancedMeshes.length = 0;
-    }
-
-    function rebuildInstancedCubes(targetBlocks: Record<string, string>) {
-      clearInstancedCubes();
-      const groups = new Map<string, Array<{ key: string; x: number; y: number; z: number }>>();
-      for (const key in targetBlocks) {
-        const rawId = targetBlocks[key];
-        if (!isOpaqueCubeCached(rawId)) continue;
-        const [x, y, z] = parseBlockKey(key);
-        if (isCubeOccluded(targetBlocks, x, y, z)) continue;
-        let bucket = groups.get(rawId);
-        if (!bucket) {
-          bucket = [];
-          groups.set(rawId, bucket);
-        }
-        bucket.push({ key, x, y, z });
-      }
-      for (const [rawId, list] of groups.entries()) {
-        const info = getInstancedCubeInfo(rawId, maxAniso);
-        if (!info || list.length === 0) continue;
-        const inst = new THREE.InstancedMesh(info.geometry, info.material, list.length);
-        const instanceKeys: string[] = new Array(list.length);
-        for (let i = 0; i < list.length; i++) {
-          const entry = list[i];
-          instanceKeys[i] = entry.key;
-          _instPos.set(entry.x, entry.y + 0.5, entry.z);
-          _instMatrix.compose(_instPos, info.quaternion, _instOne);
-          inst.setMatrixAt(i, _instMatrix);
-        }
-        inst.instanceMatrix.needsUpdate = true;
-        inst.castShadow = !isSoftwareGl;
-        inst.receiveShadow = !isSoftwareGl;
-        inst.frustumCulled = true;
-        inst.computeBoundingSphere();
-        inst.userData = {
-          isInstancedBatch: true,
-          isProxy: true,
-          instanceKeys,
-        };
-        instancedGroup.add(inst);
-        instancedMeshes.push(inst);
-      }
-      instancedGroup.updateMatrixWorld(true);
-    }
-
-    function rebuildRaycastList() {
-      raycastTargets.length = 0;
-      for (const inst of instancedMeshes) {
-        raycastTargets.push(inst);
-      }
-      for (const obj of objectByKey.values()) {
-        if (obj.userData.isProxy) {
-          raycastTargets.push(obj);
-        } else {
-          for (const child of obj.children) {
-            if (child.userData.isProxy) raycastTargets.push(child);
-          }
-        }
-      }
-      raycastTargets.push(groundPlate);
-    }
+    const shapeCache = new BlockShapeCache();
 
     const selectionGroup = new THREE.Group();
     scene.add(selectionGroup);
-    const selectEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.04, 1.04, 1.04));
-    const selectLineMat = new THREE.LineBasicMaterial({ color: '#f59e0b' });
+    const selectLineMat = new THREE.LineBasicMaterial({
+      color: '#f59e0b',
+      transparent: true,
+      opacity: 0.82,
+      depthTest: false,
+      depthWrite: false,
+    });
 
     const dragSelectGroup = new THREE.Group();
     dragSelectGroup.visible = false;
@@ -1097,20 +866,58 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
     }
 
-    // 1-block wireframe indicator cube + small directional front marker for rotatable blocks
+    const cubeLine2Geo = shapeCache.getShape('minecraft:stone').line2Geo;
+
+    // 1-block crisp Minecraft-style wireframe indicator (2px screen-space LineSegments2) + subtle orientation helpers
     const indicatorGroup = new THREE.Group();
     indicatorGroup.visible = false;
-    const indicatorEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.03, 1.03, 1.03));
-    const indicatorLineMat = new THREE.LineBasicMaterial({ color: '#0284c7' });
-    const indicatorWire = new THREE.LineSegments(indicatorEdgesGeo, indicatorLineMat);
-    const indicatorFillGeo = new THREE.BoxGeometry(1.005, 1.005, 1.005);
+    const indicatorEdgesGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.01, 1.01, 1.01));
+    const indicatorLineMat = new LineMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.82,
+      linewidth: 2.0,
+      resolution: new THREE.Vector2(width, height),
+      depthTest: true,
+      depthWrite: false,
+    });
+    const indicatorWireOccludedMat = new LineMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.35,
+      linewidth: 1.8,
+      resolution: new THREE.Vector2(width, height),
+      depthTest: false,
+      depthWrite: false,
+    });
+    const indicatorWire = new LineSegments2(cubeLine2Geo, indicatorLineMat);
+    indicatorWire.renderOrder = 10;
+    const indicatorWireOccluded = new LineSegments2(cubeLine2Geo, indicatorWireOccludedMat);
+    indicatorWireOccluded.renderOrder = 9;
+    const bedHeadLineMat = new THREE.LineBasicMaterial({
+      color: '#0284c7',
+      transparent: true,
+      opacity: 0.65,
+      depthTest: false,
+      depthWrite: false,
+    });
+    const indicatorFillGeo = new THREE.BoxGeometry(1.002, 1.002, 1.002);
     const indicatorFillMat = new THREE.MeshBasicMaterial({
+      color: '#38bdf8',
+      transparent: true,
+      opacity: 0.06,
+      depthWrite: false,
+    });
+    const indicatorFill = new THREE.Mesh(indicatorFillGeo, indicatorFillMat);
+    const indicatorShapeFillMat = new THREE.MeshBasicMaterial({
       color: '#38bdf8',
       transparent: true,
       opacity: 0.2,
       depthWrite: false,
+      side: THREE.DoubleSide,
     });
-    const indicatorFill = new THREE.Mesh(indicatorFillGeo, indicatorFillMat);
+    const indicatorShapeFill = new THREE.Mesh(indicatorFillGeo as THREE.BufferGeometry, indicatorShapeFillMat);
+    indicatorShapeFill.visible = false;
 
     const arrowGeo = new THREE.ConeGeometry(0.14, 0.28, 4);
     arrowGeo.rotateX(-Math.PI / 2);
@@ -1136,7 +943,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     // Translucent 2-block bed head cell preview inside indicatorGroup
     const bedHeadPreviewGroup = new THREE.Group();
     bedHeadPreviewGroup.visible = false;
-    const bedHeadWire = new THREE.LineSegments(indicatorEdgesGeo, indicatorLineMat);
+    const bedHeadWire = new THREE.LineSegments(indicatorEdgesGeo, bedHeadLineMat);
     const bedHeadFill = new THREE.Mesh(indicatorFillGeo, indicatorFillMat);
     const bedHeadPillowGeo = new THREE.BoxGeometry(0.84, 0.14, 0.30);
     const bedHeadPillowMat = new THREE.MeshBasicMaterial({
@@ -1160,7 +967,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     const attachFace = new THREE.Mesh(attachFaceGeo, attachFaceMat);
     attachFace.visible = false;
 
-    indicatorGroup.add(indicatorWire, indicatorFill, attachFace, facingArrow, stairPreviewGroup, bedHeadPreviewGroup);
+    indicatorGroup.add(indicatorWireOccluded, indicatorWire, indicatorFill, indicatorShapeFill, attachFace, facingArrow, stairPreviewGroup, bedHeadPreviewGroup);
     scene.add(indicatorGroup);
 
     const dropGuideGeo = new THREE.BufferGeometry().setFromPoints([
@@ -1176,15 +983,32 @@ export const BuilderViewport = memo(function BuilderViewport({
     dropGuide.visible = false;
     scene.add(dropGuide);
 
-    // Subtle Minecraft-style dark wireframe highlight for interactive blocks in Preview mode
-    const previewOutlineUnitGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 1.02, 1.02));
-    const previewOutlineTallGeo = new THREE.EdgesGeometry(new THREE.BoxGeometry(1.02, 2.02, 1.02));
-    const previewOutlineMat = new THREE.LineBasicMaterial({ color: '#0f172a', transparent: true, opacity: 0.78 });
-    const previewOutlineUnit = new THREE.LineSegments(previewOutlineUnitGeo, previewOutlineMat);
-    previewOutlineUnit.visible = false;
-    const previewOutlineTall = new THREE.LineSegments(previewOutlineTallGeo, previewOutlineMat);
-    previewOutlineTall.visible = false;
-    scene.add(previewOutlineUnit, previewOutlineTall);
+    // Authentic Minecraft crisp 2px white block selection outline (with see-through occluded pass) for interactive blocks in Preview mode
+    const previewOutlineMat = new LineMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.84,
+      linewidth: 2.0,
+      resolution: new THREE.Vector2(width, height),
+      depthTest: true,
+      depthWrite: false,
+    });
+    const previewOutlineOccludedMat = new LineMaterial({
+      color: 0xffffff,
+      transparent: true,
+      opacity: 0.36,
+      linewidth: 1.8,
+      resolution: new THREE.Vector2(width, height),
+      depthTest: false,
+      depthWrite: false,
+    });
+    const previewOutline = new LineSegments2(cubeLine2Geo, previewOutlineMat);
+    previewOutline.renderOrder = 10;
+    previewOutline.visible = false;
+    const previewOutlineOccluded = new LineSegments2(cubeLine2Geo, previewOutlineOccludedMat);
+    previewOutlineOccluded.renderOrder = 9;
+    previewOutlineOccluded.visible = false;
+    scene.add(previewOutlineOccluded, previewOutline);
 
     // First-person Minecraft right arm rendered on an independent depth-cleared overlay pass
     const handController = createFirstPersonHand(width / height);
@@ -1242,6 +1066,16 @@ export const BuilderViewport = memo(function BuilderViewport({
     previewRaycaster.far = INTERACT_REACH;
 
     const isInteractableBlockId = (rawId: string | undefined): boolean => {
+      if (!rawId) return false;
+      return (
+        isDoorBlockId(rawId) ||
+        isTrapdoorBlockId(rawId) ||
+        isChestBlockId(rawId) ||
+        isFlowerPotBlockId(rawId)
+      );
+    };
+
+    const isPreviewInteractableBlockId = (rawId: string | undefined): boolean => {
       if (!rawId) return false;
       return isDoorBlockId(rawId) || isTrapdoorBlockId(rawId) || isChestBlockId(rawId);
     };
@@ -1380,18 +1214,30 @@ export const BuilderViewport = memo(function BuilderViewport({
       if (!previewActive) return;
       const curBlocks = propsRef.current.blocks;
       previewRaycaster.setFromCamera(centerNdc, camera);
-      const hits = previewRaycaster.intersectObjects(raycastTargets, false);
-      const hit = hits.find((h) => h.object !== groundPlate);
+      const hit = raycastVoxelsDDA(
+        previewRaycaster.ray.origin,
+        previewRaycaster.ray.direction,
+        INTERACT_REACH,
+        curBlocks,
+        -GRID_HALF,
+        GRID_HALF - 1,
+        0,
+        MAX_HEIGHT,
+        -GRID_HALF,
+        GRID_HALF - 1,
+        shapeCache,
+        connectCache,
+      );
       let nextKey: string | null = null;
       let nextPrompt = '';
 
       if (hit) {
-        const info = getHitBlockInfo(hit);
-        if (info) {
-          const rawId = curBlocks[info.blockKey];
-          if (isInteractableBlockId(rawId) && rawId) {
-            nextKey = info.blockKey;
-            nextPrompt = getInteractPromptLabel(rawId);
+        const rawId = curBlocks[hit.blockKey];
+        if (isPreviewInteractableBlockId(rawId) && rawId) {
+          const label = getInteractPromptLabel(rawId);
+          if (label) {
+            nextKey = hit.blockKey;
+            nextPrompt = label;
           }
         }
       }
@@ -1400,19 +1246,21 @@ export const BuilderViewport = memo(function BuilderViewport({
       if (nextKey) {
         const [bx, by, bz] = parseBlockKey(nextKey);
         const rawId = curBlocks[nextKey];
-        const isTall = Boolean(rawId && isDoorBlockId(rawId));
-        if (isTall) {
-          previewOutlineTall.position.set(bx, by + 1, bz);
-          previewOutlineTall.visible = true;
-          previewOutlineUnit.visible = false;
+        if (rawId) {
+          const shape = shapeCache.getShape(rawId, connectCache.get(nextKey));
+          previewOutline.geometry = shape.line2Geo;
+          previewOutlineOccluded.geometry = shape.line2Geo;
         } else {
-          previewOutlineUnit.position.set(bx, by + 0.5, bz);
-          previewOutlineUnit.visible = true;
-          previewOutlineTall.visible = false;
+          previewOutline.geometry = cubeLine2Geo;
+          previewOutlineOccluded.geometry = cubeLine2Geo;
         }
+        previewOutline.position.set(bx, by + 0.5, bz);
+        previewOutlineOccluded.position.set(bx, by + 0.5, bz);
+        previewOutline.visible = true;
+        previewOutlineOccluded.visible = true;
       } else {
-        previewOutlineUnit.visible = false;
-        previewOutlineTall.visible = false;
+        previewOutline.visible = false;
+        previewOutlineOccluded.visible = false;
       }
 
       if (nextPrompt !== previewPromptText) {
@@ -1433,7 +1281,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       updatePreviewRaycast();
       if (!previewTargetKey) return;
       const rawId = propsRef.current.blocks[previewTargetKey];
-      if (!isInteractableBlockId(rawId)) return;
+      if (!isPreviewInteractableBlockId(rawId)) return;
       if (rawId && isChestBlockId(rawId)) {
         if (document.pointerLockElement === renderer.domElement) {
           document.exitPointerLock?.();
@@ -1778,8 +1626,8 @@ export const BuilderViewport = memo(function BuilderViewport({
       } else {
         cancelAnimationFrame(previewRafId);
         window.clearTimeout(previewTimeoutId);
-        previewOutlineUnit.visible = false;
-        previewOutlineTall.visible = false;
+        previewOutline.visible = false;
+        previewOutlineOccluded.visible = false;
         previewTargetKey = null;
         previewPromptText = '';
         if (document.pointerLockElement === renderer.domElement) {
@@ -1796,7 +1644,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         controls.target.copy(savedEditorTarget);
         controls.enabled = true;
         controls.update();
-        prevCamPos.copy(camera.position);
+        prevCamDist = camera.position.distanceTo(controls.target);
 
         selectionGroup.visible = true;
         gridGroup.visible = propsRef.current.showGrid;
@@ -1879,16 +1727,20 @@ export const BuilderViewport = memo(function BuilderViewport({
 
         const wasTransitioning = camTransition !== null;
         const didChange = controls.update();
-        if (hasSyncedOnce) {
-          if (wasTransitioning) {
-            pushOutOfBlocks(camera.position, propsRef.current.blocks);
-          } else {
-            resolveCameraCollision(prevCamPos, camera.position, propsRef.current.blocks);
-          }
-        } else if (camera.position.y < CAM_MIN_Y) {
+        if (camera.position.y < CAM_MIN_Y) {
           camera.position.y = CAM_MIN_Y;
         }
-        prevCamPos.copy(camera.position);
+        const curCamDist = camera.position.distanceTo(controls.target);
+        if (!wasTransitioning && curCamDist < 2.5 && curCamDist < prevCamDist - 0.005) {
+          // Keep touch pinch-zoom gliding forward into rooms instead of slowing to a stop at controls.target
+          const push = prevCamDist - curCamDist;
+          camera.getWorldDirection(_glideForward).normalize();
+          controls.target.addScaledVector(_glideForward, push);
+          if (controls.target.y < 0) controls.target.y = 0;
+          prevCamDist = camera.position.distanceTo(controls.target);
+        } else {
+          prevCamDist = curCamDist;
+        }
         if ((didChange || !document.hidden) && !isSoftwareGl) {
           renderDirty = true;
         }
@@ -1927,77 +1779,17 @@ export const BuilderViewport = memo(function BuilderViewport({
     let prevBlocksSnapshot: Record<string, string> = {};
     let hasSyncedOnce = false;
 
-    const addRaycastEntries = (obj: THREE.Object3D) => {
-      if (obj.userData.isProxy) {
-        raycastTargets.push(obj);
-        return;
-      }
-      for (const child of obj.children) {
-        if (child.userData.isProxy) raycastTargets.push(child);
-      }
-    };
-
-    const removeRaycastEntries = (obj: THREE.Object3D) => {
-      const toRemove = new Set<THREE.Object3D>();
-      if (obj.userData.isProxy) toRemove.add(obj);
-      else {
-        for (const child of obj.children) {
-          if (child.userData.isProxy) toRemove.add(child);
-        }
-      }
-      if (toRemove.size === 0) return;
-      for (let i = raycastTargets.length - 1; i >= 0; i--) {
-        if (toRemove.has(raycastTargets[i])) raycastTargets.splice(i, 1);
-      }
-    };
-
-    const castsShadowId = (rawId: string | undefined): boolean => {
-      if (!rawId) return false;
-      const spec = parseBlockSpec(rawId);
-      const shape = BLOCK_MAP.get(spec.baseId)?.shape ?? 'cube';
-      return (
-        shape !== 'redstone_wire' &&
-        shape !== 'carpet' &&
-        shape !== 'rail' &&
-        shape !== 'cross' &&
-        shape !== 'torch' &&
-        shape !== 'button' &&
-        shape !== 'pressure_plate' &&
-        shape !== 'ladder'
-      );
-    };
-
     function syncBlocks() {
       const targetBlocks = propsRef.current.blocks;
       let changed = false;
       let shadowChanged = false;
-      let cubesDirty = false;
 
       if (!hasSyncedOnce) {
         hasSyncedOnce = true;
         connectCache = getBlockConnectMap(targetBlocks);
-        let hasAnyCube = false;
-        for (const [key, rawId] of Object.entries(targetBlocks)) {
-          if (isOpaqueCubeCached(rawId)) {
-            hasAnyCube = true;
-            changed = true;
-            shadowChanged = true;
-            continue;
-          }
-          const connect = connectCache.get(key);
-          const [x, y, z] = parseBlockKey(key);
-          const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
-          blocksGroup.add(obj);
-          obj.updateMatrixWorld(true);
-          objectByKey.set(key, obj);
-          changed = true;
-          if (castsShadowId(rawId)) shadowChanged = true;
-        }
-        if (hasAnyCube) {
-          rebuildInstancedCubes(targetBlocks);
-        }
+        shadowChanged = chunkMesher.rebuildAll(targetBlocks, connectCache);
         prevBlocksSnapshot = targetBlocks;
-        rebuildRaycastList();
+        changed = true;
         if (shadowChanged) renderer.shadowMap.needsUpdate = true;
         requestRender();
         return;
@@ -2005,19 +1797,19 @@ export const BuilderViewport = memo(function BuilderViewport({
 
       if (targetBlocks === prevBlocksSnapshot) return;
 
-      // Diff only changed keys (O(N) cheap reference/string check)
+      // Diff changed keys (fast O(N) string reference check)
       const changedKeys: string[] = [];
       for (const key in prevBlocksSnapshot) {
         if (prevBlocksSnapshot[key] !== targetBlocks[key]) {
           changedKeys.push(key);
-          if (changedKeys.length > 24) break;
+          if (changedKeys.length > 64) break;
         }
       }
-      if (changedKeys.length <= 24) {
+      if (changedKeys.length <= 64) {
         for (const key in targetBlocks) {
           if (!(key in prevBlocksSnapshot)) {
             changedKeys.push(key);
-            if (changedKeys.length > 24) break;
+            if (changedKeys.length > 64) break;
           }
         }
       }
@@ -2025,19 +1817,14 @@ export const BuilderViewport = memo(function BuilderViewport({
       const oldSnapshot = prevBlocksSnapshot;
       prevBlocksSnapshot = targetBlocks;
 
-      if (changedKeys.length > 0 && changedKeys.length <= 24) {
-        // Fast O(1) path for normal building: expand ±1 in X,Y,Z only
+      if (changedKeys.length > 0 && changedKeys.length <= 64) {
+        // Fast O(1) incremental chunk rebuild: only rebuilds affected 16×16×16 chunk(s)
         const affected = new Set<string>();
         let hasChestChange = false;
         for (const k of changedKeys) {
           affected.add(k);
           const prevId = oldSnapshot[k];
           const nextId = targetBlocks[k];
-          if (isOpaqueCubeCached(prevId) || isOpaqueCubeCached(nextId)) {
-            cubesDirty = true;
-            shadowChanged = true;
-            changed = true;
-          }
           if ((prevId && isChestBlockId(prevId)) || (nextId && isChestBlockId(nextId))) {
             hasChestChange = true;
           }
@@ -2059,91 +1846,22 @@ export const BuilderViewport = memo(function BuilderViewport({
         }
 
         updateBlockConnectForKeys(targetBlocks, affected, connectCache);
-
-        for (const key of affected) {
-          const rawId = targetBlocks[key];
-          const existing = objectByKey.get(key);
-          if (!rawId || isOpaqueCubeCached(rawId)) {
-            if (existing) {
-              if (castsShadowId(existing.userData.blockId as string | undefined)) shadowChanged = true;
-              blocksGroup.remove(existing);
-              removeRaycastEntries(existing);
-              objectByKey.delete(key);
-              changed = true;
-            }
-            continue;
-          }
-          const connect = connectCache.get(key);
-          const connectKey = connect ? connect.key : 'none|straight|0000|1';
-          if (existing && existing.userData.blockId === rawId && existing.userData.connectKey === connectKey) {
-            continue;
-          }
-          if (existing) {
-            if (castsShadowId(existing.userData.blockId as string | undefined)) shadowChanged = true;
-            blocksGroup.remove(existing);
-            removeRaycastEntries(existing);
-            objectByKey.delete(key);
-          }
-          const [x, y, z] = parseBlockKey(key);
-          const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
-          blocksGroup.add(obj);
-          obj.updateMatrixWorld(true);
-          addRaycastEntries(obj);
-          objectByKey.set(key, obj);
-          if (castsShadowId(rawId)) shadowChanged = true;
-          changed = true;
-        }
-      } else if (changedKeys.length > 24) {
+        shadowChanged = chunkMesher.updateKeys(affected, targetBlocks, connectCache);
+        changed = true;
+      } else if (changedKeys.length > 64) {
         // Bulk path (project load, large paste, big undo/redo)
         connectCache = getBlockConnectMap(targetBlocks);
-        cubesDirty = true;
-        for (const [key, obj] of objectByKey.entries()) {
-          const nextId = targetBlocks[key];
-          if (!nextId || isOpaqueCubeCached(nextId)) {
-            blocksGroup.remove(obj);
-            objectByKey.delete(key);
-            changed = true;
-            shadowChanged = true;
-          }
-        }
-        for (const [key, rawId] of Object.entries(targetBlocks)) {
-          if (isOpaqueCubeCached(rawId)) {
-            changed = true;
-            shadowChanged = true;
-            continue;
-          }
-          const connect = connectCache.get(key);
-          const connectKey = connect ? connect.key : 'none|straight|0000|1';
-          const existing = objectByKey.get(key);
-          if (existing) {
-            if (existing.userData.blockId === rawId && existing.userData.connectKey === connectKey) continue;
-            blocksGroup.remove(existing);
-            objectByKey.delete(key);
-          }
-          const [x, y, z] = parseBlockKey(key);
-          const obj = buildBlockObject(rawId, key, x, y, z, maxAniso, !isSoftwareGl, connect ?? 'none');
-          blocksGroup.add(obj);
-          obj.updateMatrixWorld(true);
-          objectByKey.set(key, obj);
-          changed = true;
-          shadowChanged = true;
-        }
+        shadowChanged = chunkMesher.rebuildAll(targetBlocks, connectCache);
+        changed = true;
       }
 
-      if (cubesDirty) {
-        rebuildInstancedCubes(targetBlocks);
-        rebuildRaycastList();
-      } else if (changedKeys.length > 24 && changed) {
-        rebuildRaycastList();
-      }
-
-      if (raycastTargets.length === 0) {
-        rebuildRaycastList();
-      }
       if (shadowChanged) {
         renderer.shadowMap.needsUpdate = true;
       }
       if (changed) {
+        if (propsRef.current.selectedKeys.length > 0) {
+          syncSelection();
+        }
         refreshHoverAfterSync?.();
         requestRender();
       }
@@ -2160,17 +1878,11 @@ export const BuilderViewport = memo(function BuilderViewport({
         const rawId = propsRef.current.blocks[key];
         if (!rawId) continue;
         const [x, y, z] = parseBlockKey(key);
-        const wire = new THREE.LineSegments(selectEdgesGeo, selectLineMat);
+        const shape = shapeCache.getShape(rawId, connectCache.get(key));
+        const wire = new THREE.LineSegments(shape.outlineGeo, selectLineMat);
         wire.position.set(x, y + 0.5, z);
+        wire.renderOrder = 10;
         selectionGroup.add(wire);
-
-        const spec = parseBlockSpec(rawId);
-        if (BLOCK_MAP.get(spec.baseId)?.shape === 'bed') {
-          const [dx, dz] = facingToBedOffset(spec.facing);
-          const headWire = new THREE.LineSegments(selectEdgesGeo, selectLineMat);
-          headWire.position.set(x + dx, y + 0.5, z + dz);
-          selectionGroup.add(headWire);
-        }
       }
       requestRender();
     }
@@ -2442,41 +2154,49 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
 
       if (m === 'interact') {
-        indicatorLineMat.color.set('#38bdf8');
-        indicatorFillMat.color.set('#bae6fd');
-        indicatorFillMat.opacity = 0.14;
+        indicatorLineMat.color.setHex(0xffffff);
+        indicatorLineMat.opacity = 0.82;
+        indicatorFillMat.color.set('#ffffff');
+        indicatorFillMat.opacity = 0;
         dropGuideMat.color.set('#38bdf8');
       } else if (m === 'delete') {
-        indicatorLineMat.color.set('#e11d48');
+        indicatorLineMat.color.set('#dc2626');
+        indicatorLineMat.opacity = 0.85;
         indicatorFillMat.color.set('#fb7185');
-        indicatorFillMat.opacity = 0.28;
+        indicatorFillMat.opacity = 0.12;
         dropGuideMat.color.set('#e11d48');
       } else if (m === 'replace') {
-        indicatorLineMat.color.set('#0891b2');
+        indicatorLineMat.color.set('#0284c7');
+        indicatorLineMat.opacity = 0.82;
         indicatorFillMat.color.set('#22d3ee');
-        indicatorFillMat.opacity = isStair ? 0.1 : 0.24;
+        indicatorFillMat.opacity = isStair ? 0.04 : 0.07;
         arrowMat.color.set('#06b6d4');
         dropGuideMat.color.set('#06b6d4');
       } else if (m === 'select') {
         indicatorLineMat.color.set('#d97706');
+        indicatorLineMat.opacity = 0.85;
         indicatorFillMat.color.set('#fbbf24');
-        indicatorFillMat.opacity = 0.25;
+        indicatorFillMat.opacity = 0.09;
         dropGuideMat.color.set('#d97706');
       } else if (m === 'paste') {
         indicatorLineMat.color.set('#059669');
+        indicatorLineMat.opacity = 0.82;
         indicatorFillMat.color.set('#34d399');
-        indicatorFillMat.opacity = 0.22;
+        indicatorFillMat.opacity = 0.08;
         dropGuideMat.color.set('#059669');
       } else if (m === 'rotate') {
         indicatorLineMat.color.set('#9333ea');
+        indicatorLineMat.opacity = 0.82;
         indicatorFillMat.color.set('#c084fc');
-        indicatorFillMat.opacity = 0.28;
+        indicatorFillMat.opacity = 0.09;
         dropGuideMat.color.set('#9333ea');
       } else {
         const highlightTop = isStair && curHalf === 'top';
-        indicatorLineMat.color.set(highlightTop ? '#d97706' : '#0284c7');
+        indicatorLineMat.color.set(highlightTop ? '#d97706' : '#ffffff');
+        indicatorLineMat.opacity = highlightTop ? 0.82 : 0.78;
         indicatorFillMat.color.set(highlightTop ? '#fbbf24' : '#38bdf8');
-        indicatorFillMat.opacity = isStair ? 0.08 : 0.2;
+        indicatorFillMat.opacity = isStair ? 0.02 : 0.05;
+        bedHeadLineMat.color.set(highlightTop ? '#d97706' : '#0284c7');
         arrowMat.color.set(highlightTop ? '#d97706' : '#0284c7');
         dropGuideMat.color.set(highlightTop ? '#d97706' : '#0284c7');
       }
@@ -2530,44 +2250,62 @@ export const BuilderViewport = memo(function BuilderViewport({
       _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
 
       raycaster.setFromCamera(_pointerNdc, camera);
-      const hits = raycaster.intersectObjects(raycastTargets, false);
-      if (hits.length === 0) return null;
-
-      const hit = hits[0];
+      const voxelHit = raycastVoxelsDDA(
+        raycaster.ray.origin,
+        raycaster.ray.direction,
+        420,
+        propsRef.current.blocks,
+        -GRID_HALF,
+        GRID_HALF - 1,
+        0,
+        MAX_HEIGHT,
+        -GRID_HALF,
+        GRID_HALF - 1,
+        shapeCache,
+        connectCache,
+      );
       const curMode = propsRef.current.mode;
       const effFacing = getEffectiveFacing();
 
-      if (hit.object !== groundPlate) {
-        const hitInfo = getHitBlockInfo(hit);
-        if (hitInfo) {
-          const { x, y, z, blockKey, isTall } = hitInfo;
-          if (curMode === 'replace') {
-            const [bx, by, bz] = parseBlockKey(blockKey);
-            let normal: [number, number, number] = [0, 1, 0];
-            let half: BlockHalf = 'bottom';
-            if (hit.face) {
-              getHitWorldNormal(hit, _hitNormal);
-              normal = [_hitNormal.x, _hitNormal.y, _hitNormal.z];
-              if (_hitNormal.y < -0.5) {
-                half = 'top';
-              } else if (Math.abs(_hitNormal.y) < 0.5) {
-                const localY = hit.point.y - by;
-                if (localY >= 0.5) half = 'top';
-              }
-            }
-            const vertical = getEffectiveVertical(normal[1]);
-            const axis = getEffectiveAxis(normal[0], normal[2]);
-            return {
-              coord: [bx, by, bz],
-              hitBlockKey: blockKey,
-              ctx: { normal, facing: effFacing, half, vertical, axis },
-            };
+      if (voxelHit) {
+        const { x, y, z, blockKey, isTall, normal, point } = voxelHit;
+        if (curMode === 'replace') {
+          const [bx, by, bz] = parseBlockKey(blockKey);
+          let half: BlockHalf = 'bottom';
+          if (normal[1] < -0.5) {
+            half = 'top';
+          } else if (Math.abs(normal[1]) < 0.5) {
+            if (point.y - by >= 0.5) half = 'top';
           }
+          const vertical = getEffectiveVertical(normal[1]);
+          const axis = getEffectiveAxis(normal[0], normal[2]);
+          return {
+            coord: [bx, by, bz],
+            hitBlockKey: blockKey,
+            ctx: { normal, facing: effFacing, half, vertical, axis },
+          };
+        }
+        if (
+          curMode === 'interact' ||
+          curMode === 'delete' ||
+          curMode === 'select' ||
+          curMode === 'rotate'
+        ) {
+          const [bx, by, bz] = parseBlockKey(blockKey);
+          return {
+            coord: [bx, by, bz],
+            hitBlockKey: blockKey,
+            ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none', axis: 'y' },
+          };
+        }
+        if (curMode === 'place') {
+          const hitRawId = propsRef.current.blocks[blockKey];
+          const pottedForSelected = getPottedBlockIdForPlant(propsRef.current.selectedBlockId);
           if (
-            curMode === 'interact' ||
-            curMode === 'delete' ||
-            curMode === 'select' ||
-            curMode === 'rotate'
+            hitRawId &&
+            pottedForSelected &&
+            isFlowerPotBlockId(hitRawId) &&
+            parseBlockSpec(hitRawId).baseId !== pottedForSelected
           ) {
             const [bx, by, bz] = parseBlockKey(blockKey);
             return {
@@ -2576,43 +2314,35 @@ export const BuilderViewport = memo(function BuilderViewport({
               ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none', axis: 'y' },
             };
           }
-          if (hit.face) {
-            // Convert hit face normal from object-local space to world space so rotated cubes
-            // (sideways logs, pistons, observers, dispensers, furnaces, etc.) always stack cleanly
-            // on their true top/side world face instead of using local rotated axes.
-            getHitWorldNormal(hit, _hitNormal);
-            const baseY = isTall
-              ? Math.max(y, Math.floor(hit.point.y - _hitNormal.y * 0.01))
-              : y;
-            const nx = x + _hitNormal.x;
-            const ny = baseY + _hitNormal.y;
-            const nz = z + _hitNormal.z;
-            if (nx < -GRID_HALF || nx >= GRID_HALF || nz < -GRID_HALF || nz >= GRID_HALF || ny < 0 || ny > MAX_HEIGHT) {
-              return null;
-            }
-            // Minecraft upside-down stair logic: clicking underside OR upper half of a side face
-            let half: BlockHalf = 'bottom';
-            if (_hitNormal.y < -0.5) {
-              half = 'top';
-            } else if (Math.abs(_hitNormal.y) < 0.5) {
-              const localY = hit.point.y - baseY;
-              if (localY >= 0.5) half = 'top';
-            }
-            const vertical = getEffectiveVertical(_hitNormal.y);
-            const axis = getEffectiveAxis(_hitNormal.x, _hitNormal.z);
-            return {
-              coord: [nx, ny, nz],
-              hitBlockKey: blockKey,
-              ctx: {
-                normal: [_hitNormal.x, _hitNormal.y, _hitNormal.z],
-                facing: effFacing,
-                half,
-                vertical,
-                axis,
-              },
-            };
-          }
         }
+        const baseY = isTall
+          ? Math.max(y, Math.floor(point.y - normal[1] * 0.01))
+          : y;
+        const nx = x + normal[0];
+        const ny = baseY + normal[1];
+        const nz = z + normal[2];
+        if (nx < -GRID_HALF || nx >= GRID_HALF || nz < -GRID_HALF || nz >= GRID_HALF || ny < 0 || ny > MAX_HEIGHT) {
+          return null;
+        }
+        let half: BlockHalf = 'bottom';
+        if (normal[1] < -0.5) {
+          half = 'top';
+        } else if (Math.abs(normal[1]) < 0.5) {
+          if (point.y - baseY >= 0.5) half = 'top';
+        }
+        const vertical = getEffectiveVertical(normal[1]);
+        const axis = getEffectiveAxis(normal[0], normal[2]);
+        return {
+          coord: [nx, ny, nz],
+          hitBlockKey: blockKey,
+          ctx: {
+            normal,
+            facing: effFacing,
+            half,
+            vertical,
+            axis,
+          },
+        };
       }
 
       if (
@@ -2624,9 +2354,10 @@ export const BuilderViewport = memo(function BuilderViewport({
       ) {
         return null;
       }
-      _vec3.copy(hit.point);
-      const gx = Math.round(_vec3.x);
-      const gz = Math.round(_vec3.z);
+      const groundPoint = intersectGroundPlane(raycaster.ray.origin, raycaster.ray.direction, GRID_HALF);
+      if (!groundPoint) return null;
+      const gx = Math.round(groundPoint.x);
+      const gz = Math.round(groundPoint.z);
       if (gx < -GRID_HALF || gx >= GRID_HALF || gz < -GRID_HALF || gz >= GRID_HALF) {
         return null;
       }
@@ -2644,7 +2375,9 @@ export const BuilderViewport = memo(function BuilderViewport({
     }
 
     let lastHoverSig = '';
-    function applyHover(target: { coord: [number, number, number]; ctx: PlacementContext } | null) {
+    function applyHover(
+      target: { coord: [number, number, number]; hitBlockKey?: string | null; ctx: PlacementContext } | null,
+    ) {
       if (!target) {
         if (lastHoverSig === '') return;
         lastHoverSig = '';
@@ -2667,14 +2400,33 @@ export const BuilderViewport = memo(function BuilderViewport({
         propsRef.current.mode === 'place' &&
         Boolean(propsRef.current.importedFloorMode) &&
         lockedFloorSet.has(key);
-      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${propsRef.current.mode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${isLockedSlot ? 1 : 0}`;
+      const potHitRaw =
+        target.hitBlockKey && target.hitBlockKey === key
+          ? propsRef.current.blocks[target.hitBlockKey]
+          : undefined;
+      const pottedForSelected = getPottedBlockIdForPlant(propsRef.current.selectedBlockId);
+      const isPotTarget =
+        propsRef.current.mode === 'place' &&
+        !isLockedSlot &&
+        Boolean(potHitRaw && pottedForSelected && isFlowerPotBlockId(potHitRaw) && parseBlockSpec(potHitRaw).baseId !== pottedForSelected);
+      const curMode = propsRef.current.mode;
+      const isExistingTargetMode =
+        curMode === 'delete' ||
+        curMode === 'replace' ||
+        curMode === 'select' ||
+        curMode === 'rotate' ||
+        curMode === 'interact' ||
+        isPotTarget;
+      const existingRawId = isExistingTargetMode ? propsRef.current.blocks[key] : undefined;
+      const existingConnectKey = existingRawId ? (connectCache.get(key)?.key ?? '') : '';
+      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${curMode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${isLockedSlot ? 1 : 0}|${isPotTarget ? 1 : 0}|${existingRawId ?? ''}|${existingConnectKey}`;
       if (sig === lastHoverSig) return;
       lastHoverSig = sig;
 
       indicatorGroup.position.set(x, y + 0.5, z);
       indicatorGroup.visible = true;
 
-      if (propsRef.current.mode === 'place' && !isLockedSlot) {
+      if (curMode === 'place' && !isLockedSlot && !isPotTarget) {
         const [hnx, hny, hnz] = target.ctx.normal;
         attachFace.visible = true;
         attachFace.position.set(-hnx * 0.495, -hny * 0.495, -hnz * 0.495);
@@ -2694,10 +2446,48 @@ export const BuilderViewport = memo(function BuilderViewport({
       lastAxis = target.ctx.axis;
       updateIndicatorStyle(target.ctx.half, target.ctx.vertical, target.ctx.axis);
       if (isLockedSlot) {
-        indicatorLineMat.color.set('#ef4444');
+        indicatorLineMat.color.set('#dc2626');
+        indicatorLineMat.opacity = 0.88;
         indicatorFillMat.color.set('#ef4444');
-        indicatorFillMat.opacity = 0.28;
+        indicatorFillMat.opacity = 0.16;
         dropGuideMat.color.set('#ef4444');
+      } else if (isPotTarget) {
+        indicatorLineMat.color.set('#16a34a');
+        indicatorLineMat.opacity = 0.85;
+        indicatorFillMat.color.set('#22c55e');
+        indicatorFillMat.opacity = 0.08;
+        dropGuideMat.color.set('#22c55e');
+      }
+
+      // Sync occluded X-ray pass color & opacity so edges hidden behind other blocks remain visible
+      indicatorWireOccludedMat.color.copy(indicatorLineMat.color);
+      indicatorWireOccludedMat.opacity = Math.max(0.28, indicatorLineMat.opacity * 0.42);
+
+      // Conform selection/hover wireframe & fill directly to the targeted block's actual Minecraft VoxelShape
+      if (existingRawId) {
+        const shape = shapeCache.getShape(existingRawId, connectCache.get(key));
+        indicatorWire.geometry = shape.line2Geo;
+        indicatorWireOccluded.geometry = shape.line2Geo;
+        if (indicatorFillMat.opacity > 0.001) {
+          if (!shape.isFullCube) {
+            indicatorShapeFill.geometry = shape.fillGeo;
+            indicatorShapeFillMat.color.copy(indicatorFillMat.color);
+            indicatorShapeFillMat.opacity = indicatorFillMat.opacity;
+            indicatorShapeFill.visible = true;
+            indicatorFill.visible = false;
+          } else {
+            indicatorShapeFill.visible = false;
+            indicatorFill.visible = true;
+          }
+        } else {
+          indicatorShapeFill.visible = false;
+          indicatorFill.visible = false;
+        }
+      } else {
+        indicatorWire.geometry = cubeLine2Geo;
+        indicatorWireOccluded.geometry = cubeLine2Geo;
+        indicatorShapeFill.visible = false;
+        indicatorFill.visible = indicatorFillMat.opacity > 0.001;
       }
 
       if (propsRef.current.mode === 'paste' && propsRef.current.clipboard.length > 0) {
@@ -2791,9 +2581,14 @@ export const BuilderViewport = memo(function BuilderViewport({
       clearDragOutlines();
       const outlineCount = Math.min(dragMatchedKeys.length, MAX_DRAG_PREVIEW_OUTLINES);
       for (let i = 0; i < outlineCount; i++) {
-        const [bx, by, bz] = parseBlockKey(dragMatchedKeys[i]);
-        const wire = new THREE.LineSegments(selectEdgesGeo, selectLineMat);
+        const matchedKey = dragMatchedKeys[i];
+        const rawId = propsRef.current.blocks[matchedKey];
+        if (!rawId) continue;
+        const [bx, by, bz] = parseBlockKey(matchedKey);
+        const shape = shapeCache.getShape(rawId, connectCache.get(matchedKey));
+        const wire = new THREE.LineSegments(shape.outlineGeo, selectLineMat);
         wire.position.set(bx, by + 0.5, bz);
+        wire.renderOrder = 10;
         dragOutlinesGroup.add(wire);
       }
 
@@ -2879,14 +2674,23 @@ export const BuilderViewport = memo(function BuilderViewport({
       _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
       _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
       raycaster.setFromCamera(_pointerNdc, camera);
-      const hits = raycaster.intersectObjects(raycastTargets, false);
-      const blockHit = hits.find((h) => h.object !== groundPlate);
-      if (blockHit) {
-        const hitInfo = getHitBlockInfo(blockHit);
-        if (hitInfo) {
-          const [bx, by, bz] = parseBlockKey(hitInfo.blockKey);
-          return [bx, by, bz];
-        }
+      const voxelHit = raycastVoxelsDDA(
+        raycaster.ray.origin,
+        raycaster.ray.direction,
+        420,
+        propsRef.current.blocks,
+        -GRID_HALF,
+        GRID_HALF - 1,
+        0,
+        MAX_HEIGHT,
+        -GRID_HALF,
+        GRID_HALF - 1,
+        shapeCache,
+        connectCache,
+      );
+      if (voxelHit) {
+        const [bx, by, bz] = parseBlockKey(voxelHit.blockKey);
+        return [bx, by, bz];
       }
       _dragPlane.set(_dragPlaneNormal, -(anchorY + 0.5));
       if (raycaster.ray.intersectPlane(_dragPlane, _dragPlaneHit)) {
@@ -3107,12 +2911,22 @@ export const BuilderViewport = memo(function BuilderViewport({
         _pointerNdc.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
         _pointerNdc.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
         raycaster.setFromCamera(_pointerNdc, camera);
-        const hits = raycaster.intersectObjects(raycastTargets, false);
-        const hit = hits.find((h) => h.object !== groundPlate);
-        if (hit) {
-          const hitInfo = getHitBlockInfo(hit);
-          if (!hitInfo) return;
-          const { blockKey } = hitInfo;
+        const voxelHit = raycastVoxelsDDA(
+          raycaster.ray.origin,
+          raycaster.ray.direction,
+          420,
+          curBlocks,
+          -GRID_HALF,
+          GRID_HALF - 1,
+          0,
+          MAX_HEIGHT,
+          -GRID_HALF,
+          GRID_HALF - 1,
+          shapeCache,
+          connectCache,
+        );
+        if (voxelHit) {
+          const { blockKey } = voxelHit;
           if (curMode === 'interact') {
             const hitId = curBlocks[blockKey];
             if (interactFn && isInteractableBlockId(hitId)) {
@@ -3182,6 +2996,22 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
 
       if (curMode === 'place') {
+        const pottedForSelected = getPottedBlockIdForPlant(propsRef.current.selectedBlockId);
+        if (
+          rawHitKey &&
+          rawHitId &&
+          pottedForSelected &&
+          isFlowerPotBlockId(rawHitId) &&
+          parseBlockSpec(rawHitId).baseId !== pottedForSelected &&
+          propsRef.current.onPotBlock
+        ) {
+          lastTapTime = 0;
+          lastTapHitKey = null;
+          lastTapPlacedKey = null;
+          lastSelectTapWasSelected = false;
+          propsRef.current.onPotBlock(rawHitKey);
+          return;
+        }
         const placedKey = makeBlockKey(x, y, z);
         const existedBefore = Boolean(curBlocks[placedKey]);
         lastTapTime = now;
@@ -3281,7 +3111,62 @@ export const BuilderViewport = memo(function BuilderViewport({
         requestRender();
       }
     };
+    const _wheelForward = new THREE.Vector3();
+    const _wheelOffset = new THREE.Vector3();
+    const onEditorWheel = (e: WheelEvent) => {
+      if (previewActive || !controls.enabled) return;
+      e.preventDefault();
+      e.stopPropagation();
+      camTransition = null;
+      const normDelta =
+        e.deltaMode === 1 ? e.deltaY * 32 : e.deltaMode === 2 ? e.deltaY * 120 : e.deltaY;
+      const notch = THREE.MathUtils.clamp(normDelta / 100, -2.5, 2.5);
+      if (Math.abs(notch) < 1e-4) return;
+      camera.getWorldDirection(_wheelForward).normalize();
+      _wheelOffset.subVectors(controls.target, camera.position);
+      const dist = _wheelOffset.length();
+      const boundPad = 8;
+      const minX = -GRID_HALF - boundPad;
+      const maxX = GRID_HALF + boundPad;
+      const minZ = -GRID_HALF - boundPad;
+      const maxZ = GRID_HALF + boundPad;
+      const maxY = MAX_HEIGHT + 24;
+
+      if (notch < 0) {
+        const amount = -notch;
+        const glidePivotDist = 3.0;
+        const totalStep = Math.max(0.85, dist * 0.16) * amount;
+        let targetAdvance = 0;
+        if (dist <= glidePivotDist) {
+          targetAdvance = totalStep;
+        } else if (dist - totalStep < glidePivotDist) {
+          targetAdvance = glidePivotDist - (dist - totalStep);
+        }
+        const nextCamX = THREE.MathUtils.clamp(camera.position.x + _wheelForward.x * totalStep, minX, maxX);
+        const nextCamY = THREE.MathUtils.clamp(camera.position.y + _wheelForward.y * totalStep, CAM_MIN_Y, maxY);
+        const nextCamZ = THREE.MathUtils.clamp(camera.position.z + _wheelForward.z * totalStep, minZ, maxZ);
+        const actualDx = nextCamX - camera.position.x;
+        const actualDy = nextCamY - camera.position.y;
+        const actualDz = nextCamZ - camera.position.z;
+        camera.position.set(nextCamX, nextCamY, nextCamZ);
+        if (targetAdvance > 0) {
+          const ratio = totalStep > 1e-5 ? Math.min(1, targetAdvance / totalStep) : 0;
+          controls.target.x = THREE.MathUtils.clamp(controls.target.x + actualDx * ratio, minX, maxX);
+          controls.target.y = THREE.MathUtils.clamp(controls.target.y + actualDy * ratio, 0, maxY);
+          controls.target.z = THREE.MathUtils.clamp(controls.target.z + actualDz * ratio, minZ, maxZ);
+        }
+      } else {
+        const remaining = controls.maxDistance - dist;
+        if (remaining <= 1e-3) return;
+        const step = Math.min(remaining, Math.max(0.85, dist * 0.16) * notch);
+        camera.position.addScaledVector(_wheelForward, -step);
+        if (camera.position.y < CAM_MIN_Y) camera.position.y = CAM_MIN_Y;
+      }
+      prevCamDist = camera.position.distanceTo(controls.target);
+      requestRender();
+    };
     const dom = renderer.domElement;
+    dom.addEventListener('wheel', onEditorWheel, { passive: false, capture: true });
     dom.addEventListener('pointerdown', onPointerDown);
     dom.addEventListener('pointermove', onPointerMove);
     dom.addEventListener('pointerup', onPointerUp);
@@ -3312,6 +3197,10 @@ export const BuilderViewport = memo(function BuilderViewport({
         camera.updateProjectionMatrix();
         handController.resize(aspect);
         renderer.setSize(pendingW, pendingH, false);
+        indicatorLineMat.resolution.set(pendingW, pendingH);
+        indicatorWireOccludedMat.resolution.set(pendingW, pendingH);
+        previewOutlineMat.resolution.set(pendingW, pendingH);
+        previewOutlineOccludedMat.resolution.set(pendingW, pendingH);
         if (!previewActive) requestRender();
       });
     });
@@ -3326,7 +3215,6 @@ export const BuilderViewport = memo(function BuilderViewport({
       }, 180);
     });
 
-    rebuildRaycastList();
     syncBlocks();
     syncSelection();
     syncPasteGhost();
@@ -3350,6 +3238,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       window.clearTimeout(frameTimeoutId);
       window.clearTimeout(previewTimeoutId);
       resizeObserver.disconnect();
+      dom.removeEventListener('wheel', onEditorWheel, true);
       dom.removeEventListener('pointerdown', onPointerDown);
       dom.removeEventListener('pointermove', onPointerMove);
       dom.removeEventListener('pointerup', onPointerUp);
@@ -3376,9 +3265,9 @@ export const BuilderViewport = memo(function BuilderViewport({
       (originX.material as THREE.Material).dispose();
       originZGeo.dispose();
       (originZ.material as THREE.Material).dispose();
-      clearInstancedCubes();
+      chunkMesher.dispose();
+      shapeCache.dispose();
       cancelDragSelect();
-      selectEdgesGeo.dispose();
       selectLineMat.dispose();
       dragBoxFillGeo.dispose();
       dragBoxFillMat.dispose();
@@ -3398,8 +3287,11 @@ export const BuilderViewport = memo(function BuilderViewport({
       ghostBoundsMat.dispose();
       indicatorEdgesGeo.dispose();
       indicatorLineMat.dispose();
+      indicatorWireOccludedMat.dispose();
+      bedHeadLineMat.dispose();
       indicatorFillGeo.dispose();
       indicatorFillMat.dispose();
+      indicatorShapeFillMat.dispose();
       attachFaceGeo.dispose();
       attachFaceMat.dispose();
       arrowGeo.dispose();
@@ -3411,9 +3303,8 @@ export const BuilderViewport = memo(function BuilderViewport({
       bedHeadPillowMat.dispose();
       dropGuideGeo.dispose();
       dropGuideMat.dispose();
-      previewOutlineUnitGeo.dispose();
-      previewOutlineTallGeo.dispose();
       previewOutlineMat.dispose();
+      previewOutlineOccludedMat.dispose();
       handController.dispose();
       envTex.dispose();
       renderer.dispose();

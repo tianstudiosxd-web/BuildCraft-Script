@@ -964,7 +964,7 @@ export function createMinecraftEnvironment(
       uSkyMid: { value: skyMidColor.clone() },
     },
     vertexShader: SKY_VERTEX_SHADER,
-    fragmentShader: buildVolumetricCloudFragmentShader(isMobile ? 10 : 14),
+    fragmentShader: buildVolumetricCloudFragmentShader(isMobile ? 6 : 8),
     side: THREE.BackSide,
     transparent: true,
     depthWrite: false,

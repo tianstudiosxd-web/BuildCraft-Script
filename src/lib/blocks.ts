@@ -2,7 +2,22 @@ import * as THREE from 'three';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import { drawExtraRecipe } from './extraTextureEngine';
 import { buildExtraBlocksCatalog, EXTRA_TEXTURE_RECIPES } from './extraBlocksCatalog';
-import { toBedrockBlockId } from './bedrockIds';
+import {
+  getPlantBlockIdFromPotted,
+  getPottedBlockIdForPlant,
+  getPottedPlantEntry,
+  is3DPottedBlockShortId,
+  isEmptyFlowerPotBlockId,
+  isFlowerPotBlockId,
+  toBedrockBlockId,
+} from './bedrockIds';
+export {
+  getPlantBlockIdFromPotted,
+  getPottedBlockIdForPlant,
+  getPottedPlantEntry,
+  isEmptyFlowerPotBlockId,
+  isFlowerPotBlockId,
+};
 import {
   ensureNamedRealTex,
   ensureRealDoorLoaded,
@@ -719,7 +734,7 @@ export const BLOCK_MAP = new Map<string, BlockDefinition>(
   BLOCK_CATALOG.map((b) => [b.id, b]),
 );
 
-function resolveBlockDef(baseId: string): BlockDefinition {
+export function resolveBlockDef(baseId: string): BlockDefinition {
   const exact = BLOCK_MAP.get(baseId);
   if (exact) return exact;
   const s = baseId.replace(/^minecraft:/, '');
@@ -1271,7 +1286,7 @@ export interface ConnectState {
   key: string;
 }
 
-const DEFAULT_CONNECT: ConnectState = {
+export const DEFAULT_CONNECT: ConnectState = {
   chest: 'none',
   stair: 'straight',
   n: false,
@@ -1714,6 +1729,26 @@ function computeSingleConnectState(
       railShape,
       wallPost: false,
       key: `rail|${railShape}`,
+    };
+  }
+
+  if (sp.baseId === 'minecraft:vine' && sp.wall === 'floor') {
+    const [x, y, z] = key.split(',').map(Number);
+    const ix = x || 0;
+    const iy = y || 0;
+    const iz = z || 0;
+    const n = isOpaqueSolidForConnect(blocks[`${ix},${iy},${iz - 1}`]);
+    const e = isOpaqueSolidForConnect(blocks[`${ix + 1},${iy},${iz}`]);
+    const s = isOpaqueSolidForConnect(blocks[`${ix},${iy},${iz + 1}`]);
+    const w = isOpaqueSolidForConnect(blocks[`${ix - 1},${iy},${iz}`]);
+    return {
+      ...DEFAULT_CONNECT,
+      n,
+      e,
+      s,
+      w,
+      wallPost: false,
+      key: `vine|${n ? 1 : 0}${e ? 1 : 0}${s ? 1 : 0}${w ? 1 : 0}`,
     };
   }
 
@@ -3213,6 +3248,7 @@ const SHARED_SIGN_BOARD_GEO = new THREE.BoxGeometry(0.94, 0.52, 0.1);
 const SHARED_HEAD_GEO = new THREE.BoxGeometry(0.56, 0.56, 0.56);
 const SHARED_CAMPFIRE_LOG_GEO = new THREE.BoxGeometry(0.94, 0.18, 0.22);
 const SHARED_LADDER_GEO = new THREE.PlaneGeometry(0.96, 1);
+const SHARED_VINE_PLANE_GEO = new THREE.PlaneGeometry(1, 1);
 
 const SHARED_PROXY_MAT = new THREE.MeshBasicMaterial({
   transparent: true,
@@ -3257,6 +3293,30 @@ const SHARED_BREWING_BASE_GEO = new THREE.BoxGeometry(0.875, 0.125, 0.875);
 const SHARED_BREWING_PLANE_GEO = new THREE.PlaneGeometry(0.96, 0.96);
 const SHARED_POT_EXACT_GEO = new THREE.BoxGeometry(0.375, 0.375, 0.375);
 const SHARED_POTTED_PLANT_GEO = new THREE.PlaneGeometry(0.75, 0.75);
+// Authentic vanilla potted_cactus.json element (4x12x4) resting on dirt at y=4..16px
+const SHARED_POTTED_CACTUS_GEO = (() => {
+  const g = new THREE.BoxGeometry(4 / 16, 12 / 16, 4 / 16);
+  // Crop strictly inside the 14px cactus body so the outer spines & ribs stay crisp
+  setBoxFaceUV(g, 0, 1, 0, 15, 16); // +x
+  setBoxFaceUV(g, 1, 1, 0, 15, 16); // -x
+  setBoxFaceUV(g, 2, 1, 1, 15, 15); // +y
+  setBoxFaceUV(g, 3, 1, 1, 15, 15); // -y
+  setBoxFaceUV(g, 4, 1, 0, 15, 16); // +z
+  setBoxFaceUV(g, 5, 1, 0, 15, 16); // -z
+  return g;
+})();
+// Authentic vanilla potted_bamboo.json stalk (2x12x2) + crossed leaves resting on dirt at y=4..16px
+const SHARED_POTTED_BAMBOO_STALK_GEO = (() => {
+  const g = new THREE.BoxGeometry(2 / 16, 12 / 16, 2 / 16);
+  setBoxFaceUV(g, 0, 0, 0, 3, 16); // +x
+  setBoxFaceUV(g, 1, 0, 0, 3, 16); // -x
+  setBoxFaceUV(g, 2, 13, 0, 16, 3); // +y
+  setBoxFaceUV(g, 3, 13, 4, 16, 7); // -y
+  setBoxFaceUV(g, 4, 0, 0, 3, 16); // +z
+  setBoxFaceUV(g, 5, 0, 0, 3, 16); // -z
+  return g;
+})();
+const SHARED_POTTED_BAMBOO_LEAF_GEO = new THREE.PlaneGeometry(10 / 16, 10 / 16);
 function setBoxFaceUV(
   geo: THREE.BoxGeometry,
   faceIdx: number,
@@ -5781,7 +5841,75 @@ export function buildBlockObject(
     dirt.position.set(0, -0.5 + 2 / 16, 0);
     visual.add(wW, wE, wN, wS, dirt);
     const plantTex = getPottedPlantTex(baseId);
-    if (plantTex) {
+    const pottedShort = getPottedPlantEntry(baseId)?.pottedShortId ?? shortBaseId;
+    if (pottedShort === 'potted_cactus') {
+      const sideM = getNamedCutoutMaterial('cactus_side', maxAnisotropy);
+      const topM = getNamedCutoutMaterial('cactus_top', maxAnisotropy);
+      const botM = getNamedCutoutMaterial('cactus_bottom', maxAnisotropy);
+      const cactus = new THREE.Mesh(SHARED_POTTED_CACTUS_GEO, [sideM, sideM, topM, botM, sideM, sideM]);
+      cactus.position.set(0, -0.5 + 10 / 16, 0);
+      cactus.castShadow = castShadow;
+      cactus.receiveShadow = castShadow;
+      visual.add(cactus);
+    } else if (pottedShort === 'potted_bamboo') {
+      const stalkMat = getNamedCutoutMaterial('bamboo_stalk', maxAnisotropy);
+      const stalk = new THREE.Mesh(SHARED_POTTED_BAMBOO_STALK_GEO, stalkMat);
+      stalk.position.set(0, -0.5 + 10 / 16, 0);
+      stalk.castShadow = castShadow;
+      stalk.receiveShadow = castShadow;
+      const leavesMat = getNamedCutoutMaterial('bamboo_large_leaves', maxAnisotropy);
+      const l1 = new THREE.Mesh(SHARED_POTTED_BAMBOO_LEAF_GEO, leavesMat);
+      l1.position.set(0, -0.5 + 11.5 / 16, 0);
+      l1.rotation.y = Math.PI / 4;
+      const l2 = new THREE.Mesh(SHARED_POTTED_BAMBOO_LEAF_GEO, leavesMat);
+      l2.position.set(0, -0.5 + 11.5 / 16, 0);
+      l2.rotation.y = -Math.PI / 4;
+      visual.add(stalk, l1, l2);
+    } else if (
+      pottedShort === 'potted_azalea_bush' ||
+      pottedShort === 'potted_flowering_azalea_bush'
+    ) {
+      const isFlowering = pottedShort === 'potted_flowering_azalea_bush';
+      const sideMat = getNamedCutoutMaterial(
+        isFlowering ? 'flowering_azalea_side' : 'azalea_side',
+        maxAnisotropy,
+      );
+      const topMat = getNamedCutoutMaterial(
+        isFlowering ? 'flowering_azalea_top' : 'azalea_top',
+        maxAnisotropy,
+      );
+      const stemMat = getNamedCutoutMaterial('azalea_plant', maxAnisotropy);
+      const bush = new THREE.Group();
+      bush.scale.set(0.5, 0.5, 0.5);
+      bush.position.set(0, 0.25, 0);
+      const topPlane = new THREE.Mesh(SHARED_AZALEA_TOP_GEO, topMat);
+      topPlane.rotation.x = -Math.PI / 2;
+      topPlane.position.set(0, 0.5, 0);
+      topPlane.castShadow = castShadow;
+      const sideY = -0.5 + (5 + 16) / 32;
+      const sideEdge = 0.5 - 0.001;
+      const sideN = new THREE.Mesh(SHARED_AZALEA_SIDE_GEO, sideMat);
+      sideN.position.set(0, sideY, -sideEdge);
+      const sideS = new THREE.Mesh(SHARED_AZALEA_SIDE_GEO, sideMat);
+      sideS.position.set(0, sideY, sideEdge);
+      sideS.rotation.y = Math.PI;
+      const sideW = new THREE.Mesh(SHARED_AZALEA_SIDE_GEO, sideMat);
+      sideW.position.set(-sideEdge, sideY, 0);
+      sideW.rotation.y = Math.PI / 2;
+      const sideE = new THREE.Mesh(SHARED_AZALEA_SIDE_GEO, sideMat);
+      sideE.position.set(sideEdge, sideY, 0);
+      sideE.rotation.y = -Math.PI / 2;
+      bush.add(topPlane, sideN, sideS, sideW, sideE);
+      const s1 = new THREE.Mesh(SHARED_AZALEA_STEM_GEO, stemMat);
+      s1.scale.set(0.45, 0.62, 1);
+      s1.position.set(0, -0.5 + 8.5 / 16, 0);
+      s1.rotation.y = Math.PI / 4;
+      const s2 = new THREE.Mesh(SHARED_AZALEA_STEM_GEO, stemMat);
+      s2.scale.set(0.45, 0.62, 1);
+      s2.position.set(0, -0.5 + 8.5 / 16, 0);
+      s2.rotation.y = -Math.PI / 4;
+      visual.add(bush, s1, s2);
+    } else if (plantTex) {
       const plantMat = getNamedCutoutMaterial(plantTex, maxAnisotropy);
       const p1 = new THREE.Mesh(SHARED_POTTED_PLANT_GEO, plantMat);
       p1.position.set(0, 0.125, 0);
@@ -6031,13 +6159,46 @@ export function buildBlockObject(
       visual.add(h);
     }
   } else if (shape === 'ladder') {
-    const mat = getBlockMaterial(baseId, maxAnisotropy);
-    const lad = new THREE.Mesh(SHARED_LADDER_GEO, mat);
-    if (wall === 'east') { lad.position.set(-0.46, 0, 0); lad.rotation.y = Math.PI / 2; }
-    else if (wall === 'west') { lad.position.set(0.46, 0, 0); lad.rotation.y = -Math.PI / 2; }
-    else if (wall === 'south') { lad.position.set(0, 0, -0.46); }
-    else { lad.position.set(0, 0, 0.46); lad.rotation.y = Math.PI; }
-    visual.add(lad);
+    if (shortBaseId === 'vine') {
+      const mat = getNamedCutoutMaterial('vine', maxAnisotropy, { polygonOffset: true });
+      const addVineFace = (side: BlockWallMount) => {
+        const vp = new THREE.Mesh(SHARED_VINE_PLANE_GEO, mat);
+        if (side === 'east') {
+          vp.position.set(-0.485, 0, 0);
+          vp.rotation.y = Math.PI / 2;
+        } else if (side === 'west') {
+          vp.position.set(0.485, 0, 0);
+          vp.rotation.y = -Math.PI / 2;
+        } else if (side === 'south') {
+          vp.position.set(0, 0, -0.485);
+        } else if (side === 'ceiling') {
+          vp.position.set(0, 0.485, 0);
+          vp.rotation.x = Math.PI / 2;
+        } else {
+          vp.position.set(0, 0, 0.485);
+          vp.rotation.y = Math.PI;
+        }
+        visual.add(vp);
+      };
+      if (wall !== 'floor') {
+        addVineFace(wall);
+      } else if (connect.n || connect.e || connect.s || connect.w) {
+        if (connect.n) addVineFace('south');
+        if (connect.s) addVineFace('north');
+        if (connect.w) addVineFace('east');
+        if (connect.e) addVineFace('west');
+      } else {
+        addVineFace(facing);
+      }
+    } else {
+      const mat = getBlockMaterial(baseId, maxAnisotropy);
+      const lad = new THREE.Mesh(SHARED_LADDER_GEO, mat);
+      if (wall === 'east') { lad.position.set(-0.46, 0, 0); lad.rotation.y = Math.PI / 2; }
+      else if (wall === 'west') { lad.position.set(0.46, 0, 0); lad.rotation.y = -Math.PI / 2; }
+      else if (wall === 'south') { lad.position.set(0, 0, -0.46); }
+      else { lad.position.set(0, 0, 0.46); lad.rotation.y = Math.PI; }
+      visual.add(lad);
+    }
   }
 
   return group;
@@ -6220,6 +6381,11 @@ function getBespokeThumbNamedDeps(baseId: string, def: BlockDefinition, shortId:
         : 'copper_block',
     ];
   }
+  const pottedShort = getPottedPlantEntry(shortId)?.pottedShortId ?? shortId;
+  if (pottedShort === 'potted_cactus') return ['flower_pot', 'dirt', 'cactus_side', 'cactus_top', 'cactus_bottom'];
+  if (pottedShort === 'potted_bamboo') return ['flower_pot', 'dirt', 'bamboo_stalk', 'bamboo_large_leaves'];
+  if (pottedShort === 'potted_azalea_bush') return ['flower_pot', 'dirt', 'azalea_side', 'azalea_top', 'azalea_plant'];
+  if (pottedShort === 'potted_flowering_azalea_bush') return ['flower_pot', 'dirt', 'flowering_azalea_side', 'flowering_azalea_top', 'azalea_plant'];
   if (shortId === 'bamboo_fence_gate') return ['bamboo_fence_gate'];
   if (shortId === 'bamboo_fence') return ['bamboo_fence'];
   return [];
@@ -6324,8 +6490,8 @@ function shouldUse3DThumb(baseId: string, def: BlockDefinition, shortId: string)
     shape === 'flower_pot' ||
     isFlatGroundOverlayId(baseId)
   ) {
-    // Bell is a 3D framed block in the Creative tab even though its shape tag is 'lantern'
-    return shortId === 'bell';
+    // Bell is a 3D framed block in the Creative tab; 3D potted plants also render crisply in 3D
+    return shortId === 'bell' || is3DPottedBlockShortId(shortId);
   }
   if (
     shortId === 'barrier' ||
@@ -6440,6 +6606,9 @@ function renderBlockThumb3D(baseId: string, def: BlockDefinition, shortId: strin
     } else if (shape === 'slab' || shape === 'carpet' || shape === 'trapdoor' || shape === 'repeater' || shape === 'comparator' || shortId === 'snow_layer') {
       _thumbCenter.y = Math.min(0, _thumbCenter.y + 0.08);
       half = 0.88;
+    } else if (shape === 'flower_pot') {
+      _thumbCenter.set(0, _thumbCenter.y * 0.65, 0);
+      half = Math.max(0.62, maxDim * 0.72);
     } else if (shape === 'chest' || shape === 'fence_gate' || shape === 'anvil' || shape === 'hopper' || shape === 'cauldron' || shape === 'cactus' || shape === 'cake' || shortId === 'bell' || shortId === 'lectern' || shortId === 'grindstone' || shortId === 'composter' || shortId === 'dragon_egg' || shortId === 'sniffer_egg' || shortId === 'dried_ghast' || shortId === 'big_dripleaf' || shortId === 'azalea' || shortId === 'flowering_azalea' || shortId.includes('copper_golem_statue') || isShelfBlockId(baseId)) {
       _thumbCenter.set(0, _thumbCenter.y * 0.35, isShelfBlockId(baseId) ? _thumbCenter.z : 0);
       half = 0.88;
@@ -6675,8 +6844,24 @@ export function getBlockThumbnail(rawId: string): string | null {
     return dataUrl;
   }
 
-  // Potted plants composite authentic flower_pot + authentic plant PNG
+  // Potted plants: 3D isometric model for cactus/bamboo/azaleas; composite PNG for flowers/saplings
   if (pottedPlantTex) {
+    if (is3DPottedBlockShortId(shortId)) {
+      const deps = getBespokeThumbNamedDeps(baseId, def, shortId);
+      let ready = true;
+      for (const n of deps) {
+        registerNamedThumbDep(n, baseId);
+        if (!isNamedRealTexReady(n) && !isNamedRealTexFailed(n)) {
+          ready = false;
+          ensureNamedRealTex(n);
+        }
+      }
+      if (!ready) return null;
+      if (!thumbRendererFailed) {
+        enqueueThumb3D(baseId);
+        return null;
+      }
+    }
     const potReady = isNamedRealTexReady('flower_pot') || isNamedRealTexFailed('flower_pot');
     const plantReady = isNamedRealTexReady(pottedPlantTex) || isNamedRealTexFailed(pottedPlantTex);
     registerNamedThumbDep('flower_pot', baseId);

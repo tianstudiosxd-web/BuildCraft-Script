@@ -1,5 +1,6 @@
 import type { BlockCategory, BlockDefinition, BlockShape } from './blocks';
 import type { ExtraTexRecipe } from './extraTextureEngine';
+import { POTTED_PLANT_ENTRIES } from './bedrockIds';
 
 // Stores all procedural 16x16 texture recipes generated for the extended Minecraft blocks.
 export const EXTRA_TEXTURE_RECIPES = new Map<string, ExtraTexRecipe>();
@@ -595,7 +596,11 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
   ];
   plants.forEach(([id, name, stem, top, accent, style, cat]) => {
     const k = regTex(`ex_plant_${id}`, { kind: 'cross_plant', stem, top, accent, style });
-    add({ id: `minecraft:${id}`, name, category: cat ?? 'Plants', shape: style === 'lily' ? 'carpet' : 'cross', transparent: true, topPattern: k, sidePattern: k, accentColor: top, variantColor: top, roughness: 0.88 });
+    if (id === 'vine') {
+      add({ id: `minecraft:${id}`, name, category: cat ?? 'Plants', shape: 'ladder', wallMountable: true, ceilingMountable: true, transparent: true, topPattern: k, sidePattern: k, accentColor: top, variantColor: top, roughness: 0.88 });
+    } else {
+      add({ id: `minecraft:${id}`, name, category: cat ?? 'Plants', shape: style === 'lily' ? 'carpet' : 'cross', transparent: true, topPattern: k, sidePattern: k, accentColor: top, variantColor: top, roughness: 0.88 });
+    }
   });
 
   // Ground overlays: Pink Petals, Glow Lichen, Resin Clump, Sea Pickle, Turtle Egg, Frogspawn, Sniffer Egg
@@ -726,6 +731,18 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     { id: 'minecraft:soul_campfire', name: 'Soul Campfire', category: 'Glass & Light', shape: 'campfire', soul: true, emissive: true, emissiveColor: '#3ce2f2', topPattern: campK, sidePattern: campK, accentColor: '#48dce8', roughness: 0.86 },
     { id: 'minecraft:cake', name: 'Cake', category: 'Decor', shape: 'cake', topPattern: cakeT, sidePattern: cakeS, bottomPattern: 'oak_planks', accentColor: '#f7f3eb', roughness: 0.8 },
     { id: 'minecraft:flower_pot', name: 'Flower Pot', category: 'Decor', shape: 'flower_pot', topPattern: 'bricks', sidePattern: 'bricks', accentColor: '#8c5343', variantColor: '#8c5343', roughness: 0.88 },
+    ...POTTED_PLANT_ENTRIES.map((p): BlockDefinition => ({
+      id: `minecraft:${p.pottedShortId}`,
+      name: `Potted ${p.displayName}`,
+      category: 'Decor',
+      shape: 'flower_pot',
+      transparent: true,
+      topPattern: 'bricks',
+      sidePattern: 'bricks',
+      accentColor: p.accentColor,
+      variantColor: '#8c5343',
+      roughness: 0.88,
+    })),
     { id: 'minecraft:skeleton_skull', name: 'Skeleton Skull', category: 'Decor', shape: 'head', rotatable: true, topPattern: mkSpec('head_skeleton'), sidePattern: mkSpec('head_skeleton'), accentColor: '#d4d1cb', variantColor: '#d4d1cb', roughness: 0.82 },
     { id: 'minecraft:wither_skeleton_skull', name: 'Wither Skull', category: 'Decor', shape: 'head', rotatable: true, topPattern: mkSpec('head_wither'), sidePattern: mkSpec('head_wither'), accentColor: '#29292b', variantColor: '#29292b', roughness: 0.82 },
     { id: 'minecraft:zombie_head', name: 'Zombie Head', category: 'Decor', shape: 'head', rotatable: true, topPattern: mkSpec('head_zombie'), sidePattern: mkSpec('head_zombie'), accentColor: '#5c7d41', variantColor: '#5c7d41', roughness: 0.85 },
