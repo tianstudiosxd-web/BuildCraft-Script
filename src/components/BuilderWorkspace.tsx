@@ -1368,7 +1368,7 @@ export function BuilderWorkspace({
             }}
             placeholder="Structure name..."
             aria-label="Project name"
-            className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none lg:w-40 lg:flex-none xl:w-52"
+            className="min-w-0 flex-1 rounded-lg border border-slate-700 bg-slate-900/90 px-2.5 py-1.5 text-xs font-semibold text-white placeholder-slate-500 focus:border-sky-400 focus:outline-none lg:w-32 lg:flex-none xl:w-48"
           />
           <button
             type="button"
@@ -1387,6 +1387,38 @@ export function BuilderWorkspace({
                 : 'Save'}
             </span>
           </button>
+          {/* Desktop / Windows only: Undo, Redo, Clear next to Save */}
+          <div className="hidden shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/70 p-0.5 lg:flex">
+            <button
+              type="button"
+              disabled={history.length === 0}
+              onClick={handleUndo}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+              className="cursor-pointer rounded-md p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Undo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              disabled={future.length === 0}
+              onClick={handleRedo}
+              title="Redo (Ctrl+Y)"
+              aria-label="Redo"
+              className="cursor-pointer rounded-md p-1.5 text-slate-300 hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35"
+            >
+              <Redo2 className="h-3.5 w-3.5" />
+            </button>
+            <button
+              type="button"
+              onClick={handleClear}
+              title="Clear entire grid"
+              aria-label="Clear entire grid"
+              className="cursor-pointer rounded-md p-1.5 text-slate-400 hover:bg-rose-500/20 hover:text-rose-300"
+            >
+              <Trash2 className="h-3.5 w-3.5" />
+            </button>
+          </div>
           <button
             type="button"
             onClick={onBackHome}
@@ -1414,7 +1446,7 @@ export function BuilderWorkspace({
         {/* Row 2 (mobile/tablet) / Right (desktop): History, Orientation & Single Export */}
         <div className="flex min-w-0 flex-nowrap items-center justify-between gap-1 sm:gap-1.5 lg:justify-self-end lg:justify-end">
           <div className="flex min-w-0 items-center gap-1 sm:gap-1.5">
-            <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/70 p-0.5">
+            <div className="flex shrink-0 items-center gap-0.5 rounded-lg border border-slate-700/80 bg-slate-900/70 p-0.5 lg:hidden">
               <button
                 type="button"
                 disabled={history.length === 0}
