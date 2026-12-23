@@ -1441,6 +1441,21 @@ export function BuilderWorkspace({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (startMenuOpen || projectsOpen || activeChestKey !== null) return;
+      const target = e.target as HTMLElement | null;
+      const isTyping = Boolean(target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA'));
+      if (
+        previewMode &&
+        !isTyping &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        (e.key.toLowerCase() === 'c' || e.code === 'KeyC')
+      ) {
+        e.preventDefault();
+        if (e.repeat) return;
+        handlePreviewCameraModeChange(previewCameraMode === 'fps' ? 'free' : 'fps');
+        return;
+      }
       if (previewMode && previewCameraMode === 'fps') {
         if (e.key === 'Escape' && !document.pointerLockElement) {
           exitPreviewMode();
@@ -1462,8 +1477,7 @@ export function BuilderWorkspace({
         }
         return;
       }
-      const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
+      if (isTyping) return;
 
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
         e.preventDefault();
@@ -1526,6 +1540,7 @@ export function BuilderWorkspace({
     handleToggleMode,
     handleUndo,
     handleRotateSelected,
+    handlePreviewCameraModeChange,
     freeCamBlocksOpen,
     previewCameraMode,
     previewMode,
@@ -1603,7 +1618,7 @@ export function BuilderWorkspace({
       : 'h-4 w-4';
     const posClass = allInRail
       ? horizontal
-        ? 'studio-scroll fixed top-12 left-1/2 z-50 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-row flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-slate-700/85 bg-[#0f172a]/90 p-0.5 shadow-xl sm:top-3 sm:rounded-xl'
+        ? 'studio-scroll fixed top-12 left-1/2 z-50 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-row flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-slate-700/85 bg-[#0f172a]/90 p-0.5 shadow-xl sm:top-3 sm:max-w-[calc(100vw-16rem)] sm:rounded-xl'
         : compact
         ? 'fixed top-1/2 left-1.5 z-50 flex max-h-[calc(100vh-5rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-0.5 rounded-lg border border-slate-700/85 bg-[#0f172a]/88 p-0.5 shadow-xl'
         : 'fixed top-1/2 left-2.5 z-50 flex max-h-[calc(100vh-5.5rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-1 rounded-xl border border-slate-700/85 bg-[#0f172a]/88 p-1 shadow-xl'
@@ -1767,6 +1782,39 @@ export function BuilderWorkspace({
           >
             <CheckSquare className={iconSize} />
           </button>
+        )}
+        {allInRail && (
+          <>
+            <div
+              className={
+                horizontal
+                  ? 'mx-0.5 h-4 w-px shrink-0 bg-slate-700/90'
+                  : compact
+                  ? 'my-0.5 h-px w-3.5 shrink-0 bg-slate-700/90'
+                  : 'my-0.5 h-px w-5 shrink-0 bg-slate-700/90'
+              }
+            />
+            <button
+              type="button"
+              disabled={history.length === 0}
+              onClick={handleUndo}
+              title="Undo (Ctrl+Z)"
+              aria-label="Undo"
+              className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center text-slate-300 transition-colors hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35`}
+            >
+              <Undo2 className={iconSize} />
+            </button>
+            <button
+              type="button"
+              disabled={future.length === 0}
+              onClick={handleRedo}
+              title="Redo (Ctrl+Y)"
+              aria-label="Redo"
+              className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center text-slate-300 transition-colors hover:bg-slate-800 hover:text-white disabled:cursor-not-allowed disabled:opacity-35`}
+            >
+              <Redo2 className={iconSize} />
+            </button>
+          </>
         )}
       </div>
     );

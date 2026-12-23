@@ -3844,8 +3844,8 @@ export const BuilderViewport = memo(function BuilderViewport({
                 onClick={() => onPreviewCameraModeChange(previewCameraMode === 'fps' ? 'free' : 'fps')}
                 title={
                   previewCameraMode === 'fps'
-                    ? 'Ganti ke Kamera Bebas (Terbang & Build)'
-                    : 'Ganti ke Kamera FPS'
+                    ? 'Ganti ke Kamera Bebas (Terbang & Build) [C]'
+                    : 'Ganti ke Kamera FPS [C]'
                 }
                 aria-label={previewCameraMode === 'fps' ? 'Switch to Free Camera' : 'Switch to FPS Camera'}
                 className={`pointer-events-auto flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold shadow-lg transition-colors ${
