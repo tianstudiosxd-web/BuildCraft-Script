@@ -1,7 +1,6 @@
 import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } from 'react';
 import {
   AlertTriangle,
-  Box,
   CheckSquare,
   ChevronUp,
   ClipboardPaste,
@@ -50,6 +49,7 @@ import {
   parseBlockSpec,
   rotateBlockSpecCW,
   rotateBlockSpecHorizontalCW,
+  subscribeThumbReady,
   toggleDoorOpen,
   toggleTrapdoorOpen,
   type BlockAxis,
@@ -58,6 +58,7 @@ import {
   type BlockVertical,
   type BlockWallMount,
 } from '../lib/blocks';
+import { subscribeRealTextureUpdates } from '../lib/mcRealTextures';
 import {
   deleteLocalProject,
   generateProjectId,
@@ -82,6 +83,7 @@ import {
   generateMcStructurePreview,
   type ExportFormat,
 } from '../lib/mcstructureGenerator';
+import { isVoxelCellOccupied } from '../lib/chunkMesher';
 
 interface BuilderWorkspaceProps {
   onBackHome: () => void;
@@ -216,8 +218,30 @@ export function BuilderWorkspace({
   const isFreeCam = previewMode && previewCameraMode === 'free';
   const isFreeCamRef = useRef(false);
   isFreeCamRef.current = isFreeCam;
+  const [thumbRev, setThumbRev] = useState(0);
+  useEffect(() => {
+    let timerId: ReturnType<typeof setTimeout> | null = null;
+    const trigger = () => {
+      if (timerId !== null) return;
+      timerId = setTimeout(() => {
+        timerId = null;
+        setThumbRev((r) => r + 1);
+      }, 160);
+    };
+    const unsubTex = subscribeRealTextureUpdates(trigger);
+    const unsubThumb = subscribeThumbReady(trigger);
+    return () => {
+      unsubTex();
+      unsubThumb();
+      if (timerId !== null) clearTimeout(timerId);
+    };
+  }, []);
+
   const selectedBlockInfo = useMemo(() => BLOCK_MAP.get(selectedBlockId), [selectedBlockId]);
-  const selectedBlockThumb = useMemo(() => getBlockThumbnail(selectedBlockId), [selectedBlockId]);
+  const selectedBlockThumb = useMemo(() => {
+    void thumbRev;
+    return getBlockThumbnail(selectedBlockId);
+  }, [selectedBlockId, thumbRev]);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [leftWidthPct, setLeftWidthPct] = useState(66);
@@ -489,6 +513,9 @@ export function BuilderWorkspace({
         showToast('Cannot build on a deleted imported floor slot.', 'warning');
         return;
       }
+      if (isVoxelCellOccupied(blocksRef.current, x, y, z)) {
+        return;
+      }
       const selDef = BLOCK_MAP.get(selectedBlockId);
       const effAutoFace = isFreeCamRef.current || autoFace;
       const hitWall = normalToWallMount(ctx.normal[0], ctx.normal[1], ctx.normal[2]);
@@ -522,7 +549,7 @@ export function BuilderWorkspace({
           showToast('Not enough space for 2-block bed here.');
           return;
         }
-        if (blocksRef.current[makeBlockKey(hx, y, hz)]) {
+        if (isVoxelCellOccupied(blocksRef.current, hx, y, hz)) {
           showToast('Space blocked for 2-block bed head.');
           return;
         }
@@ -530,6 +557,7 @@ export function BuilderWorkspace({
 
       const spec = formatBlockSpec(selectedBlockId, usedFacing, usedWall, ctx.half, usedVertical, ctx.axis);
       commitBlocks((prev) => {
+        if (isVoxelCellOccupied(prev, x, y, z)) return prev;
         if (prev[key] === spec) return prev;
         return { ...prev, [key]: spec };
       });
@@ -2330,7 +2358,17 @@ export function BuilderWorkspace({
                   mobileTab === 'blocks' ? 'bg-sky-500 text-slate-950' : 'text-slate-300'
                 }`}
               >
-                <Box className="h-3.5 w-3.5" />
+                {selectedBlockThumb ? (
+                  <img
+                    src={selectedBlockThumb}
+                    alt=""
+                    className="pixelated h-4 w-4 shrink-0 object-contain"
+                    decoding="async"
+                    draggable={false}
+                  />
+                ) : (
+                  <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded-sm bg-slate-700/40" />
+                )}
                 Blocks
               </button>
               <button
@@ -2431,11 +2469,12 @@ export function BuilderWorkspace({
                   <img
                     src={selectedBlockThumb}
                     alt=""
-                    className="h-5 w-5 shrink-0 object-contain"
-                    style={{ imageRendering: 'pixelated' }}
+                    className="pixelated h-5 w-5 shrink-0 object-contain"
+                    decoding="async"
+                    draggable={false}
                   />
                 ) : (
-                  <Box className="h-4 w-4 shrink-0 text-sky-300" />
+                  <span aria-hidden="true" className="h-5 w-5 shrink-0 rounded-sm bg-slate-700/40" />
                 )}
                 <span className="max-w-[140px] truncate">{selectedBlockInfo?.name ?? 'Blocks'}</span>
                 <ChevronUp className="h-4 w-4 shrink-0 text-slate-300" />

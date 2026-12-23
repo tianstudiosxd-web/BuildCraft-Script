@@ -30,6 +30,7 @@ import {
   BlockShapeCache,
   MinecraftChunkMesher,
   intersectGroundPlane,
+  isVoxelCellOccupied,
   raycastVoxelsDDA,
 } from '../lib/chunkMesher';
 import { subscribeRealTextureUpdates } from '../lib/mcRealTextures';
@@ -2588,13 +2589,20 @@ export const BuilderViewport = memo(function BuilderViewport({
             };
           }
         }
+        const hitRawId = propsRef.current.blocks[blockKey];
+        const isBed = Boolean(hitRawId && BLOCK_MAP.get(parseBlockSpec(hitRawId).baseId)?.shape === 'bed');
+        const baseX = isBed ? Math.floor(point.x - normal[0] * 0.01 + 0.5) : x;
         const baseY = isTall
           ? Math.max(y, Math.floor(point.y - normal[1] * 0.01))
           : y;
-        const nx = x + normal[0];
+        const baseZ = isBed ? Math.floor(point.z - normal[2] * 0.01 + 0.5) : z;
+        const nx = baseX + normal[0];
         const ny = baseY + normal[1];
-        const nz = z + normal[2];
+        const nz = baseZ + normal[2];
         if (nx < -GRID_HALF || nx >= GRID_HALF || nz < -GRID_HALF || nz >= GRID_HALF || ny < 0 || ny > MAX_HEIGHT) {
+          return null;
+        }
+        if (curMode === 'place' && isVoxelCellOccupied(propsRef.current.blocks, nx, ny, nz)) {
           return null;
         }
         let half: BlockHalf = 'bottom';
@@ -2632,6 +2640,9 @@ export const BuilderViewport = memo(function BuilderViewport({
       const gx = Math.round(groundPoint.x);
       const gz = Math.round(groundPoint.z);
       if (gx < -GRID_HALF || gx >= GRID_HALF || gz < -GRID_HALF || gz >= GRID_HALF) {
+        return null;
+      }
+      if (curMode === 'place' && isVoxelCellOccupied(propsRef.current.blocks, gx, 0, gz)) {
         return null;
       }
       return {

@@ -1274,6 +1274,30 @@ function resolveVoxelKey(
   return null;
 }
 
+const VOXEL_AIR_IDS = new Set([
+  'minecraft:air',
+  'minecraft:cave_air',
+  'minecraft:void_air',
+  'minecraft:structure_void',
+]);
+
+/**
+ * Returns true if integer cell (x, y, z) is occupied by a non-air block,
+ * the upper half of a 2-block door, or the head half of a 2-block bed.
+ */
+export function isVoxelCellOccupied(
+  blocks: Record<string, string>,
+  x: number,
+  y: number,
+  z: number,
+): boolean {
+  const hit = resolveVoxelKey(blocks, x, y, z);
+  if (!hit) return false;
+  const rawId = blocks[hit.blockKey];
+  if (!rawId) return false;
+  return !VOXEL_AIR_IDS.has(parseBlockSpec(rawId).baseId);
+}
+
 /**
  * O(distance) Amanatides & Woo 3D voxel grid raycast — identical algorithm used by Minecraft.
  * Takes ~0.01 ms regardless of whether the scene has 10 blocks or 500,000 blocks.
