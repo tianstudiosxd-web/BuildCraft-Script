@@ -220,6 +220,22 @@ const azaleaEntry = POTTED_SHORT_TO_ENTRY.get('potted_azalea_bush');
 if (azaleaEntry) PLANT_SHORT_TO_POTTED_ENTRY.set('azalea_bush', azaleaEntry);
 const floweringAzaleaEntry = POTTED_SHORT_TO_ENTRY.get('potted_flowering_azalea_bush');
 if (floweringAzaleaEntry) PLANT_SHORT_TO_POTTED_ENTRY.set('flowering_azalea_bush', floweringAzaleaEntry);
+const extraPlantAliases: Array<[string, string]> = [
+  ['orchid', 'potted_blue_orchid'],
+  ['houstonia', 'potted_azure_bluet'],
+  ['tulip_red', 'potted_red_tulip'],
+  ['tulip_orange', 'potted_orange_tulip'],
+  ['tulip_white', 'potted_white_tulip'],
+  ['tulip_pink', 'potted_pink_tulip'],
+  ['oxeye', 'potted_oxeye_daisy'],
+  ['eyeblossom', 'potted_open_eyeblossom'],
+  ['rose', 'potted_poppy'],
+  ['yellow_flower', 'potted_dandelion'],
+];
+for (const [alias, pottedKey] of extraPlantAliases) {
+  const e = POTTED_SHORT_TO_ENTRY.get(pottedKey);
+  if (e) PLANT_SHORT_TO_POTTED_ENTRY.set(alias, e);
+}
 
 function getShortBaseId(rawId: string): string {
   const bracketIdx = rawId.indexOf('[');

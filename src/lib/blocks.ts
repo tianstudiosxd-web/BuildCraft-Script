@@ -1296,6 +1296,10 @@ export interface ConnectState {
   upW?: boolean;
   railShape?: RailShape;
   hookAttached?: boolean;
+  plantUp?: boolean;
+  plantDown?: boolean;
+  plantDistFromTop?: number;
+  plantTotal?: number;
   key: string;
 }
 
@@ -1765,6 +1769,69 @@ function computeSingleConnectState(
     };
   }
 
+  const stackGroup = getStackablePlantGroup(sp.baseId);
+  if (stackGroup) {
+    const [x, y, z] = key.split(',').map(Number);
+    const ix = x || 0;
+    const iy = y || 0;
+    const iz = z || 0;
+    const sameGroupAt = (ny: number) => {
+      const nRaw = blocks[`${ix},${ny},${iz}`];
+      if (!nRaw) return false;
+      return getStackablePlantGroup(parseBlockSpec(nRaw).baseId) === stackGroup;
+    };
+    const plantUp = sameGroupAt(iy + 1);
+    const plantDown = sameGroupAt(iy - 1);
+    let distFromTop = 0;
+    let total = 1;
+    if (stackGroup === 'bamboo') {
+      let ty = iy + 1;
+      while (sameGroupAt(ty) && distFromTop < 64) {
+        distFromTop++;
+        ty++;
+      }
+      let belowCount = 0;
+      let by = iy - 1;
+      while (sameGroupAt(by) && belowCount < 64) {
+        belowCount++;
+        by--;
+      }
+      total = distFromTop + 1 + belowCount;
+    }
+    return {
+      ...DEFAULT_CONNECT,
+      plantUp,
+      plantDown,
+      plantDistFromTop: distFromTop,
+      plantTotal: total,
+      wallPost: false,
+      key: `plant|${stackGroup}|${plantUp ? 1 : 0}${plantDown ? 1 : 0}|${distFromTop}|${total}`,
+    };
+  }
+
+  return null;
+}
+
+export function getStackablePlantGroup(rawId: string): string | null {
+  const s = parseBlockSpec(rawId).baseId.replace(/^minecraft:/, '');
+  if (s === 'kelp' || s === 'kelp_plant') return 'kelp';
+  if (s === 'twisting_vines' || s === 'twisting_vines_plant') return 'twisting_vines';
+  if (s === 'weeping_vines' || s === 'weeping_vines_plant') return 'weeping_vines';
+  if (
+    s === 'cave_vines' ||
+    s === 'cave_vines_plant' ||
+    s === 'cave_vines_body_with_berries' ||
+    s === 'cave_vines_head_with_berries'
+  ) {
+    return 'cave_vines';
+  }
+  if (s === 'pale_hanging_moss') return 'pale_hanging_moss';
+  if (s === 'seagrass' || s === 'tall_seagrass') return 'seagrass';
+  if (s === 'sugar_cane' || s === 'reeds') return 'sugar_cane';
+  if (s === 'bamboo') return 'bamboo';
+  if (s === 'big_dripleaf' || s === 'big_dripleaf_stem') return 'big_dripleaf';
+  if (s === 'small_dripleaf') return 'small_dripleaf';
+  if (s === 'cactus') return 'cactus';
   return null;
 }
 
@@ -2538,7 +2605,10 @@ function upgradeCachedCanvas(key: TextureKey) {
     const ctx = canvas.getContext('2d')!;
     if (tryDrawRealTex(ctx, key)) {
       const tex = textureCache.get(key);
-      if (tex) tex.needsUpdate = true;
+      if (tex) {
+        applyCrispTextureFilter(tex, canvas);
+        tex.needsUpdate = true;
+      }
       const tiled = tiledTexturesByKey.get(key);
       if (tiled) {
         tiled.forEach((t) => {
@@ -2608,7 +2678,10 @@ function upgradeNamedCanvas(texName: string, img: HTMLImageElement) {
     ctx.imageSmoothingEnabled = false;
     if (tryDrawNamedRealTex(ctx, texName, targetSize)) {
       const tex = namedTextureCache.get(texName);
-      if (tex) tex.needsUpdate = true;
+      if (tex) {
+        applyCrispTextureFilter(tex, canvas);
+        tex.needsUpdate = true;
+      }
     }
   }
   const deps = namedThumbDeps.get(texName);
@@ -2617,16 +2690,50 @@ function upgradeNamedCanvas(texName: string, img: HTMLImageElement) {
   }
 }
 
+function isCanvasOpaque(canvas: HTMLCanvasElement): boolean {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return false;
+  const w = canvas.width;
+  const h = canvas.height;
+  if (w === 0 || h === 0) return false;
+  try {
+    const data = ctx.getImageData(0, 0, w, h).data;
+    for (let i = 3; i < data.length; i += 4) {
+      if (data[i] < 250) return false;
+    }
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+function applyCrispTextureFilter(texture: THREE.CanvasTexture, canvas: HTMLCanvasElement): void {
+  const opaque = isCanvasOpaque(canvas);
+  texture.magFilter = THREE.NearestFilter;
+  if (opaque) {
+    texture.minFilter = THREE.NearestMipmapLinearFilter;
+    texture.generateMipmaps = true;
+  } else {
+    // Keep alphaTest cutouts non-mipmapped so thin plant stems, leaves, and bars never vanish at distance
+    texture.minFilter = THREE.NearestFilter;
+    texture.generateMipmaps = false;
+  }
+}
+
 export function getThreeTexture(key: TextureKey, maxAnisotropy = 4): THREE.CanvasTexture {
   const cached = textureCache.get(key);
-  if (cached) return cached;
+  if (cached) {
+    if (cached.anisotropy < maxAnisotropy) {
+      cached.anisotropy = maxAnisotropy;
+      cached.needsUpdate = true;
+    }
+    return cached;
+  }
 
   const canvas = getCanvasForPattern(key);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.NearestFilter;
-  texture.generateMipmaps = false;
+  applyCrispTextureFilter(texture, canvas);
   texture.anisotropy = maxAnisotropy;
   texture.needsUpdate = true;
   textureCache.set(key, texture);
@@ -2635,14 +2742,18 @@ export function getThreeTexture(key: TextureKey, maxAnisotropy = 4): THREE.Canva
 
 function getThreeNamedTexture(texName: string, maxAnisotropy = 4): THREE.CanvasTexture {
   const cached = namedTextureCache.get(texName);
-  if (cached) return cached;
+  if (cached) {
+    if (cached.anisotropy < maxAnisotropy) {
+      cached.anisotropy = maxAnisotropy;
+      cached.needsUpdate = true;
+    }
+    return cached;
+  }
 
   const canvas = getCanvasForNamedTex(texName);
   const texture = new THREE.CanvasTexture(canvas);
   texture.colorSpace = THREE.SRGBColorSpace;
-  texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.NearestFilter;
-  texture.generateMipmaps = false;
+  applyCrispTextureFilter(texture, canvas);
   texture.anisotropy = maxAnisotropy;
   texture.needsUpdate = true;
   namedTextureCache.set(texName, texture);
@@ -2736,7 +2847,7 @@ export function createTiledTexture(
   texture.wrapT = THREE.RepeatWrapping;
   texture.repeat.set(repeatX, repeatY);
   texture.magFilter = THREE.NearestFilter;
-  texture.minFilter = THREE.LinearMipmapLinearFilter;
+  texture.minFilter = THREE.NearestMipmapLinearFilter;
   texture.generateMipmaps = true;
   texture.anisotropy = maxAnisotropy;
   texture.needsUpdate = true;
@@ -5364,57 +5475,173 @@ export function buildBlockObject(
       p2.rotation.y = -Math.PI / 4;
       visual.add(p1, p2);
     } else if (shortId === 'bamboo') {
-      // Exact vanilla Minecraft bamboo: 3x16x3 square stalk + perpendicular bamboo_large_leaves planes
+      // Authentic vanilla Minecraft bamboo column: seamless 3x16x3 stalk + top-anchored foliage distribution
       const stalkMat = getNamedCutoutMaterial('bamboo_stalk', maxAnisotropy);
       const stalk = new THREE.Mesh(SHARED_BAMBOO_STALK_GEO, stalkMat);
       stalk.castShadow = castShadow;
       stalk.receiveShadow = castShadow;
-      const leavesMat = getNamedCutoutMaterial('bamboo_large_leaves', maxAnisotropy);
-      const l1 = new THREE.Mesh(SHARED_BAMBOO_LEAVES_GEO, leavesMat);
-      const l2 = new THREE.Mesh(SHARED_BAMBOO_LEAVES_GEO, leavesMat);
-      l2.rotation.y = Math.PI / 2;
-      visual.add(stalk, l1, l2);
-    } else if (shortId === 'big_dripleaf') {
+      visual.add(stalk);
+
+      const distFromTop = connect.plantDistFromTop ?? 0;
+      const totalHeight = connect.plantTotal ?? 1;
+      const leafTex =
+        distFromTop === 0
+          ? 'bamboo_large_leaves'
+          : distFromTop === 1
+          ? totalHeight >= 4
+            ? 'bamboo_large_leaves'
+            : 'bamboo_small_leaves'
+          : distFromTop === 2
+          ? 'bamboo_small_leaves'
+          : null;
+      if (leafTex) {
+        const leavesMat = getNamedCutoutMaterial(leafTex, maxAnisotropy);
+        const l1 = new THREE.Mesh(SHARED_BAMBOO_LEAVES_GEO, leavesMat);
+        const l2 = new THREE.Mesh(SHARED_BAMBOO_LEAVES_GEO, leavesMat);
+        l2.rotation.y = Math.PI / 2;
+        visual.add(l1, l2);
+      }
+    } else if (shortId === 'kelp' || shortId === 'kelp_plant') {
+      // Authentic Minecraft kelp: seamless kelp_plant stem below another kelp, wavy kelp tip on top
+      const texName = connect.plantUp ? 'kelp_plant' : 'kelp';
+      const mat = getNamedCutoutMaterial(texName, maxAnisotropy);
+      const p1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p1.rotation.y = Math.PI / 4;
+      const p2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p2.rotation.y = -Math.PI / 4;
+      visual.add(p1, p2);
+    } else if (shortId === 'twisting_vines' || shortId === 'twisting_vines_plant') {
+      const texName = connect.plantUp ? 'twisting_vines_plant' : 'twisting_vines';
+      const mat = getNamedCutoutMaterial(texName, maxAnisotropy);
+      const p1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p1.rotation.y = Math.PI / 4;
+      const p2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p2.rotation.y = -Math.PI / 4;
+      visual.add(p1, p2);
+    } else if (shortId === 'weeping_vines' || shortId === 'weeping_vines_plant') {
+      const texName = connect.plantDown ? 'weeping_vines_plant' : 'weeping_vines';
+      const mat = getNamedCutoutMaterial(texName, maxAnisotropy);
+      const p1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p1.rotation.y = Math.PI / 4;
+      const p2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p2.rotation.y = -Math.PI / 4;
+      visual.add(p1, p2);
+    } else if (
+      shortId === 'cave_vines' ||
+      shortId === 'cave_vines_plant' ||
+      shortId === 'cave_vines_body_with_berries' ||
+      shortId === 'cave_vines_head_with_berries'
+    ) {
+      const hasBerryHash = ((Math.abs(x * 31 + y * 17 + z * 13) % 4) === 0);
+      const isLit =
+        shortId === 'cave_vines_body_with_berries' ||
+        shortId === 'cave_vines_head_with_berries' ||
+        !connect.plantDown ||
+        hasBerryHash;
+      const texName = connect.plantDown
+        ? isLit
+          ? 'cave_vines_plant_lit'
+          : 'cave_vines_plant'
+        : isLit
+        ? 'cave_vines_lit'
+        : 'cave_vines';
+      const mat = getNamedCutoutMaterial(
+        texName,
+        maxAnisotropy,
+        isLit ? { emissive: true, emissiveColor: '#ffcb57', emissiveIntensity: 0.35 } : undefined,
+      );
+      const p1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p1.rotation.y = Math.PI / 4;
+      const p2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p2.rotation.y = -Math.PI / 4;
+      visual.add(p1, p2);
+    } else if (shortId === 'pale_hanging_moss') {
+      const texName = connect.plantDown ? 'pale_hanging_moss' : 'pale_hanging_moss_tip';
+      const mat = getNamedCutoutMaterial(texName, maxAnisotropy);
+      const p1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p1.rotation.y = Math.PI / 4;
+      const p2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p2.rotation.y = -Math.PI / 4;
+      visual.add(p1, p2);
+    } else if (shortId === 'seagrass' || shortId === 'tall_seagrass') {
+      const isTall = Boolean(connect.plantUp || connect.plantDown);
+      const texName = isTall
+        ? connect.plantUp
+          ? 'tall_seagrass_bottom'
+          : 'tall_seagrass_top'
+        : 'seagrass';
+      const mat = getNamedCutoutMaterial(texName, maxAnisotropy);
+      const p1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p1.rotation.y = Math.PI / 4;
+      const p2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p2.rotation.y = -Math.PI / 4;
+      visual.add(p1, p2);
+    } else if (shortId === 'sugar_cane' || shortId === 'reeds') {
+      const mat = getNamedCutoutMaterial('sugar_cane', maxAnisotropy);
+      const p1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p1.rotation.y = Math.PI / 4;
+      const p2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p2.rotation.y = -Math.PI / 4;
+      visual.add(p1, p2);
+    } else if (shortId === 'big_dripleaf' || shortId === 'big_dripleaf_stem') {
       visual.rotation.y = facingToRotationY(facing);
-      const topM = getNamedCutoutMaterial('big_dripleaf_top', maxAnisotropy);
-      const sideM = getNamedCutoutMaterial('big_dripleaf_side', maxAnisotropy);
-      const tipM = getNamedCutoutMaterial('big_dripleaf_tip', maxAnisotropy);
-      const stemM = getNamedCutoutMaterial('big_dripleaf_stem', maxAnisotropy);
-      const leafTop = new THREE.Mesh(SHARED_BIG_DRIPLEAF_TOP_GEO, topM);
-      leafTop.rotation.x = -Math.PI / 2;
-      leafTop.position.set(0, -0.5 + 15 / 16, 0);
-      const frontLip = new THREE.Mesh(SHARED_BIG_DRIPLEAF_LIP_GEO, tipM);
-      frontLip.position.set(0, -0.5 + 13 / 16, -0.5);
-      const leftLip = new THREE.Mesh(SHARED_BIG_DRIPLEAF_LIP_GEO, sideM);
-      leftLip.position.set(-0.5, -0.5 + 13 / 16, 0);
-      leftLip.rotation.y = Math.PI / 2;
-      const rightLip = new THREE.Mesh(SHARED_BIG_DRIPLEAF_LIP_GEO, sideM);
-      rightLip.position.set(0.5, -0.5 + 13 / 16, 0);
-      rightLip.rotation.y = Math.PI / 2;
-      const s1 = new THREE.Mesh(SHARED_BIG_DRIPLEAF_STEM_GEO, stemM);
-      s1.position.set(0, -0.5 + 7.5 / 16, 4 / 16);
-      s1.rotation.y = Math.PI / 4;
-      const s2 = new THREE.Mesh(SHARED_BIG_DRIPLEAF_STEM_GEO, stemM);
-      s2.position.set(0, -0.5 + 7.5 / 16, 4 / 16);
-      s2.rotation.y = -Math.PI / 4;
-      visual.add(leafTop, frontLip, leftLip, rightLip, s1, s2);
+      if (connect.plantUp || shortId === 'big_dripleaf_stem') {
+        const stemM = getNamedCutoutMaterial('big_dripleaf_stem', maxAnisotropy);
+        const s1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, stemM);
+        s1.rotation.y = Math.PI / 4;
+        const s2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, stemM);
+        s2.rotation.y = -Math.PI / 4;
+        visual.add(s1, s2);
+      } else {
+        const topM = getNamedCutoutMaterial('big_dripleaf_top', maxAnisotropy);
+        const sideM = getNamedCutoutMaterial('big_dripleaf_side', maxAnisotropy);
+        const tipM = getNamedCutoutMaterial('big_dripleaf_tip', maxAnisotropy);
+        const stemM = getNamedCutoutMaterial('big_dripleaf_stem', maxAnisotropy);
+        const leafTop = new THREE.Mesh(SHARED_BIG_DRIPLEAF_TOP_GEO, topM);
+        leafTop.rotation.x = -Math.PI / 2;
+        leafTop.position.set(0, -0.5 + 15 / 16, 0);
+        const frontLip = new THREE.Mesh(SHARED_BIG_DRIPLEAF_LIP_GEO, tipM);
+        frontLip.position.set(0, -0.5 + 13 / 16, -0.5);
+        const leftLip = new THREE.Mesh(SHARED_BIG_DRIPLEAF_LIP_GEO, sideM);
+        leftLip.position.set(-0.5, -0.5 + 13 / 16, 0);
+        leftLip.rotation.y = Math.PI / 2;
+        const rightLip = new THREE.Mesh(SHARED_BIG_DRIPLEAF_LIP_GEO, sideM);
+        rightLip.position.set(0.5, -0.5 + 13 / 16, 0);
+        rightLip.rotation.y = Math.PI / 2;
+        const s1 = new THREE.Mesh(SHARED_BIG_DRIPLEAF_STEM_GEO, stemM);
+        s1.position.set(0, -0.5 + 7.5 / 16, 4 / 16);
+        s1.rotation.y = Math.PI / 4;
+        const s2 = new THREE.Mesh(SHARED_BIG_DRIPLEAF_STEM_GEO, stemM);
+        s2.position.set(0, -0.5 + 7.5 / 16, 4 / 16);
+        s2.rotation.y = -Math.PI / 4;
+        visual.add(leafTop, frontLip, leftLip, rightLip, s1, s2);
+      }
     } else if (shortId === 'small_dripleaf') {
       visual.rotation.y = facingToRotationY(facing);
-      const topM = getNamedCutoutMaterial('small_dripleaf_top', maxAnisotropy);
-      const stemM = getNamedCutoutMaterial('small_dripleaf_stem_top', maxAnisotropy);
-      const l1 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_LEAF_GEO, topM);
-      l1.position.set(3.5 / 16, -0.5 + 2.5 / 16, 3.5 / 16);
-      const l2 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_LEAF_GEO, topM);
-      l2.position.set(-3.5 / 16, -0.5 + 7.5 / 16, -3.5 / 16);
-      const l3 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_LEAF_GEO, topM);
-      l3.position.set(-3.5 / 16, -0.5 + 11.5 / 16, 3.5 / 16);
-      const s1 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_STEM_GEO, stemM);
-      s1.position.set(0, -0.5 + 7 / 16, 0);
-      s1.rotation.y = Math.PI / 4;
-      const s2 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_STEM_GEO, stemM);
-      s2.position.set(0, -0.5 + 7 / 16, 0);
-      s2.rotation.y = -Math.PI / 4;
-      visual.add(l1, l2, l3, s1, s2);
+      if (connect.plantUp) {
+        const stemBotM = getNamedCutoutMaterial('small_dripleaf_stem_bottom', maxAnisotropy);
+        const s1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, stemBotM);
+        s1.rotation.y = Math.PI / 4;
+        const s2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, stemBotM);
+        s2.rotation.y = -Math.PI / 4;
+        visual.add(s1, s2);
+      } else {
+        const topM = getNamedCutoutMaterial('small_dripleaf_top', maxAnisotropy);
+        const stemM = getNamedCutoutMaterial('small_dripleaf_stem_top', maxAnisotropy);
+        const l1 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_LEAF_GEO, topM);
+        l1.position.set(3.5 / 16, -0.5 + 2.5 / 16, 3.5 / 16);
+        const l2 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_LEAF_GEO, topM);
+        l2.position.set(-3.5 / 16, -0.5 + 7.5 / 16, -3.5 / 16);
+        const l3 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_LEAF_GEO, topM);
+        l3.position.set(-3.5 / 16, -0.5 + 11.5 / 16, 3.5 / 16);
+        const s1 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_STEM_GEO, stemM);
+        s1.position.set(0, -0.5 + 7 / 16, 0);
+        s1.rotation.y = Math.PI / 4;
+        const s2 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_STEM_GEO, stemM);
+        s2.position.set(0, -0.5 + 7 / 16, 0);
+        s2.rotation.y = -Math.PI / 4;
+        visual.add(l1, l2, l3, s1, s2);
+      }
     } else if (
       shortId === 'sunflower' ||
       shortId === 'lilac' ||
@@ -5950,8 +6177,8 @@ export function buildBlockObject(
     }
   } else if (shape === 'cactus') {
     const sideM = getNamedCutoutMaterial('cactus_side', maxAnisotropy);
-    const topM = getNamedCutoutMaterial('cactus_top', maxAnisotropy);
-    const botM = getNamedCutoutMaterial('cactus_bottom', maxAnisotropy);
+    const topM = connect.plantUp ? SHARED_PROXY_MAT : getNamedCutoutMaterial('cactus_top', maxAnisotropy);
+    const botM = connect.plantDown ? SHARED_PROXY_MAT : getNamedCutoutMaterial('cactus_bottom', maxAnisotropy);
     const tbCap = new THREE.Mesh(SHARED_CACTUS_TB_GEO, [
       SHARED_PROXY_MAT, SHARED_PROXY_MAT, topM, botM, SHARED_PROXY_MAT, SHARED_PROXY_MAT,
     ]);

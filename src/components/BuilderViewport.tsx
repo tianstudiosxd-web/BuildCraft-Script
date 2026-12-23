@@ -13,6 +13,7 @@ import {
   formatBlockSpec,
   getBlockConnectMap,
   getPottedBlockIdForPlant,
+  getStackablePlantGroup,
   isAxisRotatableId,
   isChestBlockId,
   isDoorBlockId,
@@ -361,14 +362,27 @@ export const BuilderViewport = memo(function BuilderViewport({
       if (disposed || !mountRef.current) return;
 
     const isSoftwareGl = detectSoftwareWebGL();
+    const isWindows = /Windows/i.test(navigator.userAgent);
+    const isIPadOs = navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1;
     const isMobileOrTablet =
       /Android|iPhone|iPad|iPod|Tablet/i.test(navigator.userAgent) ||
-      (typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches) ||
-      ('ontouchstart' in window && navigator.maxTouchPoints > 0);
+      isIPadOs ||
+      (!isWindows &&
+        typeof window.matchMedia === 'function' &&
+        window.matchMedia('(pointer: coarse)').matches);
+    const getTargetPixelRatio = () => {
+      if (isSoftwareGl) return 1;
+      const dpr = window.devicePixelRatio || 1;
+      if (isMobileOrTablet) {
+        const area = Math.max(container.clientWidth, 1) * Math.max(container.clientHeight, 1);
+        return Math.min(dpr, area > 1_000_000 ? 1.5 : 2);
+      }
+      return Math.min(dpr, 2);
+    };
     let renderer: THREE.WebGLRenderer;
     try {
       renderer = new THREE.WebGLRenderer({
-        antialias: !isSoftwareGl && !isMobileOrTablet,
+        antialias: !isSoftwareGl,
         powerPreference: isMobileOrTablet ? 'default' : 'high-performance',
       });
     } catch {
@@ -379,10 +393,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.94;
-    // Use integer DPR=1 on phones/tablets to minimize VRAM & prevent non-integer scaling driver bugs on Mali/PowerVR GPUs
-    renderer.setPixelRatio(
-      isSoftwareGl || isMobileOrTablet ? 1 : Math.min(window.devicePixelRatio || 1, 1.25),
-    );
+    renderer.setPixelRatio(getTargetPixelRatio());
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     renderer.shadowMap.autoUpdate = false;
@@ -395,8 +406,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     container.appendChild(renderer.domElement);
 
     const maxAniso = isMobileOrTablet
-      ? Math.min(renderer.capabilities.getMaxAnisotropy(), 2)
-      : renderer.capabilities.getMaxAnisotropy();
+      ? Math.min(renderer.capabilities.getMaxAnisotropy(), 8)
+      : Math.min(renderer.capabilities.getMaxAnisotropy(), 16);
     let isContextLost = false;
 
     const scene = new THREE.Scene();
@@ -450,7 +461,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     // Warm afternoon sun elevation (~30°) so the sun disc, Mie glow & ocean reflection shimmer naturally in view
     keyLight.position.set(26, 19, 22);
     keyLight.castShadow = !isSoftwareGl;
-    const shadowMapSize = isMobileOrTablet ? 512 : 1024;
+    const shadowMapSize = isMobileOrTablet ? 1024 : 2048;
     keyLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
     keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 90;
@@ -459,8 +470,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
     keyLight.shadow.camera.bottom = -d;
-    keyLight.shadow.bias = -0.0006;
-    keyLight.shadow.normalBias = 0.025;
+    keyLight.shadow.bias = -0.0004;
+    keyLight.shadow.normalBias = 0.02;
     scene.add(keyLight);
 
     const rimLight = new THREE.DirectionalLight('#a4c6f2', 0.32);
@@ -2298,6 +2309,23 @@ export const BuilderViewport = memo(function BuilderViewport({
               }
             }
           }
+          // Propagate vertical column updates for stacked plants (bamboo leaf heights, kelp tips, vines, dripleaf)
+          const plantGroup =
+            (nextId && getStackablePlantGroup(nextId)) ||
+            (prevId && getStackablePlantGroup(prevId)) ||
+            null;
+          if (plantGroup === 'bamboo') {
+            for (let dy = cy - 1; dy >= 0; dy--) {
+              const nk = `${cx},${dy},${cz}`;
+              if (!targetBlocks[nk] || getStackablePlantGroup(targetBlocks[nk]) !== 'bamboo') break;
+              affected.add(nk);
+            }
+            for (let dy = cy + 1; dy <= MAX_HEIGHT; dy++) {
+              const nk = `${cx},${dy},${cz}`;
+              if (!targetBlocks[nk] || getStackablePlantGroup(targetBlocks[nk]) !== 'bamboo') break;
+              affected.add(nk);
+            }
+          }
         }
         // Placing or breaking a chest can shift double-chest pairing further down the row (>1 block away).
         if (hasChestChange) {
@@ -3354,6 +3382,12 @@ export const BuilderViewport = memo(function BuilderViewport({
 
       if (button === 2) {
         if (rawHitKey) {
+          if (curMode === 'interact') {
+            if (interactFn && isInteractableBlockId(rawHitId)) {
+              interactFn(rawHitKey, null);
+            }
+            return;
+          }
           const [bx, by, bz] = parseBlockKey(rawHitKey);
           delFn(bx, by, bz);
         }
@@ -3963,6 +3997,12 @@ export const BuilderViewport = memo(function BuilderViewport({
       clearViewportResizeSchedule();
       const apply = () => {
         if (disposed || isContextLost) return;
+        const targetDpr = getTargetPixelRatio();
+        if (Math.abs(renderer.getPixelRatio() - targetDpr) > 0.01) {
+          renderer.setPixelRatio(targetDpr);
+          lastCanvasW = 0;
+          lastCanvasH = 0;
+        }
         syncSizeNow(undefined, undefined, true);
       };
       viewportResizeRaf = requestAnimationFrame(() => {
@@ -4354,7 +4394,7 @@ export const BuilderViewport = memo(function BuilderViewport({
             </div>
           )}
 
-          {/* Top-right Camera Switch (FPS / Free Cam) + Exit Preview buttons */}
+          {/* Top-right Camera Switch (Tour Mode / Build Mode) + Exit Preview buttons */}
           <div className="pointer-events-none absolute top-3 right-3 z-50 flex items-center gap-1.5">
             {onPreviewCameraModeChange && (
               <button
@@ -4362,10 +4402,10 @@ export const BuilderViewport = memo(function BuilderViewport({
                 onClick={() => onPreviewCameraModeChange(previewCameraMode === 'fps' ? 'free' : 'fps')}
                 title={
                   previewCameraMode === 'fps'
-                    ? 'Ganti ke Kamera Bebas (Terbang & Build) [C]'
-                    : 'Ganti ke Kamera FPS [C]'
+                    ? 'Ganti ke Build Mode [C]'
+                    : 'Ganti ke Tour Mode [C]'
                 }
-                aria-label={previewCameraMode === 'fps' ? 'Switch to Free Camera' : 'Switch to FPS Camera'}
+                aria-label={previewCameraMode === 'fps' ? 'Switch to Build Mode' : 'Switch to Tour Mode'}
                 className={`pointer-events-auto flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold shadow-lg transition-colors ${
                   previewCameraMode === 'free'
                     ? 'border-sky-400/70 bg-sky-500/85 text-slate-950 hover:bg-sky-400'
@@ -4375,12 +4415,12 @@ export const BuilderViewport = memo(function BuilderViewport({
                 {previewCameraMode === 'free' ? (
                   <>
                     <Video className="h-3.5 w-3.5" />
-                    <span>Bebas</span>
+                    <span>Build Mode</span>
                   </>
                 ) : (
                   <>
                     <Eye className="h-3.5 w-3.5" />
-                    <span>FPS</span>
+                    <span>Tour Mode</span>
                   </>
                 )}
               </button>

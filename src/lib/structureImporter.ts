@@ -996,7 +996,7 @@ function normalizeBedrockBlockId(baseId: string, states: NbtCompound, val = 0): 
       const raw = normalizeStrState(states.sapling_type);
       const t = ALL_LEGACY_WOODS.includes(raw as (typeof ALL_LEGACY_WOODS)[number])
         ? raw
-        : ALL_LEGACY_WOODS[val % ALL_LEGACY_WOODS.length] || 'oak';
+        : ALL_LEGACY_WOODS[(val & 7) % ALL_LEGACY_WOODS.length] || 'oak';
       return `minecraft:${t}_sapling`;
     }
     case 'minecraft:bamboo_sapling':
@@ -1166,6 +1166,16 @@ function normalizeBedrockBlockId(baseId: string, states: NbtCompound, val = 0): 
       const t = normalizeStrState(states.flower_type);
       if (t && RED_FLOWER_MAP[t]) return RED_FLOWER_MAP[t];
       return RED_FLOWER_BY_VAL[val % RED_FLOWER_BY_VAL.length] ?? 'minecraft:poppy';
+    }
+    case 'minecraft:orchid':
+    case 'minecraft:houstonia':
+    case 'minecraft:tulip_red':
+    case 'minecraft:tulip_orange':
+    case 'minecraft:tulip_white':
+    case 'minecraft:tulip_pink':
+    case 'minecraft:oxeye': {
+      const short = baseId.slice('minecraft:'.length);
+      return RED_FLOWER_MAP[short] ?? baseId;
     }
     case 'minecraft:stonecutter_block':
       return 'minecraft:stonecutter';
@@ -1455,18 +1465,161 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
     throw new Error('Invalid .mcstructure file (missing block_palette).');
   }
 
-  const blockPosData =
+  const blockPosDataRaw =
     defaultPalette?.block_position_data &&
     typeof defaultPalette.block_position_data === 'object' &&
     !Array.isArray(defaultPalette.block_position_data)
       ? (defaultPalette.block_position_data as NbtCompound)
+      : structure.block_position_data &&
+        typeof structure.block_position_data === 'object' &&
+        !Array.isArray(structure.block_position_data)
+      ? (structure.block_position_data as NbtCompound)
       : null;
+
+  const originList = Array.isArray(root.structure_world_origin) ? root.structure_world_origin : null;
+  const originX = originList && Number.isFinite(Number(originList[0])) ? Math.trunc(Number(originList[0])) : 0;
+  const originY = originList && Number.isFinite(Number(originList[1])) ? Math.trunc(Number(originList[1])) : 0;
+  const originZ = originList && Number.isFinite(Number(originList[2])) ? Math.trunc(Number(originList[2])) : 0;
+
+  const unwrapBlockEntity = (raw: unknown): NbtCompound | null => {
+    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return null;
+    const obj = raw as NbtCompound;
+    if (obj.block_entity_data && typeof obj.block_entity_data === 'object' && !Array.isArray(obj.block_entity_data)) {
+      return obj.block_entity_data as NbtCompound;
+    }
+    if (
+      obj.PlantBlock !== undefined ||
+      obj.plantBlock !== undefined ||
+      obj.plant_block !== undefined ||
+      obj.item !== undefined ||
+      obj.Item !== undefined ||
+      obj.Items !== undefined ||
+      obj.SkullType !== undefined ||
+      obj.Base !== undefined ||
+      obj.id !== undefined ||
+      obj.color !== undefined
+    ) {
+      return obj;
+    }
+    return null;
+  };
+
+  // Fallback map keyed by local (x, y, z) in case flatIdx order differs across third-party exporters
+  const beByRelPos = new Map<string, NbtCompound>();
+  if (blockPosDataRaw) {
+    for (const val of Object.values(blockPosDataRaw)) {
+      const be = unwrapBlockEntity(val);
+      if (!be) continue;
+      if (be.x !== undefined && be.y !== undefined && be.z !== undefined) {
+        const bx = Math.trunc(Number(be.x));
+        const by = Math.trunc(Number(be.y));
+        const bz = Math.trunc(Number(be.z));
+        if (Number.isFinite(bx) && Number.isFinite(by) && Number.isFinite(bz)) {
+          const rx = bx - originX;
+          const ry = by - originY;
+          const rz = bz - originZ;
+          if (rx >= 0 && rx < sizeX && ry >= 0 && ry < sizeY && rz >= 0 && rz < sizeZ) {
+            beByRelPos.set(`${rx},${ry},${rz}`, be);
+          } else if (bx >= 0 && bx < sizeX && by >= 0 && by < sizeY && bz >= 0 && bz < sizeZ) {
+            beByRelPos.set(`${bx},${by},${bz}`, be);
+          }
+        }
+      }
+    }
+  }
 
   const paletteEntries = blockPaletteRaw.map((entry) =>
     entry && typeof entry === 'object' && !Array.isArray(entry)
       ? convertBedrockPaletteEntry(entry as NbtCompound)
       : null,
   );
+
+  const LEGACY_POT_ITEM_IDS: Record<number, string> = {
+    6: 'minecraft:sapling',
+    31: 'minecraft:tallgrass',
+    32: 'minecraft:deadbush',
+    37: 'minecraft:yellow_flower',
+    38: 'minecraft:red_flower',
+    39: 'minecraft:brown_mushroom',
+    40: 'minecraft:red_mushroom',
+    81: 'minecraft:cactus',
+    418: 'minecraft:bamboo',
+  };
+
+  const resolvePottedIdFromBe = (beData: NbtCompound): string | null => {
+    const rawPlantObj =
+      beData.PlantBlock ?? beData.plantBlock ?? beData.plant_block ?? beData.Block ?? beData.plant;
+    if (typeof rawPlantObj === 'string' && rawPlantObj.trim()) {
+      const s = rawPlantObj.trim().toLowerCase();
+      const full = s.startsWith('minecraft:') ? s : `minecraft:${s}`;
+      const norm = normalizeBedrockBlockId(full.replace(/^minecraft:potted_/, 'minecraft:'), {}, 0);
+      return getPottedBlockIdForPlant(norm) ?? getPottedBlockIdForPlant(full);
+    }
+    if (rawPlantObj && typeof rawPlantObj === 'object' && !Array.isArray(rawPlantObj)) {
+      const plantBlock = rawPlantObj as NbtCompound;
+      const nameRaw =
+        typeof plantBlock.name === 'string' && plantBlock.name.trim()
+          ? plantBlock.name
+          : typeof plantBlock.id === 'string' && plantBlock.id.trim()
+          ? plantBlock.id
+          : '';
+      if (nameRaw) {
+        const rawPlantName = nameRaw.trim().toLowerCase();
+        const fullPlantName = rawPlantName.startsWith('minecraft:')
+          ? rawPlantName
+          : `minecraft:${rawPlantName}`;
+        const strippedPotted = fullPlantName.startsWith('minecraft:potted_')
+          ? `minecraft:${fullPlantName.slice('minecraft:potted_'.length)}`
+          : fullPlantName;
+        const plantStates =
+          plantBlock.states && typeof plantBlock.states === 'object' && !Array.isArray(plantBlock.states)
+            ? (plantBlock.states as NbtCompound)
+            : {};
+        const plantValRaw = plantBlock.val ?? plantBlock.data ?? plantBlock.Damage ?? 0;
+        const plantVal = Number(plantValRaw);
+        const normalizedPlant = normalizeBedrockBlockId(
+          strippedPotted,
+          plantStates,
+          Number.isFinite(plantVal) ? plantVal : 0,
+        );
+        const resolved =
+          getPottedBlockIdForPlant(normalizedPlant) ??
+          getPottedBlockIdForPlant(strippedPotted) ??
+          getPottedBlockIdForPlant(fullPlantName);
+        if (resolved) return resolved;
+      }
+    }
+
+    const rawItem = beData.item ?? beData.Item ?? beData.item_id;
+    if (rawItem !== undefined && rawItem !== null) {
+      let rawItemName = '';
+      if (typeof rawItem === 'string' && rawItem.trim()) {
+        rawItemName = rawItem.trim().toLowerCase();
+        if (!rawItemName.startsWith('minecraft:')) rawItemName = `minecraft:${rawItemName}`;
+        if (rawItemName.startsWith('minecraft:potted_')) {
+          rawItemName = `minecraft:${rawItemName.slice('minecraft:potted_'.length)}`;
+        }
+      } else {
+        const numId = Number(rawItem);
+        if (Number.isFinite(numId) && LEGACY_POT_ITEM_IDS[numId]) {
+          rawItemName = LEGACY_POT_ITEM_IDS[numId];
+        }
+      }
+      if (rawItemName) {
+        const mData = Number(beData.mData ?? beData.data ?? beData.Damage ?? beData.aux ?? 0);
+        const normalizedItem = normalizeBedrockBlockId(
+          rawItemName,
+          {},
+          Number.isFinite(mData) ? mData : 0,
+        );
+        return (
+          getPottedBlockIdForPlant(normalizedItem) ??
+          getPottedBlockIdForPlant(rawItemName)
+        );
+      }
+    }
+    return null;
+  };
 
   const rawEntries: Array<[number, number, number, string]> = [];
   const rawChestMap = new Map<string, (ChestSlotItem | null)[]>();
@@ -1484,15 +1637,10 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
         if (!entry) continue;
 
         let spec = entry.spec;
-        const posDataRaw = blockPosData?.[String(flatIdx)];
         const beData =
-          posDataRaw &&
-          typeof posDataRaw === 'object' &&
-          !Array.isArray(posDataRaw) &&
-          (posDataRaw as NbtCompound).block_entity_data &&
-          typeof (posDataRaw as NbtCompound).block_entity_data === 'object'
-            ? ((posDataRaw as NbtCompound).block_entity_data as NbtCompound)
-            : null;
+          unwrapBlockEntity(blockPosDataRaw?.[String(flatIdx)]) ??
+          beByRelPos.get(`${x},${y},${z}`) ??
+          null;
 
         if (entry.isBed && (spec === 'minecraft:bed' || spec.startsWith('minecraft:bed['))) {
           const colorIdx = Number(beData?.color ?? 14);
@@ -1505,65 +1653,24 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
         } else if (entry.isSkull && beData && beData.SkullType !== undefined) {
           const skullId = SKULL_TYPE_IDS[Number(beData.SkullType)] ?? 'minecraft:skeleton_skull';
           spec = spec.replace(/^minecraft:skeleton_skull/, skullId);
-        } else if (
-          beData &&
-          spec.split('[')[0] === 'minecraft:flower_pot' &&
-          (String(beData.id ?? '').toLowerCase() === 'flowerpot' ||
+        } else if (beData && spec.split('[')[0] === 'minecraft:flower_pot') {
+          const beId = String(beData.id ?? '').toLowerCase();
+          if (
+            beId === 'flowerpot' ||
+            beId === 'flower_pot' ||
+            beId === 'minecraft:flower_pot' ||
             beData.PlantBlock !== undefined ||
-            beData.item !== undefined)
-        ) {
-          let pottedId: string | null = null;
-          const plantBlock =
-            beData.PlantBlock && typeof beData.PlantBlock === 'object' && !Array.isArray(beData.PlantBlock)
-              ? (beData.PlantBlock as NbtCompound)
-              : null;
-          if (plantBlock && typeof plantBlock.name === 'string' && plantBlock.name.trim()) {
-            const rawPlantName = plantBlock.name.trim().toLowerCase();
-            const fullPlantName = rawPlantName.startsWith('minecraft:')
-              ? rawPlantName
-              : `minecraft:${rawPlantName}`;
-            const plantStates =
-              plantBlock.states && typeof plantBlock.states === 'object' && !Array.isArray(plantBlock.states)
-                ? (plantBlock.states as NbtCompound)
-                : {};
-            const plantVal =
-              typeof plantBlock.val === 'number' && Number.isFinite(plantBlock.val) ? plantBlock.val : 0;
-            const normalizedPlant = normalizeBedrockBlockId(fullPlantName, plantStates, plantVal);
-            pottedId =
-              getPottedBlockIdForPlant(normalizedPlant) ??
-              getPottedBlockIdForPlant(fullPlantName);
-          } else if (beData.item !== undefined && beData.item !== null) {
-            const LEGACY_POT_ITEM_IDS: Record<number, string> = {
-              6: 'minecraft:sapling',
-              31: 'minecraft:tallgrass',
-              32: 'minecraft:deadbush',
-              37: 'minecraft:yellow_flower',
-              38: 'minecraft:red_flower',
-              39: 'minecraft:brown_mushroom',
-              40: 'minecraft:red_mushroom',
-              81: 'minecraft:cactus',
-            };
-            let rawItemName = '';
-            if (typeof beData.item === 'string' && beData.item.trim()) {
-              rawItemName = beData.item.trim().toLowerCase();
-              if (!rawItemName.startsWith('minecraft:')) rawItemName = `minecraft:${rawItemName}`;
-            } else if (typeof beData.item === 'number' && LEGACY_POT_ITEM_IDS[beData.item]) {
-              rawItemName = LEGACY_POT_ITEM_IDS[beData.item];
+            beData.plantBlock !== undefined ||
+            beData.plant_block !== undefined ||
+            beData.Block !== undefined ||
+            beData.plant !== undefined ||
+            beData.item !== undefined ||
+            beData.Item !== undefined
+          ) {
+            const pottedId = resolvePottedIdFromBe(beData);
+            if (pottedId) {
+              spec = pottedId;
             }
-            if (rawItemName) {
-              const mData = Number(beData.mData ?? beData.data ?? 0);
-              const normalizedItem = normalizeBedrockBlockId(
-                rawItemName,
-                {},
-                Number.isFinite(mData) ? mData : 0,
-              );
-              pottedId =
-                getPottedBlockIdForPlant(normalizedItem) ??
-                getPottedBlockIdForPlant(rawItemName);
-            }
-          }
-          if (pottedId) {
-            spec = pottedId;
           }
         }
 
