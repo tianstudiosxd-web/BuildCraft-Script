@@ -86,6 +86,7 @@ import {
   type ExportFormat,
 } from '../lib/mcstructureGenerator';
 import { isVoxelCellOccupied } from '../lib/chunkMesher';
+import { cascadeRemoveUnsupportedBlocks, validateBlockPlacement } from '../lib/placementRules';
 
 interface BuilderWorkspaceProps {
   onBackHome: () => void;
@@ -583,26 +584,30 @@ export function BuilderWorkspace({
         }
       }
 
-      if (isBedBlockId(selectedBlockId)) {
-        const [dx, dz] = facingToBedOffset(usedFacing);
-        const hx = x + dx;
-        const hz = z + dz;
-        if (hx < GRID_MIN_XZ || hx > GRID_MAX_XZ || hz < GRID_MIN_XZ || hz > GRID_MAX_XZ) {
-          showToast('Not enough space for 2-block bed here.');
-          return;
-        }
-        if (isVoxelCellOccupied(blocksRef.current, hx, y, hz)) {
-          showToast('Space blocked for 2-block bed head.');
-          return;
-        }
+      const spec = formatBlockSpec(selectedBlockId, usedFacing, usedWall, ctx.half, usedVertical, ctx.axis);
+      const placementCheck = validateBlockPlacement(spec, x, y, z, blocksRef.current);
+      if (!placementCheck.valid) {
+        showToast(placementCheck.reason ?? 'Cannot place block here.', 'warning');
+        return;
       }
 
-      const spec = formatBlockSpec(selectedBlockId, usedFacing, usedWall, ctx.half, usedVertical, ctx.axis);
+      let detachedKeys: string[] = [];
       commitBlocks((prev) => {
         if (isVoxelCellOccupied(prev, x, y, z)) return prev;
+        if (!validateBlockPlacement(spec, x, y, z, prev).valid) return prev;
         if (prev[key] === spec) return prev;
-        return { ...prev, [key]: spec };
+        const placed = { ...prev, [key]: spec };
+        const res = cascadeRemoveUnsupportedBlocks(placed, [key]);
+        detachedKeys = res.detachedKeys;
+        return res.blocks;
       });
+      if (detachedKeys.length > 0) {
+        const detachedSet = new Set(detachedKeys);
+        setSelectedKeys((prev) => prev.filter((k) => !detachedSet.has(k)));
+        showToast(
+          `Detached ${detachedKeys.length} unsupported block${detachedKeys.length === 1 ? '' : 's'}.`,
+        );
+      }
     },
     [autoFace, commitBlocks, facing, manualVertical, manualWall, selectedBlockId, showToast],
   );
@@ -688,21 +693,6 @@ export function BuilderWorkspace({
           ? Boolean(oldSpec.open)
           : false;
 
-      if (isBedBlockId(selectedBlockId) && !isBedBlockId(oldSpec.baseId)) {
-        const [dx, dz] = facingToBedOffset(usedFacing);
-        const hx = x + dx;
-        const hz = z + dz;
-        if (hx < GRID_MIN_XZ || hx > GRID_MAX_XZ || hz < GRID_MIN_XZ || hz > GRID_MAX_XZ) {
-          showToast('Not enough space for 2-block bed here.');
-          return;
-        }
-        const headKey = makeBlockKey(hx, y, hz);
-        if (blocksRef.current[headKey] && headKey !== blockKey) {
-          showToast('Space blocked for 2-block bed head.');
-          return;
-        }
-      }
-
       const nextSpec = formatBlockSpec(
         selectedBlockId,
         usedFacing,
@@ -713,10 +703,35 @@ export function BuilderWorkspace({
         usedOpen,
       );
       if (nextSpec === oldRawId) return;
+
+      const blocksWithoutOld = { ...blocksRef.current };
+      delete blocksWithoutOld[blockKey];
+      const skipOccupancy =
+        (isDoorBlockId(selectedBlockId) && isDoorBlockId(oldSpec.baseId)) ||
+        (isBedBlockId(selectedBlockId) && isBedBlockId(oldSpec.baseId));
+      const replaceCheck = validateBlockPlacement(nextSpec, x, y, z, blocksWithoutOld, {
+        skipOccupancy,
+      });
+      if (!replaceCheck.valid) {
+        showToast(replaceCheck.reason ?? 'Cannot replace with this block here.', 'warning');
+        return;
+      }
+
+      let detachedKeys: string[] = [];
       commitBlocks((prev) => {
         if (!(blockKey in prev) || prev[blockKey] === nextSpec) return prev;
-        return { ...prev, [blockKey]: nextSpec };
+        const updated = { ...prev, [blockKey]: nextSpec };
+        const res = cascadeRemoveUnsupportedBlocks(updated, [blockKey]);
+        detachedKeys = res.detachedKeys;
+        return res.blocks;
       });
+      if (detachedKeys.length > 0) {
+        const detachedSet = new Set(detachedKeys);
+        setSelectedKeys((prev) => prev.filter((k) => !detachedSet.has(k)));
+        showToast(
+          `Detached ${detachedKeys.length} unsupported block${detachedKeys.length === 1 ? '' : 's'}.`,
+        );
+      }
     },
     [autoFace, commitBlocks, facing, manualVertical, manualWall, selectedBlockId, showToast],
   );
@@ -879,15 +894,26 @@ export function BuilderWorkspace({
         lockedFloorKeysRef.current.add(key);
         setLockedFloorKeys(Array.from(lockedFloorKeysRef.current));
       }
+      let detachedKeys: string[] = [];
       commitBlocks((prev) => {
         if (!(key in prev)) return prev;
         const next = { ...prev };
         delete next[key];
-        return next;
+        const res = cascadeRemoveUnsupportedBlocks(next, [key]);
+        detachedKeys = res.detachedKeys;
+        return res.blocks;
       });
-      setSelectedKeys((prev) => prev.filter((k) => k !== key));
+      if (detachedKeys.length > 0) {
+        const removedSet = new Set([key, ...detachedKeys]);
+        setSelectedKeys((prev) => prev.filter((k) => !removedSet.has(k)));
+        showToast(
+          `Detached ${detachedKeys.length} unsupported block${detachedKeys.length === 1 ? '' : 's'}.`,
+        );
+      } else {
+        setSelectedKeys((prev) => prev.filter((k) => k !== key));
+      }
     },
-    [commitBlocks],
+    [commitBlocks, showToast],
   );
 
   const handleToggleSelect = useCallback((key: string) => {

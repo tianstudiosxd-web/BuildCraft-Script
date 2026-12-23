@@ -10,6 +10,7 @@ import {
   cameraDirToFacing,
   facingToBedOffset,
   facingToRotationY,
+  formatBlockSpec,
   getBlockConnectMap,
   getPottedBlockIdForPlant,
   isAxisRotatableId,
@@ -18,6 +19,7 @@ import {
   isFlowerPotBlockId,
   isSlabBlockId,
   isTrapdoorBlockId,
+  normalToWallMount,
   parseBlockSpec,
   updateBlockConnectForKeys,
   type BlockAxis,
@@ -27,6 +29,7 @@ import {
   type BlockVertical,
   type BlockWallMount,
 } from '../lib/blocks';
+import { validateBlockPlacement } from '../lib/placementRules';
 import {
   BlockShapeCache,
   MinecraftChunkMesher,
@@ -2818,6 +2821,34 @@ export const BuilderViewport = memo(function BuilderViewport({
             })(),
         );
       const curMode = propsRef.current.mode;
+      let isInvalidPlacement = false;
+      if (curMode === 'place' && !isLockedSlot && !isPotTarget && !isSlabMergeTarget) {
+        const selId = propsRef.current.selectedBlockId;
+        const selDef = BLOCK_MAP.get(selId);
+        const effAutoFace = isFreeCam || propsRef.current.autoFace;
+        const hitWall = normalToWallMount(target.ctx.normal[0], target.ctx.normal[1], target.ctx.normal[2]);
+        const usedWall: BlockWallMount =
+          selDef?.wallMountable && !effAutoFace ? propsRef.current.manualWall : hitWall;
+        let usedFacing = effAutoFace ? target.ctx.facing : propsRef.current.facing;
+        let usedVertical = effAutoFace
+          ? target.ctx.vertical
+          : selDef?.verticalRotatable || selId === 'minecraft:hopper'
+          ? propsRef.current.manualVertical
+          : 'none';
+        if (effAutoFace && selId === 'minecraft:cocoa' && hitWall !== 'floor' && hitWall !== 'ceiling') {
+          usedFacing = hitWall;
+        } else if (effAutoFace && selId === 'minecraft:hopper') {
+          if (hitWall === 'floor' || hitWall === 'ceiling') {
+            usedVertical = 'down';
+          } else {
+            usedVertical = 'none';
+            const opp: Record<BlockFacing, BlockFacing> = { north: 'south', south: 'north', east: 'west', west: 'east' };
+            usedFacing = opp[hitWall];
+          }
+        }
+        const previewSpec = formatBlockSpec(selId, usedFacing, usedWall, target.ctx.half, usedVertical, target.ctx.axis);
+        isInvalidPlacement = !validateBlockPlacement(previewSpec, x, y, z, propsRef.current.blocks).valid;
+      }
       const isExistingTargetMode =
         curMode === 'delete' ||
         curMode === 'replace' ||
@@ -2827,14 +2858,14 @@ export const BuilderViewport = memo(function BuilderViewport({
         isPotTarget;
       const existingRawId = isExistingTargetMode ? propsRef.current.blocks[key] : undefined;
       const existingConnectKey = existingRawId ? (connectCache.get(key)?.key ?? '') : '';
-      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${curMode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${isLockedSlot ? 1 : 0}|${isPotTarget ? 1 : 0}|${isSlabMergeTarget ? 1 : 0}|${existingRawId ?? ''}|${existingConnectKey}`;
+      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${curMode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${propsRef.current.facing}|${propsRef.current.manualWall}|${propsRef.current.manualVertical}|${isLockedSlot ? 1 : 0}|${isInvalidPlacement ? 1 : 0}|${isPotTarget ? 1 : 0}|${isSlabMergeTarget ? 1 : 0}|${existingRawId ?? ''}|${existingConnectKey}`;
       if (sig === lastHoverSig) return;
       lastHoverSig = sig;
 
       indicatorGroup.position.set(x, y + 0.5, z);
       indicatorGroup.visible = true;
 
-      if (curMode === 'place' && !isLockedSlot && !isPotTarget && !isSlabMergeTarget) {
+      if (curMode === 'place' && !isLockedSlot && !isInvalidPlacement && !isPotTarget && !isSlabMergeTarget) {
         const [hnx, hny, hnz] = target.ctx.normal;
         attachFace.visible = true;
         attachFace.position.set(-hnx * 0.495, -hny * 0.495, -hnz * 0.495);
@@ -2853,7 +2884,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       lastNormalY = target.ctx.normal[1];
       lastAxis = target.ctx.axis;
       updateIndicatorStyle(target.ctx.half, target.ctx.vertical, target.ctx.axis, forceAuto);
-      if (isLockedSlot) {
+      if (isLockedSlot || isInvalidPlacement) {
         indicatorLineMat.color.set('#dc2626');
         indicatorLineMat.opacity = 0.88;
         indicatorFillMat.color.set('#ef4444');
