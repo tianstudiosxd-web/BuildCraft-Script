@@ -216,7 +216,7 @@ export function BuilderWorkspace({
   const [startMenuClosable, setStartMenuClosable] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'dirty'>('idle');
   const [previewMode, setPreviewMode] = useState(false);
-  const [previewCameraMode, setPreviewCameraMode] = useState<'fps' | 'free'>('fps');
+  const [previewCameraMode, setPreviewCameraMode] = useState<'fps' | 'free'>('free');
   const [freeCamBlocksOpen, setFreeCamBlocksOpen] = useState(false);
   const isFreeCam = previewMode && previewCameraMode === 'free';
   const isFreeCamRef = useRef(false);
@@ -267,7 +267,8 @@ export function BuilderWorkspace({
   const enterPreviewMode = useCallback(() => {
     setProjectsOpen(false);
     setActiveChestKey(null);
-    setPreviewCameraMode('fps');
+    setPreviewCameraMode('free');
+    setMode('interact');
     setFreeCamBlocksOpen(false);
     setPreviewMode(true);
     const lockLandscape = () => {
@@ -303,7 +304,7 @@ export function BuilderWorkspace({
 
   const exitPreviewMode = useCallback(() => {
     setPreviewMode(false);
-    setPreviewCameraMode('fps');
+    setPreviewCameraMode('free');
     setFreeCamBlocksOpen(false);
     setActiveChestKey(null);
     try {

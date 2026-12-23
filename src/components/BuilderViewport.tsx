@@ -186,7 +186,7 @@ export const BuilderViewport = memo(function BuilderViewport({
   importedFloorMode = false,
   lockedFloorKeys = [],
   previewMode = false,
-  previewCameraMode = 'fps',
+  previewCameraMode = 'free',
   previewPaused = false,
   onExitPreview,
   onPreviewCameraModeChange,
@@ -200,8 +200,16 @@ export const BuilderViewport = memo(function BuilderViewport({
   const previewPromptRef = useRef<HTMLDivElement>(null);
   const previewCrosshairRef = useRef<HTMLDivElement>(null);
   const [pointerLocked, setPointerLocked] = useState(false);
-  const [isTouchDevice, setIsTouchDevice] = useState(false);
-  const [isPortrait, setIsPortrait] = useState(false);
+  const [isTouchDevice, setIsTouchDevice] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const uaMobile = /Android|iPhone|iPad|iPod|Tablet/i.test(navigator.userAgent);
+    return 'ontouchstart' in window || navigator.maxTouchPoints > 0 || coarse || uaMobile;
+  });
+  const [isPortrait, setIsPortrait] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return window.innerHeight > window.innerWidth;
+  });
   const [activeDpadDir, setActiveDpadDir] = useState<{ f: boolean; b: boolean; l: boolean; r: boolean }>({
     f: false,
     b: false,
@@ -344,7 +352,6 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     let disposed = false;
     let bootRaf = 0;
-    let bootTimer = 0;
     let cleanupScene: (() => void) | null = null;
 
     const initScene = () => {
@@ -395,6 +402,9 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
+    renderer.setSize(width, height, false);
+    let lastCanvasW = width;
+    let lastCanvasH = height;
     const camera = new THREE.PerspectiveCamera(46, width / height, 0.05, 480);
     camera.position.set(11, 10, 12);
 
@@ -1788,6 +1798,39 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
     };
 
+    const renderImmediate = () => {
+      updateDynamicAtmosphere(performance.now());
+      if (previewActive && !isFreeCam) {
+        renderer.autoClear = true;
+        renderer.render(scene, camera);
+        renderer.autoClear = false;
+        renderer.clearDepth();
+        renderer.render(handController.scene, handController.camera);
+        renderer.autoClear = true;
+      } else {
+        renderer.autoClear = true;
+        renderer.render(scene, camera);
+      }
+    };
+
+    const syncSizeNow = (w?: number, h?: number, redraw = false) => {
+      const nextW = Math.max(Math.floor(w ?? container.clientWidth), 1);
+      const nextH = Math.max(Math.floor(h ?? container.clientHeight), 1);
+      if (nextW === lastCanvasW && nextH === lastCanvasH) return;
+      lastCanvasW = nextW;
+      lastCanvasH = nextH;
+      const aspect = nextW / nextH;
+      camera.aspect = aspect;
+      camera.updateProjectionMatrix();
+      handController.resize(aspect);
+      renderer.setSize(nextW, nextH, false);
+      indicatorLineMat.resolution.set(nextW, nextH);
+      indicatorWireOccludedMat.resolution.set(nextW, nextH);
+      previewOutlineMat.resolution.set(nextW, nextH);
+      previewOutlineOccludedMat.resolution.set(nextW, nextH);
+      if (redraw) renderImmediate();
+    };
+
     const setPreviewCameraMode = (nextMode: 'fps' | 'free') => {
       const nextFree = nextMode === 'free';
       if (nextFree === isFreeCam) return;
@@ -1833,6 +1876,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         playerState.onGround = false;
         handController.resetEquip();
       }
+      renderImmediate();
     };
 
     const setPreviewMode = (active: boolean) => {
@@ -1884,7 +1928,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         camera.near = 0.05;
         camera.far = savedEditorFar;
         camera.updateProjectionMatrix();
-        handController.resize(Math.max(container.clientWidth, 1) / Math.max(container.clientHeight, 1));
+        syncSizeNow(undefined, undefined, false);
         handController.resetEquip();
 
         previewLastTime = performance.now();
@@ -1926,6 +1970,8 @@ export const BuilderViewport = memo(function BuilderViewport({
         selectionGroup.visible = true;
         gridGroup.visible = propsRef.current.showGrid;
         lastHoverSig = '';
+        syncSizeNow(undefined, undefined, false);
+        renderImmediate();
         requestRender();
       }
     };
@@ -2323,6 +2369,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     ) {
       const m = propsRef.current.mode;
       if (m !== 'select') cancelDragSelect();
+      if (m !== 'place') attachFace.visible = false;
       const effAuto = forceAuto || isFreeCam || propsRef.current.autoFace;
       const selId = propsRef.current.selectedBlockId;
       const def = BLOCK_MAP.get(selId);
@@ -3797,16 +3844,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       if (resizeRafId) return;
       resizeRafId = requestAnimationFrame(() => {
         resizeRafId = 0;
-        const aspect = pendingW / pendingH;
-        camera.aspect = aspect;
-        camera.updateProjectionMatrix();
-        handController.resize(aspect);
-        renderer.setSize(pendingW, pendingH, false);
-        indicatorLineMat.resolution.set(pendingW, pendingH);
-        indicatorWireOccludedMat.resolution.set(pendingW, pendingH);
-        previewOutlineMat.resolution.set(pendingW, pendingH);
-        previewOutlineOccludedMat.resolution.set(pendingW, pendingH);
-        if (!previewActive) requestRender();
+        syncSizeNow(pendingW, pendingH, true);
       });
     });
     resizeObserver.observe(container);
@@ -3820,6 +3858,11 @@ export const BuilderViewport = memo(function BuilderViewport({
       }, 180);
     });
 
+    indicatorLineMat.resolution.set(lastCanvasW, lastCanvasH);
+    indicatorWireOccludedMat.resolution.set(lastCanvasW, lastCanvasH);
+    previewOutlineMat.resolution.set(lastCanvasW, lastCanvasH);
+    previewOutlineOccludedMat.resolution.set(lastCanvasW, lastCanvasH);
+    handController.resize(lastCanvasW / lastCanvasH);
     syncBlocks();
     syncSelection();
     syncPasteGhost();
@@ -3830,6 +3873,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     if (propsRef.current.previewMode) {
       setPreviewMode(true);
     } else {
+      renderImmediate();
       requestRender();
     }
 
@@ -3920,15 +3964,12 @@ export const BuilderViewport = memo(function BuilderViewport({
     };
 
     bootRaf = requestAnimationFrame(() => {
-      bootTimer = window.setTimeout(() => {
-        cleanupScene = initScene() ?? null;
-      }, 0);
+      cleanupScene = initScene() ?? null;
     });
 
     return () => {
       disposed = true;
       cancelAnimationFrame(bootRaf);
-      window.clearTimeout(bootTimer);
       cleanupScene?.();
     };
   }, []);
@@ -4028,7 +4069,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     <div
       className={
         previewMode
-          ? 'fixed inset-0 z-40 h-screen w-screen overflow-hidden bg-[#a6cdf2] select-none'
+          ? 'fixed inset-0 z-40 overflow-hidden bg-[#a6cdf2] select-none'
           : 'relative h-full w-full overflow-hidden bg-[#a6cdf2] select-none'
       }
     >
