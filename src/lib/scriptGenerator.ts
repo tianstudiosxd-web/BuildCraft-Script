@@ -486,6 +486,8 @@ function placeBlock(dimension, location, spec) {
   const buttonFaceMap = { floor: 1, ceiling: 0, north: 2, south: 3, west: 4, east: 5 };
   const ladderFaceMap = { north: 2, south: 3, west: 4, east: 5 };
   const groundSignDirMap = { south: 0, west: 4, north: 8, east: 12 };
+  const bannerGroundDirMap = { north: 0, east: 4, south: 8, west: 12 };
+  const blockFaceMap = { floor: "up", ceiling: "down", north: "north", south: "south", west: "west", east: "east" };
   const sixFaceMap = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 };
 
   const block = dimension.getBlock(location);
@@ -494,16 +496,28 @@ function placeBlock(dimension, location, spec) {
   try {
     if (baseId.endsWith("_door")) {
       const dir = doorDirMap[facing] ?? 3;
-      const lower = resolvePermSafe(
-        baseId,
-        { direction: dir, upper_block_bit: false, open_bit: open, door_hinge_bit: hingeRight },
-        { direction: dir, upper_block_bit: false, open_bit: open }
-      );
-      const upper = resolvePermSafe(
-        baseId,
-        { direction: dir, upper_block_bit: true, open_bit: open, door_hinge_bit: hingeRight },
-        { direction: dir, upper_block_bit: true, open_bit: open }
-      );
+      const lower =
+        resolvePermSafe(
+          baseId,
+          { direction: dir, upper_block_bit: false, open_bit: open, door_hinge_bit: hingeRight },
+          { direction: dir, upper_block_bit: false, open_bit: open }
+        ) ??
+        resolvePermSafe(
+          baseId,
+          { "minecraft:cardinal_direction": facing, upper_block_bit: false, open_bit: open, door_hinge_bit: hingeRight },
+          { "minecraft:cardinal_direction": facing, upper_block_bit: false, open_bit: open }
+        );
+      const upper =
+        resolvePermSafe(
+          baseId,
+          { direction: dir, upper_block_bit: true, open_bit: open, door_hinge_bit: hingeRight },
+          { direction: dir, upper_block_bit: true, open_bit: open }
+        ) ??
+        resolvePermSafe(
+          baseId,
+          { "minecraft:cardinal_direction": facing, upper_block_bit: true, open_bit: open, door_hinge_bit: hingeRight },
+          { "minecraft:cardinal_direction": facing, upper_block_bit: true, open_bit: open }
+        );
       const topBlock = dimension.getBlock({ x: location.x, y: location.y + 1, z: location.z });
       if (lower) block.setPermutation(lower);
       else dimension.setBlockType(location, baseId);
@@ -572,7 +586,7 @@ function placeBlock(dimension, location, spec) {
       return;
     }
 
-    if (baseId.endsWith("_wall_sign") || baseId === "minecraft:wall_banner" || baseId.endsWith("_wall_hanging_sign")) {
+    if (baseId.endsWith("_wall_sign") || baseId === "minecraft:wall_banner") {
       const mountDir = wall !== "floor" && wall !== "ceiling" ? wall : facing;
       const perm = resolvePermSafe(baseId, { facing_direction: ladderFaceMap[mountDir] ?? 2 }, null);
       if (perm) block.setPermutation(perm);
@@ -580,7 +594,14 @@ function placeBlock(dimension, location, spec) {
       return;
     }
 
-    if (baseId.endsWith("_standing_sign") || baseId === "minecraft:standing_banner") {
+    if (baseId === "minecraft:standing_banner") {
+      const perm = resolvePermSafe(baseId, { ground_sign_direction: bannerGroundDirMap[facing] ?? 0 }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId.endsWith("_standing_sign")) {
       const perm = resolvePermSafe(baseId, { ground_sign_direction: groundSignDirMap[facing] ?? 8 }, null);
       if (perm) block.setPermutation(perm);
       else dimension.setBlockType(location, baseId);
@@ -588,13 +609,26 @@ function placeBlock(dimension, location, spec) {
     }
 
     if (baseId.endsWith("_hanging_sign")) {
-      const perm = resolvePermSafe(
-        baseId,
-        { facing_direction: ladderFaceMap[facing] ?? 2, hanging },
-        { facing_direction: ladderFaceMap[facing] ?? 2 }
-      );
+      const isWallMount = (wall !== "floor" && wall !== "ceiling") || baseId.endsWith("_wall_hanging_sign");
+      const canonicalId = baseId.replace(/_wall_hanging_sign$/, "_hanging_sign");
+      const dirKey = isWallMount ? (wall !== "floor" && wall !== "ceiling" ? wall : facing) : facing;
+      const faceInt = ladderFaceMap[dirKey] ?? 2;
+      const isHanging = isWallMount ? false : (hangingMatch ? hanging : true);
+      const perm =
+        resolvePermSafe(
+          canonicalId,
+          { facing_direction: faceInt, hanging: isHanging, attached_bit: false },
+          { facing_direction: faceInt, hanging: isHanging }
+        ) ??
+        (isWallMount
+          ? resolvePermSafe(
+              canonicalId.replace(/_hanging_sign$/, "_wall_hanging_sign"),
+              { facing_direction: faceInt },
+              null
+            )
+          : null);
       if (perm) block.setPermutation(perm);
-      else dimension.setBlockType(location, baseId);
+      else dimension.setBlockType(location, canonicalId);
       return;
     }
 
@@ -624,6 +658,11 @@ function placeBlock(dimension, location, spec) {
       }, null);
       if (perm) block.setPermutation(perm);
       else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId.endsWith("_double_slab") || baseId.includes("_double_cut_copper_slab")) {
+      dimension.setBlockType(location, baseId);
       return;
     }
 
@@ -714,13 +753,23 @@ function placeBlock(dimension, location, spec) {
       return;
     }
 
-    if (
-      baseId === "minecraft:lightning_rod" ||
-      baseId === "minecraft:end_rod" ||
-      baseId.includes("amethyst_bud") ||
-      baseId === "minecraft:amethyst_cluster"
-    ) {
-      const perm = resolvePermSafe(baseId, { facing_direction: buttonFaceMap[wall] ?? 1 }, null);
+    if (baseId.includes("amethyst_bud") || baseId === "minecraft:amethyst_cluster") {
+      const perm = resolvePermSafe(
+        baseId,
+        { "minecraft:block_face": blockFaceMap[wall] ?? "up" },
+        { facing_direction: buttonFaceMap[wall] ?? 1 }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:lightning_rod" || baseId === "minecraft:end_rod") {
+      const perm = resolvePermSafe(
+        baseId,
+        { facing_direction: buttonFaceMap[wall] ?? 1 },
+        { "minecraft:block_face": blockFaceMap[wall] ?? "up" }
+      );
       if (perm) block.setPermutation(perm);
       else dimension.setBlockType(location, baseId);
       return;
@@ -916,7 +965,7 @@ function fillChest(dimension, origin, rx, ry, rz, items, attempt = 0) {
     if (slot > maxSlot) maxSlot = slot;
   }
   if (!container || container.size <= maxSlot) {
-    if (attempt < 10) {
+    if (attempt < 20) {
       system.runTimeout(() => fillChest(dimension, origin, rx, ry, rz, items, attempt + 1), 1);
     }
     return;
@@ -998,7 +1047,7 @@ function fillMedievalChest(dimension, origin, rx, ry, rz, attempt = 0) {
   const block = dimension.getBlock(location);
   const container = block?.getComponent("inventory")?.container;
   if (!container || container.size < 27) {
-    if (attempt < 10) {
+    if (attempt < 20) {
       system.runTimeout(() => fillMedievalChest(dimension, origin, rx, ry, rz, attempt + 1), 1);
     }
     return;

@@ -168,6 +168,21 @@ const GROUND_SIGN_DIR_MAP: Record<string, number> = {
   north: 8,
   east: 12,
 };
+// Builder banner cloth faces local +Z (`facing=north` -> rotY=0 -> faces SOUTH=0).
+const BANNER_GROUND_DIR_MAP: Record<string, number> = {
+  north: 0,
+  east: 4,
+  south: 8,
+  west: 12,
+};
+const BLOCK_FACE_MAP: Record<string, string> = {
+  floor: 'up',
+  ceiling: 'down',
+  north: 'north',
+  south: 'south',
+  west: 'west',
+  east: 'east',
+};
 const SIX_FACE_MAP: Record<string, number> = {
   down: 0,
   up: 1,
@@ -468,10 +483,9 @@ function resolveBedrockSignId(baseId: string, wall: BlockWallMount): { id: strin
 function resolveBedrockHangingSignId(baseId: string, wall: BlockWallMount): { id: string; isWall: boolean } {
   const s = getShortId(baseId);
   const isWall = wall !== 'floor' && wall !== 'ceiling';
-  if (s.endsWith('_wall_hanging_sign')) return { id: baseId, isWall: true };
-  const wood = s.replace(/_hanging_sign$/, '');
+  const wood = s.replace(/_wall_hanging_sign$/, '').replace(/_hanging_sign$/, '');
   return {
-    id: isWall ? `minecraft:${wood}_wall_hanging_sign` : `minecraft:${wood}_hanging_sign`,
+    id: `minecraft:${wood}_hanging_sign`,
     isWall,
   };
 }
@@ -496,7 +510,6 @@ function isHorizontalFrontFlippedBlock(shortId: string): boolean {
     shortId === 'lit_blast_furnace' ||
     shortId === 'smoker' ||
     shortId === 'lit_smoker' ||
-    shortId === 'lectern' ||
     shortId === 'stonecutter_block' ||
     shortId === 'beehive' ||
     shortId === 'bee_nest' ||
@@ -506,6 +519,9 @@ function isHorizontalFrontFlippedBlock(shortId: string): boolean {
     shortId === 'cartography_table' ||
     shortId === 'chiseled_bookshelf' ||
     shortId === 'calibrated_sculk_sensor' ||
+    shortId === 'decorated_pot' ||
+    shortId === 'dried_ghast' ||
+    shortId.includes('copper_golem_statue') ||
     (shortId.endsWith('_shelf') && shortId !== 'chiseled_bookshelf')
   );
 }
@@ -981,19 +997,23 @@ export function compileBlockForBedrock(
     };
   }
 
-  // 9. Hanging signs
+  // 9. Hanging signs (Bedrock uses `<wood>_hanging_sign` with `hanging` bool for both wall & ceiling)
   if (shortId.endsWith('_hanging_sign')) {
     const { id: hsId, isWall } = resolveBedrockHangingSignId(rawBaseId, wall);
     if (isWall) {
       return {
         primary: {
           name: hsId,
-          states: { facing_direction: nbtInt(LADDER_FACE_MAP[wall] ?? 2) },
+          states: {
+            facing_direction: nbtInt(LADDER_FACE_MAP[wall] ?? 2),
+            hanging: nbtByte(false),
+            attached_bit: nbtByte(false),
+          },
           version: BEDROCK_BLOCK_VERSION,
         },
         entities: [],
         phase: 2,
-        scriptSpec: `${hsId}[wall=${wall}]`,
+        scriptSpec: `${hsId}[wall=${wall},hanging=false]`,
         noFill: true,
       };
     }
@@ -1003,6 +1023,7 @@ export function compileBlockForBedrock(
         states: {
           facing_direction: nbtInt(LADDER_FACE_MAP[facing] ?? 2),
           hanging: nbtByte(true),
+          attached_bit: nbtByte(false),
         },
         version: BEDROCK_BLOCK_VERSION,
       },
@@ -1035,7 +1056,7 @@ export function compileBlockForBedrock(
     return {
       primary: {
         name: 'minecraft:standing_banner',
-        states: { ground_sign_direction: nbtInt(GROUND_SIGN_DIR_MAP[facing] ?? 8) },
+        states: { ground_sign_direction: nbtInt(BANNER_GROUND_DIR_MAP[facing] ?? 0) },
         version: BEDROCK_BLOCK_VERSION,
       },
       entities: [{ kind: 'banner', dx: 0, dy: 0, dz: 0, bannerBase }],
@@ -1253,13 +1274,24 @@ export function compileBlockForBedrock(
     };
   }
 
-  // 21. Rods & amethyst crystals
-  if (
-    shortId === 'lightning_rod' ||
-    shortId === 'end_rod' ||
-    shortId.includes('amethyst_bud') ||
-    shortId === 'amethyst_cluster'
-  ) {
+  // 21a. Amethyst buds & clusters (Bedrock 1.21+ uses `minecraft:block_face` string state)
+  if (shortId.includes('amethyst_bud') || shortId === 'amethyst_cluster') {
+    const faceStr = BLOCK_FACE_MAP[wall] ?? 'up';
+    return {
+      primary: {
+        name: rawBaseId,
+        states: { 'minecraft:block_face': nbtString(faceStr) },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 2,
+      scriptSpec: wall === 'floor' ? rawBaseId : `${rawBaseId}[wall=${wall}]`,
+      noFill: true,
+    };
+  }
+
+  // 21b. Rods (lightning_rod, end_rod)
+  if (shortId === 'lightning_rod' || shortId === 'end_rod') {
     return {
       primary: {
         name: rawBaseId,
@@ -1351,7 +1383,22 @@ export function compileBlockForBedrock(
     };
   }
 
-  // 26. Horizontal front-flipped blocks (chests, furnaces, lectern, stonecutter, shelf, etc.)
+  // 26a. Lectern (Builder's low reading edge faces -Z=north, so NO horizontal flip!)
+  if (shortId === 'lectern') {
+    return {
+      primary: {
+        name: 'minecraft:lectern',
+        states: { 'minecraft:cardinal_direction': nbtString(facing) },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 0,
+      scriptSpec: `minecraft:lectern[facing=${facing}]`,
+      noFill: true,
+    };
+  }
+
+  // 26b. Horizontal front-flipped blocks (chests, furnaces, stonecutter, shelf, decorated_pot, dried_ghast, statue, etc.)
   if (isHorizontalFrontFlippedBlock(shortId)) {
     const bedDir = FLIP_HORIZONTAL[facing] ?? 'south';
     return {
