@@ -398,9 +398,11 @@ export function ChestInventoryModal({
     };
     window.addEventListener('pointermove', onWinMove);
     window.addEventListener('pointerup', onWinUp);
+    window.addEventListener('pointercancel', onWinUp);
     return () => {
       window.removeEventListener('pointermove', onWinMove);
       window.removeEventListener('pointerup', onWinUp);
+      window.removeEventListener('pointercancel', onWinUp);
     };
   }, [updateScrollFromClientY]);
 

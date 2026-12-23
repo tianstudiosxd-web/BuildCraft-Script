@@ -43,7 +43,14 @@ export function listLocalProjects(): BuilderProject[] {
     const parsed = JSON.parse(raw);
     if (!Array.isArray(parsed)) return [];
     return parsed
-      .filter((item): item is BuilderProject => item && typeof item.id === 'string' && typeof item.blocks === 'object')
+      .filter(
+        (item): item is BuilderProject =>
+          Boolean(item) &&
+          typeof item.id === 'string' &&
+          item.blocks !== null &&
+          typeof item.blocks === 'object' &&
+          !Array.isArray(item.blocks),
+      )
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
   } catch {
     return [];
@@ -60,11 +67,7 @@ export function saveLocalProject(project: BuilderProject): BuilderProject {
     storage: 'local',
   };
   const next = [updated, ...existing.filter((p) => p.id !== updated.id)].slice(0, 30);
-  try {
-    window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
-  } catch {
-    // Ignore quota errors gracefully
-  }
+  window.localStorage.setItem(LOCAL_STORAGE_KEY, JSON.stringify(next));
   return updated;
 }
 

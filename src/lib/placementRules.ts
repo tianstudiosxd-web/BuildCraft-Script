@@ -173,6 +173,22 @@ function isDoubleSlabShortId(s: string): boolean {
   return s.endsWith('_double_slab') || s.includes('_double_cut_copper_slab');
 }
 
+function isCoralPlantShortId(s: string): boolean {
+  return s.endsWith('_coral') && !s.endsWith('_coral_block');
+}
+
+function isCoralFanShortId(s: string): boolean {
+  return s.endsWith('_coral_fan');
+}
+
+function isBushShortId(s: string): boolean {
+  return s === 'bush' || s === 'firefly_bush' || s === 'sweet_berry_bush';
+}
+
+function isSurfaceLichenShortId(s: string): boolean {
+  return s === 'sculk_vein' || s === 'glow_lichen';
+}
+
 function isCenterPostShortId(s: string): boolean {
   return (
     s.endsWith('_fence') ||
@@ -307,7 +323,21 @@ function isNonSolidDecorationShortId(s: string): boolean {
     s === 'wither_rose' ||
     s === 'head' ||
     s.endsWith('_head') ||
-    s.endsWith('_skull')
+    s.endsWith('_skull') ||
+    isSurfaceLichenShortId(s) ||
+    s === 'cave_vines' ||
+    s === 'weeping_vines' ||
+    s === 'twisting_vines' ||
+    s === 'hanging_roots' ||
+    s === 'spore_blossom' ||
+    s === 'pointed_dripstone' ||
+    isBushShortId(s) ||
+    s === 'nether_wart' ||
+    s === 'kelp' ||
+    s === 'seagrass' ||
+    isCoralPlantShortId(s) ||
+    isCoralFanShortId(s) ||
+    s === 'chorus_flower'
   );
 }
 
@@ -957,11 +987,138 @@ export function validateBlockPlacement(
     return { valid: true };
   }
 
-  // 36. Regular flowers, short grass, ferns, saplings, azalea
-  if (isRegularFlowerOrGrassShortId(s)) {
+  // 36. Regular flowers, short grass, ferns, saplings, azalea, bushes
+  if (isRegularFlowerOrGrassShortId(s) || isBushShortId(s)) {
     const below = getShortAt(blocks, x, y - 1, z);
     if (!below || !isSoilShortId(below)) {
       return { valid: false, reason: 'Plants & flowers can only be placed on dirt, grass, podzol, or moss.' };
+    }
+    return { valid: true };
+  }
+
+  // 37. Sculk vein & glow lichen (must attach to a sturdy solid block face)
+  if (isSurfaceLichenShortId(s)) {
+    if (wall === 'ceiling') {
+      if (!isSturdyFaceAt(blocks, x, y + 1, z, 'bottom')) {
+        return { valid: false, reason: 'Needs a solid block above to attach to.' };
+      }
+      return { valid: true };
+    }
+    if (wall === 'floor') {
+      const ok =
+        isSturdyFaceAt(blocks, x, y - 1, z, 'top') ||
+        isSturdyFaceAt(blocks, x, y + 1, z, 'bottom') ||
+        hasAnyHorizontalWallSupport(blocks, x, y, z);
+      if (!ok) {
+        return { valid: false, reason: 'Needs a solid block face to attach to.' };
+      }
+      return { valid: true };
+    }
+    const [dx, dy, dz, face] = WALL_SUPPORT_OFFSET[wall];
+    if (!isSturdyFaceAt(blocks, x + dx, y + dy, z + dz, face)) {
+      return { valid: false, reason: 'Needs a solid block behind it to attach to.' };
+    }
+    return { valid: true };
+  }
+
+  // 38. Cave vines & weeping vines (hang from solid block or same vine above)
+  if (s === 'cave_vines' || s === 'weeping_vines') {
+    const above = getShortAt(blocks, x, y + 1, z);
+    if (!isSturdyFaceAt(blocks, x, y + 1, z, 'bottom') && above !== s) {
+      return { valid: false, reason: 'Hanging vine requires a solid block or vine above.' };
+    }
+    return { valid: true };
+  }
+
+  // 39. Twisting vines (grow upward from solid block or twisting vine below)
+  if (s === 'twisting_vines') {
+    const below = getShortAt(blocks, x, y - 1, z);
+    if (!isSturdyFaceAt(blocks, x, y - 1, z, 'top') && below !== 'twisting_vines') {
+      return { valid: false, reason: 'Twisting vines require a solid block or vine underneath.' };
+    }
+    return { valid: true };
+  }
+
+  // 40. Hanging roots & spore blossom (hang from sturdy solid ceiling)
+  if (s === 'hanging_roots' || s === 'spore_blossom') {
+    if (!isSturdyFaceAt(blocks, x, y + 1, z, 'bottom')) {
+      return { valid: false, reason: 'Requires a solid block directly above.' };
+    }
+    return { valid: true };
+  }
+
+  // 41. Pointed dripstone (attached to floor or ceiling solid block or dripstone)
+  if (s === 'pointed_dripstone') {
+    if (wall === 'ceiling') {
+      const above = getShortAt(blocks, x, y + 1, z);
+      if (!isSturdyFaceAt(blocks, x, y + 1, z, 'bottom') && above !== 'pointed_dripstone') {
+        return { valid: false, reason: 'Dripstone requires a solid block or dripstone above.' };
+      }
+      return { valid: true };
+    }
+    if (wall === 'floor') {
+      const below = getShortAt(blocks, x, y - 1, z);
+      if (!isSturdyFaceAt(blocks, x, y - 1, z, 'top') && below !== 'pointed_dripstone') {
+        return { valid: false, reason: 'Dripstone requires a solid block or dripstone underneath.' };
+      }
+      return { valid: true };
+    }
+    return { valid: false, reason: 'Pointed dripstone can only attach to floors or ceilings.' };
+  }
+
+  // 42. Nether wart (soul sand only)
+  if (s === 'nether_wart') {
+    const below = getShortAt(blocks, x, y - 1, z);
+    if (below !== 'soul_sand') {
+      return { valid: false, reason: 'Nether wart can only be placed on soul sand.' };
+    }
+    return { valid: true };
+  }
+
+  // 43. Kelp & seagrass
+  if (s === 'kelp') {
+    const below = getShortAt(blocks, x, y - 1, z);
+    if (!isFullSolidCubeAt(blocks, x, y - 1, z) && below !== 'kelp') {
+      return { valid: false, reason: 'Kelp requires a full solid block or kelp underneath.' };
+    }
+    return { valid: true };
+  }
+  if (s === 'seagrass') {
+    if (!isFullSolidCubeAt(blocks, x, y - 1, z)) {
+      return { valid: false, reason: 'Seagrass requires a full solid block underneath.' };
+    }
+    return { valid: true };
+  }
+
+  // 44. Coral plants (floor sturdy) & coral fans (floor or sturdy wall)
+  if (isCoralPlantShortId(s)) {
+    if (!isSturdyFaceAt(blocks, x, y - 1, z, 'top')) {
+      return { valid: false, reason: 'Coral requires a solid block underneath.' };
+    }
+    return { valid: true };
+  }
+  if (isCoralFanShortId(s)) {
+    if (wall === 'ceiling') {
+      return { valid: false, reason: 'Coral fans cannot be placed on ceilings.' };
+    }
+    if (wall === 'floor') {
+      if (!isSturdyFaceAt(blocks, x, y - 1, z, 'top')) {
+        return { valid: false, reason: 'Coral fan requires a solid block underneath.' };
+      }
+      return { valid: true };
+    }
+    const [dx, dy, dz, face] = WALL_SUPPORT_OFFSET[wall];
+    if (!isSturdyFaceAt(blocks, x + dx, y + dy, z + dz, face)) {
+      return { valid: false, reason: 'Wall coral fan requires a solid block behind it.' };
+    }
+    return { valid: true };
+  }
+
+  // 45. Chorus flower (end stone, chorus plant, or chorus flower)
+  if (s === 'chorus_flower') {
+    const below = getShortAt(blocks, x, y - 1, z);
+    if (below !== 'end_stone' && below !== 'chorus_plant' && below !== 'chorus_flower') {
+      return { valid: false, reason: 'Chorus flower requires end stone underneath.' };
     }
     return { valid: true };
   }

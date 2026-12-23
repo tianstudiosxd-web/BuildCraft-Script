@@ -738,35 +738,61 @@ export function BuilderWorkspace({
 
   const handleRotateBlock = useCallback(
     (key: string) => {
-      const current = blocks[key];
+      const snapshot = blocksRef.current;
+      const current = snapshot[key];
       if (!current) return;
-      const rotated = rotateBlockSpecCW(current, blocks, key);
-      if (rotated === current) {
+      const [bx, by, bz] = parseBlockKey(key);
+      const blocksWithoutSelf = { ...snapshot };
+      delete blocksWithoutSelf[key];
+
+      let candidate = rotateBlockSpecCW(current, snapshot, key);
+      if (candidate === current) {
         showToast('This block cannot be rotated.');
         return;
       }
-      if (isBedBlockId(rotated)) {
-        const [bx, by, bz] = parseBlockKey(key);
-        const nextSpec = parseBlockSpec(rotated);
-        const [dx, dz] = facingToBedOffset(nextSpec.facing);
-        const hx = bx + dx;
-        const hz = bz + dz;
-        if (hx < GRID_MIN_XZ || hx > GRID_MAX_XZ || hz < GRID_MIN_XZ || hz > GRID_MAX_XZ) {
-          showToast('Not enough space to rotate 2-block bed.');
-          return;
+
+      // Skip invalid mount/clearance orientations (e.g. rotating a wall torch or cocoa onto air/glass/oak log)
+      let validRotated: string | null = null;
+      let lastReason: string | undefined;
+      for (let attempt = 0; attempt < 8; attempt++) {
+        if (candidate === current) break;
+        const check = validateBlockPlacement(candidate, bx, by, bz, blocksWithoutSelf, {
+          skipOccupancy: isDoorBlockId(candidate),
+        });
+        if (check.valid) {
+          validRotated = candidate;
+          break;
         }
-        const blockerKey = makeBlockKey(hx, by, hz);
-        if (blocks[blockerKey] && blockerKey !== key) {
-          showToast('Space blocked to rotate 2-block bed.');
-          return;
-        }
+        lastReason = check.reason;
+        const nextCandidate = rotateBlockSpecCW(candidate, snapshot, key);
+        if (nextCandidate === candidate) break;
+        candidate = nextCandidate;
       }
+
+      if (!validRotated) {
+        showToast(lastReason ?? 'No valid orientation to rotate here.', 'warning');
+        return;
+      }
+
+      let detachedKeys: string[] = [];
       commitBlocks((prev) => {
         if (!prev[key]) return prev;
-        return { ...prev, [key]: rotated };
+        const updated = { ...prev, [key]: validRotated };
+        const res = cascadeRemoveUnsupportedBlocks(updated, [key]);
+        detachedKeys = res.detachedKeys;
+        return res.blocks;
       });
-      const spec = parseBlockSpec(rotated);
-      if (isAxisRotatableId(rotated)) {
+      if (detachedKeys.length > 0) {
+        const detachedSet = new Set(detachedKeys);
+        setSelectedKeys((prev) => prev.filter((k) => !detachedSet.has(k)));
+        showToast(
+          `Detached ${detachedKeys.length} unsupported block${detachedKeys.length === 1 ? '' : 's'}.`,
+        );
+        return;
+      }
+
+      const spec = parseBlockSpec(validRotated);
+      if (isAxisRotatableId(validRotated)) {
         showToast(`Rotated axis: ${spec.axis.toUpperCase()}`);
       } else if (spec.baseId === 'minecraft:trip_wire') {
         const orient = spec.axis === 'x' || spec.facing === 'east' || spec.facing === 'west' ? 'E-W' : 'N-S';
@@ -784,7 +810,7 @@ export function BuilderWorkspace({
         showToast(`Rotated facing: ${spec.facing.toUpperCase()}`);
       }
     },
-    [blocks, commitBlocks, showToast],
+    [commitBlocks, showToast],
   );
 
   const handleRotateClipboard = useCallback(() => {
@@ -995,14 +1021,25 @@ export function BuilderWorkspace({
 
       if (isTrapdoorBlockId(current)) {
         const toggled = toggleTrapdoorOpen(current);
+        let detachedKeys: string[] = [];
         commitBlocks((prev) => {
           const next = { ...prev };
           if (undoPlacedKey && undoPlacedKey !== blockKey) {
             delete next[undoPlacedKey];
           }
           if (next[blockKey]) next[blockKey] = toggled;
-          return next;
+          const res = cascadeRemoveUnsupportedBlocks(next, [blockKey]);
+          detachedKeys = res.detachedKeys;
+          return res.blocks;
         });
+        if (detachedKeys.length > 0) {
+          const detachedSet = new Set(detachedKeys);
+          setSelectedKeys((prev) => prev.filter((k) => !detachedSet.has(k)));
+          showToast(
+            `Trapdoor opened (detached ${detachedKeys.length} unsupported block${detachedKeys.length === 1 ? '' : 's'}).`,
+          );
+          return;
+        }
         const isOpen = parseBlockSpec(toggled).open;
         showToast(isOpen ? 'Trapdoor opened.' : 'Trapdoor closed.');
         return;
@@ -1449,6 +1486,7 @@ export function BuilderWorkspace({
     setBlocks(previous);
     setHistory(nextHistory);
     setFuture(nextFuture);
+    setSelectedKeys((prev) => prev.filter((k) => k in previous));
     setSaveState('dirty');
   }, []);
 
@@ -1465,6 +1503,7 @@ export function BuilderWorkspace({
     setBlocks(restored);
     setHistory(nextHistory);
     setFuture(nextFuture);
+    setSelectedKeys((prev) => prev.filter((k) => k in restored));
     setSaveState('dirty');
   }, []);
 
