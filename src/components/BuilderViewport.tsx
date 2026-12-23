@@ -1787,6 +1787,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       touchMoveRef.current.y = 0;
       touchJumpRef.current = false;
       touchDescendRef.current = false;
+      resetPreviewDrag();
       playerState.vx = 0;
       playerState.vy = 0;
       playerState.vz = 0;
@@ -1833,6 +1834,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       touchMoveRef.current.y = 0;
       touchJumpRef.current = false;
       touchDescendRef.current = false;
+      resetPreviewDrag();
 
       if (active) {
         camTransition = null;
@@ -2819,6 +2821,17 @@ export const BuilderViewport = memo(function BuilderViewport({
     let previewDragLastX = 0;
     let previewDragLastY = 0;
     let previewDownButton = 0;
+    let previewDragPointerId: number | null = null;
+    let previewMultiTouch = false;
+    const previewActivePointers = new Set<number>();
+
+    const resetPreviewDrag = () => {
+      previewDragActive = false;
+      previewDragMoved = false;
+      previewDragPointerId = null;
+      previewMultiTouch = false;
+      previewActivePointers.clear();
+    };
 
     let selectHoldTimer: number | null = null;
     let selectPending = false;
@@ -3055,15 +3068,24 @@ export const BuilderViewport = memo(function BuilderViewport({
     const onPointerDown = (e: PointerEvent) => {
       if (previewActive) {
         if (propsRef.current.previewPaused) return;
-        previewDownButton = e.button;
-        lastClientX = e.clientX;
-        lastClientY = e.clientY;
         if (e.pointerType !== 'touch') pointerInsideCanvas = true;
         if (document.pointerLockElement !== renderer.domElement) {
-          previewDragActive = true;
-          previewDragMoved = false;
-          previewDragLastX = e.clientX;
-          previewDragLastY = e.clientY;
+          previewActivePointers.add(e.pointerId);
+          if (previewActivePointers.size > 1) {
+            previewMultiTouch = true;
+          }
+          // Lock camera look to the first active canvas finger so simultaneous touches never jump the camera
+          if (previewDragPointerId === null) {
+            previewDragPointerId = e.pointerId;
+            previewDragActive = true;
+            previewDragMoved = false;
+            previewMultiTouch = previewActivePointers.size > 1;
+            previewDownButton = e.button;
+            previewDragLastX = e.clientX;
+            previewDragLastY = e.clientY;
+            lastClientX = e.clientX;
+            lastClientY = e.clientY;
+          }
         } else if (isFreeCam) {
           triggerFreeCamAction(e.button, true);
         } else {
@@ -3114,9 +3136,14 @@ export const BuilderViewport = memo(function BuilderViewport({
     const onPointerMove = (e: PointerEvent) => {
       if (previewActive) {
         if (propsRef.current.previewPaused) return;
-        lastClientX = e.clientX;
-        lastClientY = e.clientY;
-        if (e.pointerType !== 'touch') pointerInsideCanvas = true;
+        if (e.pointerType !== 'touch') {
+          lastClientX = e.clientX;
+          lastClientY = e.clientY;
+          pointerInsideCanvas = true;
+        } else if (e.pointerId === previewDragPointerId) {
+          lastClientX = e.clientX;
+          lastClientY = e.clientY;
+        }
         if (document.pointerLockElement === renderer.domElement) {
           playerState.yaw -= e.movementX * 0.0022;
           playerState.pitch = THREE.MathUtils.clamp(
@@ -3126,7 +3153,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           );
           return;
         }
-        if (previewDragActive) {
+        if (previewDragActive && e.pointerId === previewDragPointerId) {
           const dx = e.clientX - previewDragLastX;
           const dy = e.clientY - previewDragLastY;
           previewDragLastX = e.clientX;
@@ -3182,8 +3209,29 @@ export const BuilderViewport = memo(function BuilderViewport({
       applyHover(target);
     };
 
+    const onPreviewWindowPointerEnd = (e: PointerEvent) => {
+      if (!previewActive) return;
+      previewActivePointers.delete(e.pointerId);
+      if (e.pointerId === previewDragPointerId) {
+        previewDragPointerId = null;
+        previewDragActive = false;
+        previewDragMoved = false;
+      }
+      if (previewActivePointers.size === 0) {
+        previewMultiTouch = false;
+      }
+    };
+
     const onPointerCancel = (e: PointerEvent) => {
-      previewDragActive = false;
+      previewActivePointers.delete(e.pointerId);
+      if (e.pointerId === previewDragPointerId) {
+        previewDragPointerId = null;
+        previewDragActive = false;
+        previewDragMoved = false;
+      }
+      if (previewActivePointers.size === 0) {
+        previewMultiTouch = false;
+      }
       if (e.pointerId === selectPointerId) {
         cancelDragSelect();
       }
@@ -3200,14 +3248,23 @@ export const BuilderViewport = memo(function BuilderViewport({
     const onPointerUp = (e: PointerEvent) => {
       if (previewActive) {
         if (propsRef.current.previewPaused) {
-          previewDragActive = false;
+          resetPreviewDrag();
+          return;
+        }
+        const wasDragPointer = e.pointerId === previewDragPointerId;
+        const wasMultiTouch = previewMultiTouch || previewActivePointers.size > 1;
+        previewActivePointers.delete(e.pointerId);
+        if (!wasDragPointer) {
+          if (previewActivePointers.size === 0) previewMultiTouch = false;
           return;
         }
         const wasUnlocked = document.pointerLockElement !== renderer.domElement;
         const wasTap = !previewDragMoved;
+        previewDragPointerId = null;
         previewDragActive = false;
         previewDragMoved = false;
-        if (wasUnlocked && wasTap && (previewDownButton === 0 || previewDownButton === 2)) {
+        if (previewActivePointers.size === 0) previewMultiTouch = false;
+        if (wasUnlocked && wasTap && !wasMultiTouch && (previewDownButton === 0 || previewDownButton === 2)) {
           if (isFreeCam) {
             const useCenterAim = e.pointerType === 'touch';
             triggerFreeCamAction(previewDownButton, useCenterAim, e.clientX, e.clientY);
@@ -3428,9 +3485,14 @@ export const BuilderViewport = memo(function BuilderViewport({
       applyHover(computeTargetCoord(lastClientX, lastClientY));
     };
 
-    const onPointerLeave = () => {
+    const onPointerLeave = (e: PointerEvent) => {
       if (previewActive) {
-        previewDragActive = false;
+        if (e.pointerId === previewDragPointerId && e.pointerType !== 'touch') {
+          previewDragActive = false;
+          previewDragPointerId = null;
+          previewActivePointers.delete(e.pointerId);
+          if (previewActivePointers.size === 0) previewMultiTouch = false;
+        }
         return;
       }
       if (selectDragActive) return;
@@ -3459,7 +3521,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     };
     const onPreviewBlur = () => {
       pressedKeys.clear();
-      previewDragActive = false;
+      resetPreviewDrag();
       cancelDragSelect();
     };
     const onPointerLockChange = () => {
@@ -3544,6 +3606,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     dom.addEventListener('contextmenu', onContextMenu);
     dom.addEventListener('webglcontextlost', onContextLost);
     dom.addEventListener('webglcontextrestored', onContextRestored);
+    window.addEventListener('pointerup', onPreviewWindowPointerEnd);
+    window.addEventListener('pointercancel', onPreviewWindowPointerEnd);
     window.addEventListener('keydown', onPreviewKeyDown);
     window.addEventListener('keyup', onPreviewKeyUp);
     window.addEventListener('blur', onPreviewBlur);
@@ -3616,6 +3680,8 @@ export const BuilderViewport = memo(function BuilderViewport({
       dom.removeEventListener('contextmenu', onContextMenu);
       dom.removeEventListener('webglcontextlost', onContextLost);
       dom.removeEventListener('webglcontextrestored', onContextRestored);
+      window.removeEventListener('pointerup', onPreviewWindowPointerEnd);
+      window.removeEventListener('pointercancel', onPreviewWindowPointerEnd);
       window.removeEventListener('keydown', onPreviewKeyDown);
       window.removeEventListener('keyup', onPreviewKeyUp);
       window.removeEventListener('blur', onPreviewBlur);
@@ -3895,6 +3961,7 @@ export const BuilderViewport = memo(function BuilderViewport({
               <div
                 onPointerDown={(e) => {
                   e.stopPropagation();
+                  if (dpadPointerIdRef.current !== null && dpadPointerIdRef.current !== e.pointerId) return;
                   dpadPointerIdRef.current = e.pointerId;
                   e.currentTarget.setPointerCapture(e.pointerId);
                   updateDpadFromPoint(e.clientX, e.clientY, e.currentTarget);
