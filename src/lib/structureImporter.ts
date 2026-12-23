@@ -6,8 +6,8 @@ import { sanitizeCommandName } from './scriptGenerator';
 
 export const UNSUPPORTED_FORMAT_ERROR = 'this format not supported';
 const MAX_IMPORT_BYTES = 20 * 1024 * 1024;
-const GRID_MIN_XZ = -24;
-const GRID_MAX_XZ = 23;
+const GRID_MIN_XZ = -68;
+const GRID_MAX_XZ = 67;
 const GRID_MIN_Y = 0;
 const GRID_MAX_Y = 31;
 

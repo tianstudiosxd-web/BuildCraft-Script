@@ -1369,7 +1369,7 @@ export function raycastVoxelsDDA(
   let bestHit: VoxelHit | null = null;
   let testedMultiKeys: Set<string> | null = null;
 
-  const maxSteps = 220;
+  const maxSteps = 300;
   for (let step = 0; step < maxSteps; step++) {
     if (bestHit && curT > bestHit.distance + 1e-4) {
       return bestHit;

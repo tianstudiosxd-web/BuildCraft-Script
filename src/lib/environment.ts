@@ -840,7 +840,7 @@ export function createMinecraftEnvironment(
   disposables.push(seabedGeo);
 
   // ── 3. Atmospheric Scattering Sky Dome ──
-  const skyGeo = new THREE.SphereGeometry(280, 24, 16);
+  const skyGeo = new THREE.SphereGeometry(340, 24, 16);
   const skyMat = new THREE.ShaderMaterial({
     uniforms: {
       uSunDir: { value: _sunDir.clone() },

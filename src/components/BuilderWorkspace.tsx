@@ -3,6 +3,7 @@ import {
   AlertTriangle,
   Box,
   CheckSquare,
+  ChevronUp,
   ClipboardPaste,
   Compass,
   Copy,
@@ -34,6 +35,7 @@ import {
   BLOCK_MAP,
   facingToBedOffset,
   formatBlockSpec,
+  getBlockThumbnail,
   getChestGroupInfo,
   getPottedBlockIdForPlant,
   getPottedPlantEntry,
@@ -92,8 +94,8 @@ interface BuilderWorkspaceProps {
 const DEFAULT_BLOCK_ID = 'minecraft:grass_block';
 const FACING_ORDER: BlockFacing[] = ['north', 'east', 'south', 'west'];
 const MAX_HISTORY = 40;
-const GRID_MIN_XZ = -24;
-const GRID_MAX_XZ = 23;
+const GRID_MIN_XZ = -68;
+const GRID_MAX_XZ = 67;
 const GRID_MAX_Y = 31;
 
 function useIsMobile(): boolean {
@@ -182,6 +184,13 @@ export function BuilderWorkspace({
   const [startMenuClosable, setStartMenuClosable] = useState(false);
   const [saveState, setSaveState] = useState<'idle' | 'saving' | 'saved' | 'dirty'>('idle');
   const [previewMode, setPreviewMode] = useState(false);
+  const [previewCameraMode, setPreviewCameraMode] = useState<'fps' | 'free'>('fps');
+  const [freeCamBlocksOpen, setFreeCamBlocksOpen] = useState(false);
+  const isFreeCam = previewMode && previewCameraMode === 'free';
+  const isFreeCamRef = useRef(false);
+  isFreeCamRef.current = isFreeCam;
+  const selectedBlockInfo = useMemo(() => BLOCK_MAP.get(selectedBlockId), [selectedBlockId]);
+  const selectedBlockThumb = useMemo(() => getBlockThumbnail(selectedBlockId), [selectedBlockId]);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
   const [leftWidthPct, setLeftWidthPct] = useState(66);
@@ -204,6 +213,8 @@ export function BuilderWorkspace({
   const enterPreviewMode = useCallback(() => {
     setProjectsOpen(false);
     setActiveChestKey(null);
+    setPreviewCameraMode('fps');
+    setFreeCamBlocksOpen(false);
     setPreviewMode(true);
     const lockLandscape = () => {
       try {
@@ -238,6 +249,8 @@ export function BuilderWorkspace({
 
   const exitPreviewMode = useCallback(() => {
     setPreviewMode(false);
+    setPreviewCameraMode('fps');
+    setFreeCamBlocksOpen(false);
     setActiveChestKey(null);
     try {
       const orientation = screen.orientation as ScreenOrientation & {
@@ -255,6 +268,14 @@ export function BuilderWorkspace({
       }
     } catch {
       // Ignore fullscreen API restrictions
+    }
+  }, []);
+
+  const handlePreviewCameraModeChange = useCallback((next: 'fps' | 'free') => {
+    setPreviewCameraMode(next);
+    setFreeCamBlocksOpen(false);
+    if (next === 'free' && modeRef.current === 'interact') {
+      setMode('place');
     }
   }, []);
 
@@ -442,20 +463,21 @@ export function BuilderWorkspace({
         return;
       }
       const selDef = BLOCK_MAP.get(selectedBlockId);
+      const effAutoFace = isFreeCamRef.current || autoFace;
       const hitWall = normalToWallMount(ctx.normal[0], ctx.normal[1], ctx.normal[2]);
       const usedWall: BlockWallMount =
-        selDef?.wallMountable && !autoFace ? manualWall : hitWall;
-      let usedFacing = autoFace ? ctx.facing : facing;
-      let usedVertical = autoFace
+        selDef?.wallMountable && !effAutoFace ? manualWall : hitWall;
+      let usedFacing = effAutoFace ? ctx.facing : facing;
+      let usedVertical = effAutoFace
         ? ctx.vertical
         : selDef?.verticalRotatable || selectedBlockId === 'minecraft:hopper'
         ? manualVertical
         : 'none';
 
       // Match real Minecraft placement for side-attached cocoa and directional hoppers
-      if (autoFace && selectedBlockId === 'minecraft:cocoa' && hitWall !== 'floor' && hitWall !== 'ceiling') {
+      if (effAutoFace && selectedBlockId === 'minecraft:cocoa' && hitWall !== 'floor' && hitWall !== 'ceiling') {
         usedFacing = hitWall;
-      } else if (autoFace && selectedBlockId === 'minecraft:hopper') {
+      } else if (effAutoFace && selectedBlockId === 'minecraft:hopper') {
         if (hitWall === 'floor' || hitWall === 'ceiling') {
           usedVertical = 'down';
         } else {
@@ -503,7 +525,8 @@ export function BuilderWorkspace({
       let usedVertical: BlockVertical;
       let usedAxis: BlockAxis;
 
-      if (!autoFace) {
+      const effAutoFace = isFreeCamRef.current || autoFace;
+      if (!effAutoFace) {
         // Manual mode: strictly follow the user's chosen rotation/direction
         usedFacing = facing;
         usedWall = selDef?.wallMountable ? manualWall : hitWall;
@@ -1391,8 +1414,23 @@ export function BuilderWorkspace({
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (startMenuOpen || projectsOpen || activeChestKey !== null) return;
-      if (previewMode) {
+      if (previewMode && previewCameraMode === 'fps') {
         if (e.key === 'Escape' && !document.pointerLockElement) {
+          exitPreviewMode();
+        }
+        return;
+      }
+      if (previewMode && previewCameraMode === 'free' && e.key === 'Escape') {
+        if (freeCamBlocksOpen) {
+          setFreeCamBlocksOpen(false);
+          return;
+        }
+        if (selectedKeys.length > 0 && !document.pointerLockElement) {
+          selectActivatedBySelectAllRef.current = false;
+          setSelectedKeys([]);
+          return;
+        }
+        if (!document.pointerLockElement) {
           exitPreviewMode();
         }
         return;
@@ -1426,7 +1464,11 @@ export function BuilderWorkspace({
       } else if (e.key.toLowerCase() === 'q' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         handleToggleMode('replace');
-      } else if (e.key.toLowerCase() === 'a' && !e.altKey && modeRef.current === 'select') {
+      } else if (
+        e.key.toLowerCase() === 'a' &&
+        !e.altKey &&
+        (modeRef.current === 'select' || (previewMode && previewCameraMode === 'free' && (e.ctrlKey || e.metaKey)))
+      ) {
         e.preventDefault();
         handleSelectAll();
       } else if (e.key === '1') {
@@ -1457,8 +1499,11 @@ export function BuilderWorkspace({
     handleToggleMode,
     handleUndo,
     handleRotateSelected,
+    freeCamBlocksOpen,
+    previewCameraMode,
     previewMode,
     projectsOpen,
+    selectedKeys.length,
     startMenuOpen,
     activeChestKey,
   ]);
@@ -1518,19 +1563,22 @@ export function BuilderWorkspace({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const renderToolRail = (compact: boolean) => {
+  const renderToolRail = (compact: boolean, allInRail = false) => {
     const btnSize = compact ? 'h-6 w-6 rounded-md' : 'h-8 w-8 rounded-lg';
     const iconSize = compact ? 'h-3 w-3' : 'h-4 w-4';
+    const posClass = allInRail
+      ? compact
+        ? 'fixed top-1/2 left-1.5 z-50 flex max-h-[calc(100vh-5rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-0.5 rounded-lg border border-slate-700/85 bg-[#0f172a]/88 p-0.5 shadow-xl'
+        : 'fixed top-1/2 left-2.5 z-50 flex max-h-[calc(100vh-5.5rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-1 rounded-xl border border-slate-700/85 bg-[#0f172a]/88 p-1 shadow-xl'
+      : compact
+      ? 'absolute top-1/2 left-1.5 z-10 flex max-h-[calc(100%-3rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-0.5 rounded-lg border border-slate-700/85 bg-[#0f172a]/88 p-0.5 shadow-lg'
+      : 'absolute top-1/2 left-2.5 z-10 flex max-h-[calc(100%-3.75rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-1 rounded-xl border border-slate-700/85 bg-[#0f172a]/88 p-1 shadow-lg';
     return (
       <div
         role="toolbar"
         aria-label="Builder tools"
         aria-orientation="vertical"
-        className={
-          compact
-            ? 'absolute top-1/2 left-1.5 z-10 flex max-h-[calc(100%-3rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-0.5 rounded-lg border border-slate-700/85 bg-[#0f172a]/88 p-0.5 shadow-lg'
-            : 'absolute top-1/2 left-2.5 z-10 flex max-h-[calc(100%-3.75rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-1 rounded-xl border border-slate-700/85 bg-[#0f172a]/88 p-1 shadow-lg'
-        }
+        className={posClass}
       >
         <button
           type="button"
@@ -1588,14 +1636,14 @@ export function BuilderWorkspace({
         >
           <RotateCw className={iconSize} />
         </button>
-        {!compact && (
+        {(allInRail || !compact) && (
           <button
             type="button"
             onClick={() => handleToggleMode('replace')}
             title={mode === 'replace' ? 'Replace (Q) · Click again to exit' : 'Replace (Q)'}
             aria-label="Replace"
             aria-pressed={mode === 'replace'}
-            className={`hidden ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors lg:flex ${
+            className={`${allInRail ? 'flex' : 'hidden lg:flex'} ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
               mode === 'replace'
                 ? 'bg-cyan-500 text-slate-950'
                 : 'text-slate-300 hover:bg-slate-800 hover:text-white'
@@ -1652,6 +1700,26 @@ export function BuilderWorkspace({
             </span>
           )}
         </button>
+        {allInRail && (
+          <button
+            type="button"
+            onClick={handleSelectAll}
+            title={
+              mode === 'select' && selectedKeys.length > 0
+                ? 'Cancel Select All (A)'
+                : 'Select All Blocks (A)'
+            }
+            aria-label="Select All Blocks"
+            aria-pressed={mode === 'select' && selectedKeys.length > 0}
+            className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors lg:hidden ${
+              mode === 'select' && selectedKeys.length > 0
+                ? 'bg-amber-400 text-slate-950'
+                : 'text-amber-200 hover:bg-slate-800 hover:text-amber-100'
+            }`}
+          >
+            <CheckSquare className={iconSize} />
+          </button>
+        )}
       </div>
     );
   };
@@ -2017,8 +2085,10 @@ export function BuilderWorkspace({
                   importedFloorMode={importedFloorMode}
                   lockedFloorKeys={lockedFloorKeys}
                   previewMode={previewMode}
-                  previewPaused={Boolean(activeChestInfo) && exportFormat !== 'mcstructure'}
+                  previewCameraMode={previewCameraMode}
+                  previewPaused={(Boolean(activeChestInfo) && exportFormat !== 'mcstructure') || (isFreeCam && freeCamBlocksOpen)}
                   onExitPreview={exitPreviewMode}
+                  onPreviewCameraModeChange={handlePreviewCameraModeChange}
                 />
                 {!previewMode && renderToolRail(false)}
               </div>
@@ -2141,8 +2211,10 @@ export function BuilderWorkspace({
                 importedFloorMode={importedFloorMode}
                 lockedFloorKeys={lockedFloorKeys}
                 previewMode={previewMode}
-                previewPaused={Boolean(activeChestInfo) && exportFormat !== 'mcstructure'}
+                previewCameraMode={previewCameraMode}
+                previewPaused={(Boolean(activeChestInfo) && exportFormat !== 'mcstructure') || (isFreeCam && freeCamBlocksOpen)}
                 onExitPreview={exitPreviewMode}
+                onPreviewCameraModeChange={handlePreviewCameraModeChange}
               />
               {!previewMode && renderToolRail(true)}
             </div>
@@ -2221,6 +2293,55 @@ export function BuilderWorkspace({
               )}
             </div>
           </div>
+        )}
+
+        {isFreeCam && (
+          <>
+            {renderToolRail(isMobile, true)}
+
+            {freeCamBlocksOpen ? (
+              <div className="fixed bottom-2 left-1/2 z-50 h-[44vh] max-h-[340px] min-h-[220px] w-[calc(100vw-1rem)] max-w-4xl -translate-x-1/2 overflow-hidden rounded-xl border border-slate-700/90 bg-[#0f172a]/95 shadow-2xl">
+                <BlockPalette
+                  selectedBlockId={selectedBlockId}
+                  facing={facing}
+                  autoFace={true}
+                  onToggleAutoFace={toggleAutoFace}
+                  onRotateFacing={rotateFacing}
+                  onSelectBlock={(id) => {
+                    handleSelectBlock(id);
+                    if (modeRef.current === 'interact') setMode('place');
+                  }}
+                  collapsed={false}
+                  onToggleCollapse={() => setFreeCamBlocksOpen(false)}
+                  showFps={showFps}
+                  onToggleShowFps={onToggleShowFps}
+                  showGrid={showGrid}
+                  onToggleShowGrid={onToggleShowGrid}
+                  onHeaderHeightChange={setPaletteHeaderH}
+                />
+              </div>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setFreeCamBlocksOpen(true)}
+                aria-label="Open blocks picker"
+                className="fixed bottom-2 left-1/2 z-50 flex -translate-x-1/2 cursor-pointer items-center gap-2 rounded-xl border border-slate-600/85 bg-[#0f172a]/90 px-3 py-1.5 text-xs font-semibold text-white shadow-xl transition-colors hover:border-sky-400/70 hover:bg-slate-800/95"
+              >
+                {selectedBlockThumb ? (
+                  <img
+                    src={selectedBlockThumb}
+                    alt=""
+                    className="h-5 w-5 shrink-0 object-contain"
+                    style={{ imageRendering: 'pixelated' }}
+                  />
+                ) : (
+                  <Box className="h-4 w-4 shrink-0 text-sky-300" />
+                )}
+                <span className="max-w-[140px] truncate">{selectedBlockInfo?.name ?? 'Blocks'}</span>
+                <ChevronUp className="h-4 w-4 shrink-0 text-slate-300" />
+              </button>
+            )}
+          </>
         )}
 
         {toast && (

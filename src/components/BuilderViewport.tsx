@@ -1,6 +1,6 @@
 import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
-import { X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Eye, Video, X } from 'lucide-react';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
@@ -76,11 +76,13 @@ interface BuilderViewportProps {
   importedFloorMode?: boolean;
   lockedFloorKeys?: string[];
   previewMode?: boolean;
+  previewCameraMode?: 'fps' | 'free';
   previewPaused?: boolean;
   onExitPreview?: () => void;
+  onPreviewCameraModeChange?: (mode: 'fps' | 'free') => void;
 }
 
-const GRID_HALF = 24;
+const GRID_HALF = 68;
 const MAX_HEIGHT = 31;
 const AIR_BLOCK_IDS = new Set([
   'minecraft:air',
@@ -178,8 +180,10 @@ export const BuilderViewport = memo(function BuilderViewport({
   importedFloorMode = false,
   lockedFloorKeys = [],
   previewMode = false,
+  previewCameraMode = 'fps',
   previewPaused = false,
   onExitPreview,
+  onPreviewCameraModeChange,
 }: BuilderViewportProps) {
   const mountRef = useRef<HTMLDivElement>(null);
   const fpsRef = useRef<HTMLSpanElement>(null);
@@ -199,9 +203,11 @@ export const BuilderViewport = memo(function BuilderViewport({
     r: false,
   });
   const [jumpPressed, setJumpPressed] = useState(false);
+  const [descendPressed, setDescendPressed] = useState(false);
   const dpadPointerIdRef = useRef<number | null>(null);
   const touchMoveRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const touchJumpRef = useRef<boolean>(false);
+  const touchDescendRef = useRef<boolean>(false);
   const [contextLost, setContextLost] = useState(false);
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const blockCount = useMemo(() => Object.keys(blocks).length, [blocks]);
@@ -273,8 +279,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     importedFloorMode,
     lockedFloorKeys,
     previewMode,
+    previewCameraMode,
     previewPaused,
     onExitPreview,
+    onPreviewCameraModeChange,
   });
   propsRef.current = {
     blocks,
@@ -301,8 +309,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     importedFloorMode,
     lockedFloorKeys,
     previewMode,
+    previewCameraMode,
     previewPaused,
     onExitPreview,
+    onPreviewCameraModeChange,
   };
 
   const apiRef = useRef<{
@@ -314,6 +324,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     setCameraPreset: (preset: 'iso' | 'top' | 'front') => void;
     setGridVisible: (visible: boolean) => void;
     setPreviewMode: (active: boolean) => void;
+    setPreviewCameraMode: (camMode: 'fps' | 'free') => void;
     triggerPreviewInteract: () => void;
   } | null>(null);
 
@@ -367,14 +378,14 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const scene = new THREE.Scene();
     const skyHorizonColor = new THREE.Color('#a6cdf2');
-    const fogNear = 68;
-    const fogFar = 225;
+    const fogNear = 96;
+    const fogFar = 280;
     scene.background = skyHorizonColor;
     scene.fog = new THREE.Fog(skyHorizonColor, fogNear, fogFar);
 
     const width = Math.max(container.clientWidth, 1);
     const height = Math.max(container.clientHeight, 1);
-    const camera = new THREE.PerspectiveCamera(46, width / height, 0.05, 420);
+    const camera = new THREE.PerspectiveCamera(46, width / height, 0.05, 480);
     camera.position.set(11, 10, 12);
 
     // Panel-free outdoor sky-to-grass gradient environment: keeps metals reflective without white softbox glare blobs
@@ -416,7 +427,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     keyLight.shadow.mapSize.set(1024, 1024);
     keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 90;
-    const d = 32;
+    const d = 42;
     keyLight.shadow.camera.left = -d;
     keyLight.shadow.camera.right = d;
     keyLight.shadow.camera.top = d;
@@ -1018,6 +1029,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     let previewRafId = 0;
     let previewTimeoutId = 0;
     let previewActive = false;
+    let isFreeCam = false;
     let renderBusy = false;
     let renderDirty = false;
     let camTransition: { targetPos: THREE.Vector3; targetLook: THREE.Vector3 } | null = null;
@@ -1037,6 +1049,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     const PLAYER_WALK_SPEED = 4.32;
     const PLAYER_SPRINT_SPEED = 5.65;
     const PLAYER_SNEAK_SPEED = 1.5;
+    const FLY_SPEED = 7.5;
+    const FLY_SPRINT_SPEED = 14.0;
+    const FLY_VERT_SPEED = 6.2;
+    const FLY_VERT_SPRINT_SPEED = 10.5;
     const PLAYER_GRAVITY = 28.0;
     const PLAYER_JUMP_VEL = 8.6;
     const PLAYER_STEP_HEIGHT = 0.56;
@@ -1136,6 +1152,49 @@ export const BuilderViewport = memo(function BuilderViewport({
       return bestY;
     };
 
+    const collectStandingLevels = (
+      ix: number,
+      iz: number,
+      curBlocks: Record<string, string>,
+      maxScanY: number,
+    ): number[] => {
+      const levels: number[] = [0];
+      for (let iy = 0; iy <= maxScanY; iy++) {
+        const rawId = curBlocks[`${ix},${iy},${iz}`];
+        if (!rawId) continue;
+        const b = getSolidCamBox(rawId, ix, iy, iz);
+        if (!b) continue;
+        const top = b[4];
+        if (top > 0.05 && top <= maxScanY + 1) {
+          levels.push(top);
+        }
+      }
+      return levels;
+    };
+
+    const hasStandingSpaceAt = (
+      x: number,
+      y: number,
+      z: number,
+      curBlocks: Record<string, string>,
+    ): boolean => !isAabbBlocked(x, y, z, PLAYER_RADIUS + 0.06, PLAYER_HEIGHT_STAND + 0.08, curBlocks);
+
+    const hasCeilingAbove = (
+      ix: number,
+      standY: number,
+      iz: number,
+      curBlocks: Record<string, string>,
+      maxY: number,
+    ): boolean => {
+      const startY = Math.floor(standY + PLAYER_HEIGHT_STAND);
+      const endY = Math.min(maxY, startY + 8);
+      for (let iy = startY; iy <= endY; iy++) {
+        const rawId = curBlocks[`${ix},${iy},${iz}`];
+        if (rawId && getSolidCamBox(rawId, ix, iy, iz)) return true;
+      }
+      return false;
+    };
+
     const computePlayerSpawn = (curBlocks: Record<string, string>) => {
       const entries = Object.entries(curBlocks);
       if (entries.length === 0) {
@@ -1162,6 +1221,23 @@ export const BuilderViewport = memo(function BuilderViewport({
       const span = Math.max(maxX - minX, maxZ - minZ);
       const baseDist = Math.max(4, Math.min(9, Math.round(span * 0.35) + 4));
 
+      const boundMin = -GRID_HALF + 1;
+      const boundMax = GRID_HALF - 2;
+      let spawnX = THREE.MathUtils.clamp(cx, boundMin, boundMax);
+      let spawnZ = THREE.MathUtils.clamp(maxZ + baseDist, boundMin, boundMax);
+      let spawnY = 0;
+      let found = false;
+      let foundInside = false;
+      let insideYaw = 0;
+
+      const cardinals: Array<[number, number]> = [
+        [0, -1],
+        [1, 0],
+        [0, 1],
+        [-1, 0],
+      ];
+
+      // 1) Try exterior front/yard ring candidates first (only when genuinely open & unblocked)
       const candidates: Array<[number, number]> = [];
       const distSteps = [baseDist, baseDist + 2, baseDist + 4, 3, 2];
       const latSteps = [0, 2, -2, 4, -4];
@@ -1176,30 +1252,102 @@ export const BuilderViewport = memo(function BuilderViewport({
         candidates.push([minX - dStep, cz]); // left (-X)
       }
 
-      const boundMin = -GRID_HALF + 1;
-      const boundMax = GRID_HALF - 2;
-      let spawnX = THREE.MathUtils.clamp(cx, boundMin, boundMax);
-      let spawnZ = THREE.MathUtils.clamp(maxZ + baseDist, boundMin, boundMax);
-      let spawnY = 0;
-      let found = false;
-
       for (const [rx, rz] of candidates) {
         if (rx < boundMin || rx > boundMax || rz < boundMin || rz > boundMax) continue;
         const floorY = findFloorAt(rx, rz, curBlocks);
-        if (!isAabbBlocked(rx, floorY, rz, PLAYER_RADIUS + 0.08, PLAYER_HEIGHT_STAND + 0.1, curBlocks)) {
-          spawnX = rx;
-          spawnY = floorY;
-          spawnZ = rz;
-          found = true;
-          break;
+        if (hasStandingSpaceAt(rx, floorY, rz, curBlocks)) {
+          let openAdj = 0;
+          for (const [dx, dz] of cardinals) {
+            if (hasStandingSpaceAt(rx + dx, floorY, rz + dz, curBlocks)) openAdj++;
+          }
+          if (openAdj >= 2) {
+            spawnX = rx;
+            spawnY = floorY;
+            spawnZ = rz;
+            found = true;
+            break;
+          }
+        }
+      }
+
+      // 2) If exterior spots are blocked or cramped, search INSIDE the build (rooms & open yards/courtyards)
+      if (!found) {
+        const scanMinX = Math.max(boundMin, Math.floor(minX));
+        const scanMaxX = Math.min(boundMax, Math.ceil(maxX));
+        const scanMinZ = Math.max(boundMin, Math.floor(minZ));
+        const scanMaxZ = Math.min(boundMax, Math.ceil(maxZ));
+        const scanMaxY = Math.min(maxY, 16);
+        const stepX = Math.max(1, Math.floor((scanMaxX - scanMinX + 1) / 36));
+        const stepZ = Math.max(1, Math.floor((scanMaxZ - scanMinZ + 1) / 36));
+        let bestScore = -Infinity;
+        let bestDirX = 0;
+        let bestDirZ = -1;
+
+        for (let ix = scanMinX; ix <= scanMaxX; ix += stepX) {
+          for (let iz = scanMinZ; iz <= scanMaxZ; iz += stepZ) {
+            const levels = collectStandingLevels(ix, iz, curBlocks, scanMaxY);
+            for (const standY of levels) {
+              if (!hasStandingSpaceAt(ix, standY, iz, curBlocks)) continue;
+              // Require a real floor underneath (either ground y=0 or a solid block below)
+              const supported =
+                standY <= 0.05 ||
+                isAabbBlocked(ix, standY - 0.12, iz, PLAYER_RADIUS * 0.85, 0.14, curBlocks);
+              if (!supported) continue;
+
+              let openAdj = 0;
+              let dirSumX = 0;
+              let dirSumZ = 0;
+              for (const [dx, dz] of cardinals) {
+                if (hasStandingSpaceAt(ix + dx, standY, iz + dz, curBlocks)) {
+                  openAdj++;
+                  // Bonus direction if 2 blocks ahead is also clear
+                  const weight = hasStandingSpaceAt(ix + dx * 2, standY, iz + dz * 2, curBlocks) ? 2 : 1;
+                  dirSumX += dx * weight;
+                  dirSumZ += dz * weight;
+                }
+              }
+              const indoor = hasCeilingAbove(ix, standY, iz, curBlocks, maxY);
+              const distCenter = Math.hypot(ix - cx, iz - cz);
+              // Strongly prefer spacious rooms/yards (openAdj >= 2), indoor or ground-level courtyards, close to center
+              const score =
+                openAdj * 14 +
+                (openAdj >= 3 ? 12 : openAdj >= 2 ? 6 : -10) +
+                (indoor ? 10 : standY <= 1.1 ? 8 : -2) -
+                standY * 1.1 -
+                distCenter * 0.25;
+
+              if (score > bestScore) {
+                bestScore = score;
+                spawnX = ix;
+                spawnY = standY;
+                spawnZ = iz;
+                found = true;
+                foundInside = true;
+                if (Math.hypot(dirSumX, dirSumZ) > 0.1) {
+                  bestDirX = dirSumX;
+                  bestDirZ = dirSumZ;
+                } else {
+                  bestDirX = 0;
+                  bestDirZ = -1;
+                }
+              }
+            }
+          }
+        }
+        if (foundInside) {
+          insideYaw = Math.atan2(-bestDirX, -bestDirZ);
         }
       }
 
       if (!found) {
-        // Guaranteed safe elevated fallback above the build
+        // 3) Guaranteed safe elevated fallback only when zero standing spaces exist anywhere
         spawnX = THREE.MathUtils.clamp(cx, boundMin, boundMax);
         spawnZ = THREE.MathUtils.clamp(maxZ + 2, boundMin, boundMax);
         spawnY = maxY + 1.05;
+      }
+
+      if (foundInside) {
+        return { x: spawnX, y: spawnY, z: spawnZ, yaw: insideYaw, pitch: -0.04 };
       }
 
       const dx = cx - spawnX;
@@ -1437,11 +1585,6 @@ export const BuilderViewport = memo(function BuilderViewport({
       const paused = Boolean(propsRef.current.previewPaused);
       const curBlocks = propsRef.current.blocks;
 
-      const isSneaking = !paused && (pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight'));
-      const isSprinting = !paused && !isSneaking && (pressedKeys.has('ControlLeft') || pressedKeys.has('ControlRight'));
-      const curHeight = isSneaking ? PLAYER_HEIGHT_SNEAK : PLAYER_HEIGHT_STAND;
-      const targetEye = isSneaking ? PLAYER_EYE_SNEAK : PLAYER_EYE_STAND;
-
       let moveFwd = 0;
       let moveRight = 0;
       if (!paused) {
@@ -1461,9 +1604,81 @@ export const BuilderViewport = memo(function BuilderViewport({
         moveRight /= inputLen;
       }
 
-      const speed = isSneaking ? PLAYER_SNEAK_SPEED : isSprinting ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED;
       const sinY = Math.sin(playerState.yaw);
       const cosY = Math.cos(playerState.yaw);
+
+      if (isFreeCam) {
+        const isSprinting = !paused && (pressedKeys.has('ControlLeft') || pressedKeys.has('ControlRight'));
+        const speed = isSprinting ? FLY_SPRINT_SPEED : FLY_SPEED;
+        const vertSpeed = isSprinting ? FLY_VERT_SPRINT_SPEED : FLY_VERT_SPEED;
+        const desiredVx = (-sinY * moveFwd + cosY * moveRight) * speed;
+        const desiredVz = (-cosY * moveFwd - sinY * moveRight) * speed;
+        let moveUp = 0;
+        if (!paused) {
+          if (pressedKeys.has('Space') || touchJumpRef.current) moveUp += 1;
+          if (pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight') || touchDescendRef.current) moveUp -= 1;
+        }
+        const desiredVy = moveUp * vertSpeed;
+
+        playerState.vx = THREE.MathUtils.damp(playerState.vx, desiredVx, 11, dt);
+        playerState.vz = THREE.MathUtils.damp(playerState.vz, desiredVz, 11, dt);
+        playerState.vy = THREE.MathUtils.damp(playerState.vy, desiredVy, 11, dt);
+
+        const boundMin = -GRID_HALF + 0.5;
+        const boundMax = GRID_HALF - 1.5;
+        playerState.x = THREE.MathUtils.clamp(playerState.x + playerState.vx * dt, boundMin, boundMax);
+        playerState.z = THREE.MathUtils.clamp(playerState.z + playerState.vz * dt, boundMin, boundMax);
+        playerState.y = THREE.MathUtils.clamp(playerState.y + playerState.vy * dt, 0, MAX_HEIGHT + 12);
+        playerState.eyeHeight = THREE.MathUtils.damp(playerState.eyeHeight, PLAYER_EYE_STAND, 14, dt);
+        playerState.bobAmp = 0;
+        playerState.onGround = false;
+
+        camera.position.set(playerState.x, playerState.y + playerState.eyeHeight, playerState.z);
+        camera.rotation.order = 'YXZ';
+        camera.rotation.set(playerState.pitch, playerState.yaw, 0);
+
+        previewOutline.visible = false;
+        previewOutlineOccluded.visible = false;
+        if (previewPromptRef.current && previewPromptText !== '') {
+          previewPromptText = '';
+          previewPromptRef.current.textContent = '';
+          previewPromptRef.current.style.opacity = '0';
+        }
+
+        if (!paused) {
+          const lockedNow = document.pointerLockElement === renderer.domElement;
+          const useCenterAim = lockedNow || isMobileOrTablet;
+          if (useCenterAim) {
+            const target = computeTargetCoordFromNdc(0, 0, true);
+            applyHover(target, true);
+          } else if (pointerInsideCanvas && !previewDragActive) {
+            const rect = renderer.domElement.getBoundingClientRect();
+            if (rect.width > 0 && rect.height > 0) {
+              const nx = ((lastClientX - rect.left) / rect.width) * 2 - 1;
+              const ny = -((lastClientY - rect.top) / rect.height) * 2 + 1;
+              applyHover(computeTargetCoordFromNdc(nx, ny, true), true);
+            }
+          }
+        }
+
+        updateDynamicAtmosphere(now);
+        renderer.autoClear = true;
+        renderer.render(scene, camera);
+
+        if (isSoftwareGl) {
+          afterDraw(previewTick, true);
+        } else {
+          previewRafId = requestAnimationFrame(previewTick);
+        }
+        return;
+      }
+
+      const isSneaking = !paused && (pressedKeys.has('ShiftLeft') || pressedKeys.has('ShiftRight'));
+      const isSprinting = !paused && !isSneaking && (pressedKeys.has('ControlLeft') || pressedKeys.has('ControlRight'));
+      const curHeight = isSneaking ? PLAYER_HEIGHT_SNEAK : PLAYER_HEIGHT_STAND;
+      const targetEye = isSneaking ? PLAYER_EYE_SNEAK : PLAYER_EYE_STAND;
+
+      const speed = isSneaking ? PLAYER_SNEAK_SPEED : isSprinting ? PLAYER_SPRINT_SPEED : PLAYER_WALK_SPEED;
       const desiredVx = (-sinY * moveFwd + cosY * moveRight) * speed;
       const desiredVz = (-cosY * moveFwd - sinY * moveRight) * speed;
 
@@ -1563,13 +1778,61 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
     };
 
-    const setPreviewMode = (active: boolean) => {
-      if (active === previewActive) return;
-      previewActive = active;
+    const setPreviewCameraMode = (nextMode: 'fps' | 'free') => {
+      const nextFree = nextMode === 'free';
+      if (nextFree === isFreeCam) return;
+      isFreeCam = nextFree;
       pressedKeys.clear();
       touchMoveRef.current.x = 0;
       touchMoveRef.current.y = 0;
       touchJumpRef.current = false;
+      touchDescendRef.current = false;
+      playerState.vx = 0;
+      playerState.vy = 0;
+      playerState.vz = 0;
+      lastHoverSig = '';
+
+      if (!previewActive) return;
+
+      if (isFreeCam) {
+        if (document.pointerLockElement === renderer.domElement) {
+          document.exitPointerLock?.();
+        }
+        setPointerLocked(false);
+        playerState.onGround = false;
+        playerState.bobAmp = 0;
+        previewOutline.visible = false;
+        previewOutlineOccluded.visible = false;
+        previewTargetKey = null;
+        previewPromptText = '';
+        if (previewPromptRef.current) {
+          previewPromptRef.current.textContent = '';
+          previewPromptRef.current.style.opacity = '0';
+        }
+        if (previewCrosshairRef.current) {
+          previewCrosshairRef.current.dataset.interact = 'false';
+        }
+        selectionGroup.visible = true;
+        updateIndicatorStyle();
+      } else {
+        indicatorGroup.visible = false;
+        dropGuide.visible = false;
+        pasteGhostGroup.visible = false;
+        selectionGroup.visible = false;
+        playerState.onGround = false;
+        handController.resetEquip();
+      }
+    };
+
+    const setPreviewMode = (active: boolean) => {
+      if (active === previewActive) return;
+      previewActive = active;
+      isFreeCam = active && propsRef.current.previewCameraMode === 'free';
+      pressedKeys.clear();
+      touchMoveRef.current.x = 0;
+      touchMoveRef.current.y = 0;
+      touchJumpRef.current = false;
+      touchDescendRef.current = false;
 
       if (active) {
         camTransition = null;
@@ -1585,7 +1848,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         indicatorGroup.visible = false;
         dropGuide.visible = false;
         pasteGhostGroup.visible = false;
-        selectionGroup.visible = false;
+        selectionGroup.visible = isFreeCam;
         dragSelectGroup.visible = false;
         if (dragSelectHudRef.current) dragSelectHudRef.current.style.display = 'none';
         cancelDragSelect();
@@ -1600,7 +1863,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         playerState.vz = 0;
         playerState.yaw = spawn.yaw;
         playerState.pitch = spawn.pitch;
-        playerState.onGround = true;
+        playerState.onGround = !isFreeCam;
         playerState.eyeHeight = PLAYER_EYE_STAND;
         playerState.bobPhase = 0;
         playerState.bobAmp = 0;
@@ -1615,6 +1878,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         previewLastTime = performance.now();
         previewTargetKey = null;
         previewPromptText = '';
+        lastHoverSig = '';
         if (previewPromptRef.current) {
           previewPromptRef.current.textContent = '';
           previewPromptRef.current.style.opacity = '0';
@@ -1630,6 +1894,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         previewOutlineOccluded.visible = false;
         previewTargetKey = null;
         previewPromptText = '';
+        isFreeCam = false;
         if (document.pointerLockElement === renderer.domElement) {
           document.exitPointerLock?.();
         }
@@ -2000,19 +2265,20 @@ export const BuilderViewport = memo(function BuilderViewport({
       return cameraDirToFacing(_camDir.x, _camDir.z);
     }
 
-    function getEffectiveFacing(): BlockFacing {
-      return propsRef.current.autoFace ? getCameraFacing() : propsRef.current.facing;
+    function getEffectiveFacing(forceAuto = false): BlockFacing {
+      return forceAuto || propsRef.current.autoFace ? getCameraFacing() : propsRef.current.facing;
     }
 
-    function getEffectiveVertical(normalY: number): BlockVertical {
+    function getEffectiveVertical(normalY: number, forceAuto = false): BlockVertical {
       const id = propsRef.current.selectedBlockId;
+      const effAuto = forceAuto || propsRef.current.autoFace;
       if (id === 'minecraft:hopper') {
-        if (!propsRef.current.autoFace) return propsRef.current.manualVertical;
+        if (!effAuto) return propsRef.current.manualVertical;
         return Math.abs(normalY) < 0.5 ? 'none' : 'down';
       }
       const def = BLOCK_MAP.get(id);
       if (!def?.verticalRotatable) return 'none';
-      if (!propsRef.current.autoFace) return propsRef.current.manualVertical;
+      if (!effAuto) return propsRef.current.manualVertical;
       camera.getWorldDirection(_camDir);
       // Match real Minecraft placement: head faces UP when looking down at floor/top,
       // DOWN when looking up or clicking an underside, otherwise sideways toward the camera.
@@ -2021,9 +2287,9 @@ export const BuilderViewport = memo(function BuilderViewport({
       return 'none';
     }
 
-    function getEffectiveAxis(nx: number, nz: number): BlockAxis {
+    function getEffectiveAxis(nx: number, nz: number, forceAuto = false): BlockAxis {
       if (!isAxisRotatableId(propsRef.current.selectedBlockId)) return 'y';
-      if (propsRef.current.autoFace) {
+      if (forceAuto || propsRef.current.autoFace) {
         if (Math.abs(nx) > 0.5) return 'x';
         if (Math.abs(nz) > 0.5) return 'z';
         return 'y';
@@ -2038,20 +2304,22 @@ export const BuilderViewport = memo(function BuilderViewport({
       halfOverride?: BlockHalf,
       verticalOverride?: BlockVertical,
       axisOverride?: BlockAxis,
+      forceAuto = false,
     ) {
       const m = propsRef.current.mode;
       if (m !== 'select') cancelDragSelect();
+      const effAuto = forceAuto || isFreeCam || propsRef.current.autoFace;
       const selId = propsRef.current.selectedBlockId;
       const def = BLOCK_MAP.get(selId);
       const isStair = def?.shape === 'stairs';
       const isHopper = selId === 'minecraft:hopper';
       const isAxis = isAxisRotatableId(selId);
-      const curFacing = getEffectiveFacing();
+      const curFacing = getEffectiveFacing(effAuto);
       const showDirPreview = m === 'place' || m === 'replace';
       const curHalf: BlockHalf = showDirPreview && isStair ? (halfOverride ?? lastHalf) : 'bottom';
       const curVertical: BlockVertical =
         showDirPreview && (def?.verticalRotatable || isHopper)
-          ? propsRef.current.autoFace
+          ? effAuto
             ? (verticalOverride ?? lastVertical)
             : propsRef.current.manualVertical
           : 'none';
@@ -2230,6 +2498,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       setCameraPreset,
       setGridVisible,
       setPreviewMode,
+      setPreviewCameraMode,
       triggerPreviewInteract,
     };
     if (cameraPresetRef) {
@@ -2239,15 +2508,17 @@ export const BuilderViewport = memo(function BuilderViewport({
     const raycaster = new THREE.Raycaster();
     let lastCoordKey = '';
 
-    function computeTargetCoord(clientX: number, clientY: number): {
+    function computeTargetCoordFromNdc(
+      ndcX: number,
+      ndcY: number,
+      forceAuto = false,
+    ): {
       coord: [number, number, number];
       hitBlockKey: string | null;
       ctx: PlacementContext;
     } | null {
-      const rect = renderer.domElement.getBoundingClientRect();
-      if (rect.width === 0 || rect.height === 0) return null;
-      _pointerNdc.x = ((clientX - rect.left) / rect.width) * 2 - 1;
-      _pointerNdc.y = -((clientY - rect.top) / rect.height) * 2 + 1;
+      _pointerNdc.x = ndcX;
+      _pointerNdc.y = ndcY;
 
       raycaster.setFromCamera(_pointerNdc, camera);
       const voxelHit = raycastVoxelsDDA(
@@ -2265,7 +2536,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         connectCache,
       );
       const curMode = propsRef.current.mode;
-      const effFacing = getEffectiveFacing();
+      const effFacing = getEffectiveFacing(forceAuto);
 
       if (voxelHit) {
         const { x, y, z, blockKey, isTall, normal, point } = voxelHit;
@@ -2277,8 +2548,8 @@ export const BuilderViewport = memo(function BuilderViewport({
           } else if (Math.abs(normal[1]) < 0.5) {
             if (point.y - by >= 0.5) half = 'top';
           }
-          const vertical = getEffectiveVertical(normal[1]);
-          const axis = getEffectiveAxis(normal[0], normal[2]);
+          const vertical = getEffectiveVertical(normal[1], forceAuto);
+          const axis = getEffectiveAxis(normal[0], normal[2], forceAuto);
           return {
             coord: [bx, by, bz],
             hitBlockKey: blockKey,
@@ -2330,8 +2601,8 @@ export const BuilderViewport = memo(function BuilderViewport({
         } else if (Math.abs(normal[1]) < 0.5) {
           if (point.y - baseY >= 0.5) half = 'top';
         }
-        const vertical = getEffectiveVertical(normal[1]);
-        const axis = getEffectiveAxis(normal[0], normal[2]);
+        const vertical = getEffectiveVertical(normal[1], forceAuto);
+        const axis = getEffectiveAxis(normal[0], normal[2], forceAuto);
         return {
           coord: [nx, ny, nz],
           hitBlockKey: blockKey,
@@ -2368,15 +2639,28 @@ export const BuilderViewport = memo(function BuilderViewport({
           normal: [0, 1, 0],
           facing: effFacing,
           half: 'bottom',
-          vertical: getEffectiveVertical(1),
-          axis: getEffectiveAxis(0, 0),
+          vertical: getEffectiveVertical(1, forceAuto),
+          axis: getEffectiveAxis(0, 0, forceAuto),
         },
       };
+    }
+
+    function computeTargetCoord(clientX: number, clientY: number): {
+      coord: [number, number, number];
+      hitBlockKey: string | null;
+      ctx: PlacementContext;
+    } | null {
+      const rect = renderer.domElement.getBoundingClientRect();
+      if (rect.width === 0 || rect.height === 0) return null;
+      const ndcX = ((clientX - rect.left) / rect.width) * 2 - 1;
+      const ndcY = -((clientY - rect.top) / rect.height) * 2 + 1;
+      return computeTargetCoordFromNdc(ndcX, ndcY, isFreeCam);
     }
 
     let lastHoverSig = '';
     function applyHover(
       target: { coord: [number, number, number]; hitBlockKey?: string | null; ctx: PlacementContext } | null,
+      forceAuto = false,
     ) {
       if (!target) {
         if (lastHoverSig === '') return;
@@ -2444,7 +2728,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       lastVertical = target.ctx.vertical;
       lastNormalY = target.ctx.normal[1];
       lastAxis = target.ctx.axis;
-      updateIndicatorStyle(target.ctx.half, target.ctx.vertical, target.ctx.axis);
+      updateIndicatorStyle(target.ctx.half, target.ctx.vertical, target.ctx.axis, forceAuto);
       if (isLockedSlot) {
         indicatorLineMat.color.set('#dc2626');
         indicatorLineMat.opacity = 0.88;
@@ -2702,15 +2986,86 @@ export const BuilderViewport = memo(function BuilderViewport({
       return null;
     }
 
+    const triggerFreeCamAction = (button: number, useCenterAim: boolean, clientX?: number, clientY?: number) => {
+      if (!previewActive || !isFreeCam || propsRef.current.previewPaused) return;
+      const target = useCenterAim
+        ? computeTargetCoordFromNdc(0, 0, true)
+        : clientX !== undefined && clientY !== undefined
+        ? computeTargetCoord(clientX, clientY)
+        : computeTargetCoordFromNdc(0, 0, true);
+      if (!target) return;
+      applyHover(target, true);
+
+      const {
+        blocks: curBlocks,
+        mode: curMode,
+        onPlaceBlock: placeFn,
+        onDeleteBlock: delFn,
+        onToggleSelect: selFn,
+        onRotateBlock: rotFn,
+        onPasteAt: pasteFn,
+        onInteractBlock: interactFn,
+      } = propsRef.current;
+
+      const [x, y, z] = target.coord;
+      const rawHitKey = target.hitBlockKey;
+      const rawHitId = rawHitKey ? curBlocks[rawHitKey] : undefined;
+
+      if (button === 2) {
+        if (rawHitKey) {
+          const [bx, by, bz] = parseBlockKey(rawHitKey);
+          delFn(bx, by, bz);
+        }
+        return;
+      }
+
+      if (curMode === 'interact') {
+        if (interactFn && isInteractableBlockId(rawHitId) && rawHitKey) {
+          interactFn(rawHitKey, null);
+        }
+        return;
+      }
+      if (curMode === 'place') {
+        const pottedForSelected = getPottedBlockIdForPlant(propsRef.current.selectedBlockId);
+        if (
+          rawHitKey &&
+          rawHitId &&
+          pottedForSelected &&
+          isFlowerPotBlockId(rawHitId) &&
+          parseBlockSpec(rawHitId).baseId !== pottedForSelected &&
+          propsRef.current.onPotBlock
+        ) {
+          propsRef.current.onPotBlock(rawHitKey);
+          return;
+        }
+        placeFn(x, y, z, target.ctx);
+      } else if (curMode === 'replace' && rawHitKey) {
+        propsRef.current.onReplaceBlock?.(x, y, z, rawHitKey, target.ctx);
+      } else if (curMode === 'delete' && rawHitKey) {
+        delFn(x, y, z);
+      } else if (curMode === 'select' && rawHitKey) {
+        selFn(rawHitKey);
+      } else if (curMode === 'rotate' && rawHitKey) {
+        rotFn(rawHitKey);
+      } else if (curMode === 'paste') {
+        pasteFn(x, y, z);
+      }
+    };
+
     const onPointerDown = (e: PointerEvent) => {
       if (previewActive) {
         if (propsRef.current.previewPaused) return;
         previewDownButton = e.button;
+        lastClientX = e.clientX;
+        lastClientY = e.clientY;
+        if (e.pointerType !== 'touch') pointerInsideCanvas = true;
         if (document.pointerLockElement !== renderer.domElement) {
           previewDragActive = true;
           previewDragMoved = false;
           previewDragLastX = e.clientX;
           previewDragLastY = e.clientY;
+        } else if (isFreeCam) {
+          triggerFreeCamAction(e.button, true);
         } else {
           triggerPreviewInteract();
         }
@@ -2759,6 +3114,9 @@ export const BuilderViewport = memo(function BuilderViewport({
     const onPointerMove = (e: PointerEvent) => {
       if (previewActive) {
         if (propsRef.current.previewPaused) return;
+        lastClientX = e.clientX;
+        lastClientY = e.clientY;
+        if (e.pointerType !== 'touch') pointerInsideCanvas = true;
         if (document.pointerLockElement === renderer.domElement) {
           playerState.yaw -= e.movementX * 0.0022;
           playerState.pitch = THREE.MathUtils.clamp(
@@ -2850,17 +3208,22 @@ export const BuilderViewport = memo(function BuilderViewport({
         previewDragActive = false;
         previewDragMoved = false;
         if (wasUnlocked && wasTap && (previewDownButton === 0 || previewDownButton === 2)) {
-          updatePreviewRaycast();
-          const aimedId = previewTargetKey ? propsRef.current.blocks[previewTargetKey] : undefined;
-          const willOpenChest = Boolean(aimedId && isChestBlockId(aimedId));
-          if (e.pointerType !== 'touch' && !willOpenChest) {
-            try {
-              renderer.domElement.requestPointerLock?.();
-            } catch {
-              // Ignore pointer lock rejection inside restricted iframes
+          if (isFreeCam) {
+            const useCenterAim = e.pointerType === 'touch';
+            triggerFreeCamAction(previewDownButton, useCenterAim, e.clientX, e.clientY);
+          } else {
+            updatePreviewRaycast();
+            const aimedId = previewTargetKey ? propsRef.current.blocks[previewTargetKey] : undefined;
+            const willOpenChest = Boolean(aimedId && isChestBlockId(aimedId));
+            if (e.pointerType !== 'touch' && !willOpenChest) {
+              try {
+                renderer.domElement.requestPointerLock?.();
+              } catch {
+                // Ignore pointer lock rejection inside restricted iframes
+              }
             }
+            triggerPreviewInteract();
           }
-          triggerPreviewInteract();
         }
         return;
       }
@@ -3077,12 +3440,18 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const onPreviewKeyDown = (e: KeyboardEvent) => {
       if (!previewActive || propsRef.current.previewPaused) return;
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) return;
       if (e.code === 'Space' || e.code.startsWith('Arrow')) {
         e.preventDefault();
       }
       pressedKeys.add(e.code);
       if (e.code === 'KeyE' && !e.repeat) {
-        triggerPreviewInteract();
+        if (isFreeCam) {
+          triggerFreeCamAction(0, true);
+        } else {
+          triggerPreviewInteract();
+        }
       }
     };
     const onPreviewKeyUp = (e: KeyboardEvent) => {
@@ -3355,15 +3724,28 @@ export const BuilderViewport = memo(function BuilderViewport({
     if (!previewMode) {
       resetDpad();
       touchJumpRef.current = false;
+      touchDescendRef.current = false;
       setJumpPressed(false);
+      setDescendPressed(false);
     }
   }, [previewMode]);
+
+  useEffect(() => {
+    apiRef.current?.setPreviewCameraMode(previewCameraMode);
+    resetDpad();
+    touchJumpRef.current = false;
+    touchDescendRef.current = false;
+    setJumpPressed(false);
+    setDescendPressed(false);
+  }, [previewCameraMode]);
 
   useEffect(() => {
     if (previewPaused) {
       resetDpad();
       touchJumpRef.current = false;
+      touchDescendRef.current = false;
       setJumpPressed(false);
+      setDescendPressed(false);
     }
   }, [previewPaused]);
 
@@ -3436,7 +3818,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       {previewMode ? (
         <>
           {/* Exact Minecraft-style centered + crosshair */}
-          {!previewPaused && (
+          {!previewPaused && (previewCameraMode === 'fps' || isTouchDevice || pointerLocked) && (
             <div className="pointer-events-none fixed inset-0 z-20 flex flex-col items-center justify-center">
               <div
                 ref={previewCrosshairRef}
@@ -3454,8 +3836,37 @@ export const BuilderViewport = memo(function BuilderViewport({
             </div>
           )}
 
-          {/* Top-right Exit Preview icon button */}
-          <div className="pointer-events-none absolute top-3 right-3 z-20 flex items-start justify-end">
+          {/* Top-right Camera Switch (FPS / Free Cam) + Exit Preview buttons */}
+          <div className="pointer-events-none absolute top-3 right-3 z-50 flex items-center gap-1.5">
+            {onPreviewCameraModeChange && (
+              <button
+                type="button"
+                onClick={() => onPreviewCameraModeChange(previewCameraMode === 'fps' ? 'free' : 'fps')}
+                title={
+                  previewCameraMode === 'fps'
+                    ? 'Ganti ke Kamera Bebas (Terbang & Build)'
+                    : 'Ganti ke Kamera FPS'
+                }
+                aria-label={previewCameraMode === 'fps' ? 'Switch to Free Camera' : 'Switch to FPS Camera'}
+                className={`pointer-events-auto flex h-8 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 text-[11px] font-semibold shadow-lg transition-colors ${
+                  previewCameraMode === 'free'
+                    ? 'border-sky-400/70 bg-sky-500/85 text-slate-950 hover:bg-sky-400'
+                    : 'border-white/30 bg-slate-950/75 text-white hover:bg-slate-800/90'
+                }`}
+              >
+                {previewCameraMode === 'free' ? (
+                  <>
+                    <Video className="h-3.5 w-3.5" />
+                    <span>Bebas</span>
+                  </>
+                ) : (
+                  <>
+                    <Eye className="h-3.5 w-3.5" />
+                    <span>FPS</span>
+                  </>
+                )}
+              </button>
+            )}
             <button
               type="button"
               onClick={() => onExitPreview?.()}
@@ -3467,7 +3878,7 @@ export const BuilderViewport = memo(function BuilderViewport({
             </button>
           </div>
 
-          {/* Authentic Minecraft PE / Bedrock Touch Controls (Left: D-Pad, Right: Jump) */}
+          {/* Authentic Minecraft PE / Bedrock Touch Controls (Left: D-Pad, Right: Jump or Free-Cam Up/Down) */}
           {isTouchDevice && !previewPaused && (
             <>
               {isPortrait && (
@@ -3498,8 +3909,12 @@ export const BuilderViewport = memo(function BuilderViewport({
                   if (dpadPointerIdRef.current !== e.pointerId) return;
                   resetDpad();
                 }}
-                className="fixed bottom-5 left-5 z-20 grid touch-none grid-cols-3 grid-rows-3 gap-0.5 select-none sm:bottom-6 sm:left-6"
-                style={{ width: '156px', height: '156px' }}
+                className={
+                  previewCameraMode === 'free'
+                    ? 'fixed bottom-14 left-12 z-20 grid touch-none grid-cols-3 grid-rows-3 gap-0.5 select-none sm:bottom-16 sm:left-14'
+                    : 'fixed bottom-5 left-5 z-20 grid touch-none grid-cols-3 grid-rows-3 gap-0.5 select-none sm:bottom-6 sm:left-6'
+                }
+                style={previewCameraMode === 'free' ? { width: '132px', height: '132px' } : { width: '156px', height: '156px' }}
                 aria-label="Movement D-Pad"
               >
                 <div />
@@ -3568,49 +3983,114 @@ export const BuilderViewport = memo(function BuilderViewport({
                 <div />
               </div>
 
-              {/* Right side: Classic Minecraft PE Jump button */}
-              <button
-                type="button"
-                aria-label="Jump"
-                onPointerDown={(e) => {
-                  e.stopPropagation();
-                  e.currentTarget.setPointerCapture(e.pointerId);
-                  touchJumpRef.current = true;
-                  setJumpPressed(true);
-                }}
-                onPointerUp={(e) => {
-                  e.stopPropagation();
-                  touchJumpRef.current = false;
-                  setJumpPressed(false);
-                }}
-                onPointerCancel={() => {
-                  touchJumpRef.current = false;
-                  setJumpPressed(false);
-                }}
-                onPointerLeave={() => {
-                  touchJumpRef.current = false;
-                  setJumpPressed(false);
-                }}
-                className={`fixed right-6 bottom-12 z-20 flex h-16 w-16 touch-none items-center justify-center border-2 border-[#1c1c1c]/80 transition-colors select-none sm:right-8 sm:bottom-14 sm:h-[68px] sm:w-[68px] ${
-                  jumpPressed
-                    ? 'bg-[#b4b4b4]/78 shadow-[inset_2px_2px_0_rgba(255,255,255,0.55),inset_-2px_-2px_0_rgba(0,0,0,0.35)]'
-                    : 'bg-[#7c7c7c]/52 shadow-[inset_2px_2px_0_rgba(255,255,255,0.32),inset_-2px_-2px_0_rgba(0,0,0,0.45)]'
-                }`}
-              >
-                {/* Classic Minecraft Bedrock pixel jump arrow icon */}
-                <svg viewBox="0 0 18 18" className="h-9 w-9" shapeRendering="crispEdges" aria-hidden="true">
-                  <path
-                    d="M8 2h2v2H8zM6 4h6v2H6zM4 6h10v2H4zM7 8h4v6H7zM6 14h6v2H6z"
-                    fill="#000"
-                    fillOpacity="0.45"
-                    transform="translate(0 1)"
-                  />
-                  <path
-                    d="M8 2h2v2H8zM6 4h6v2H6zM4 6h10v2H4zM7 8h4v6H7zM6 14h6v2H6z"
-                    fill={jumpPressed ? '#fff' : '#f2f2f2'}
-                  />
-                </svg>
-              </button>
+              {/* Right side: Classic Minecraft PE Jump button (FPS) or Up/Down Fly controls (Free Cam) */}
+              {previewCameraMode === 'free' ? (
+                <div className="fixed right-4 bottom-14 z-20 flex flex-col gap-2 select-none sm:right-6 sm:bottom-16">
+                  <button
+                    type="button"
+                    aria-label="Fly Up"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      touchJumpRef.current = true;
+                      setJumpPressed(true);
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      touchJumpRef.current = false;
+                      setJumpPressed(false);
+                    }}
+                    onPointerCancel={() => {
+                      touchJumpRef.current = false;
+                      setJumpPressed(false);
+                    }}
+                    onPointerLeave={() => {
+                      touchJumpRef.current = false;
+                      setJumpPressed(false);
+                    }}
+                    className={`flex h-12 w-12 touch-none items-center justify-center border-2 border-[#1c1c1c]/80 transition-colors sm:h-14 sm:w-14 ${
+                      jumpPressed
+                        ? 'bg-[#b4b4b4]/78 shadow-[inset_2px_2px_0_rgba(255,255,255,0.55),inset_-2px_-2px_0_rgba(0,0,0,0.35)]'
+                        : 'bg-[#7c7c7c]/52 shadow-[inset_2px_2px_0_rgba(255,255,255,0.32),inset_-2px_-2px_0_rgba(0,0,0,0.45)]'
+                    }`}
+                  >
+                    <ArrowUp className="h-6 w-6 text-white drop-shadow-[0_1px_0_rgba(0,0,0,0.65)]" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Fly Down"
+                    onPointerDown={(e) => {
+                      e.stopPropagation();
+                      e.currentTarget.setPointerCapture(e.pointerId);
+                      touchDescendRef.current = true;
+                      setDescendPressed(true);
+                    }}
+                    onPointerUp={(e) => {
+                      e.stopPropagation();
+                      touchDescendRef.current = false;
+                      setDescendPressed(false);
+                    }}
+                    onPointerCancel={() => {
+                      touchDescendRef.current = false;
+                      setDescendPressed(false);
+                    }}
+                    onPointerLeave={() => {
+                      touchDescendRef.current = false;
+                      setDescendPressed(false);
+                    }}
+                    className={`flex h-12 w-12 touch-none items-center justify-center border-2 border-[#1c1c1c]/80 transition-colors sm:h-14 sm:w-14 ${
+                      descendPressed
+                        ? 'bg-[#b4b4b4]/78 shadow-[inset_2px_2px_0_rgba(255,255,255,0.55),inset_-2px_-2px_0_rgba(0,0,0,0.35)]'
+                        : 'bg-[#7c7c7c]/52 shadow-[inset_2px_2px_0_rgba(255,255,255,0.32),inset_-2px_-2px_0_rgba(0,0,0,0.45)]'
+                    }`}
+                  >
+                    <ArrowDown className="h-6 w-6 text-white drop-shadow-[0_1px_0_rgba(0,0,0,0.65)]" />
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  aria-label="Jump"
+                  onPointerDown={(e) => {
+                    e.stopPropagation();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    touchJumpRef.current = true;
+                    setJumpPressed(true);
+                  }}
+                  onPointerUp={(e) => {
+                    e.stopPropagation();
+                    touchJumpRef.current = false;
+                    setJumpPressed(false);
+                  }}
+                  onPointerCancel={() => {
+                    touchJumpRef.current = false;
+                    setJumpPressed(false);
+                  }}
+                  onPointerLeave={() => {
+                    touchJumpRef.current = false;
+                    setJumpPressed(false);
+                  }}
+                  className={`fixed right-6 bottom-12 z-20 flex h-16 w-16 touch-none items-center justify-center border-2 border-[#1c1c1c]/80 transition-colors select-none sm:right-8 sm:bottom-14 sm:h-[68px] sm:w-[68px] ${
+                    jumpPressed
+                      ? 'bg-[#b4b4b4]/78 shadow-[inset_2px_2px_0_rgba(255,255,255,0.55),inset_-2px_-2px_0_rgba(0,0,0,0.35)]'
+                      : 'bg-[#7c7c7c]/52 shadow-[inset_2px_2px_0_rgba(255,255,255,0.32),inset_-2px_-2px_0_rgba(0,0,0,0.45)]'
+                  }`}
+                >
+                  {/* Classic Minecraft Bedrock pixel jump arrow icon */}
+                  <svg viewBox="0 0 18 18" className="h-9 w-9" shapeRendering="crispEdges" aria-hidden="true">
+                    <path
+                      d="M8 2h2v2H8zM6 4h6v2H6zM4 6h10v2H4zM7 8h4v6H7zM6 14h6v2H6z"
+                      fill="#000"
+                      fillOpacity="0.45"
+                      transform="translate(0 1)"
+                    />
+                    <path
+                      d="M8 2h2v2H8zM6 4h6v2H6zM4 6h10v2H4zM7 8h4v6H7zM6 14h6v2H6z"
+                      fill={jumpPressed ? '#fff' : '#f2f2f2'}
+                    />
+                  </svg>
+                </button>
+              )}
             </>
           )}
         </>
