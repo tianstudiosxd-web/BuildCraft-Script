@@ -1,4 +1,4 @@
-import { memo, useEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
+import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type MutableRefObject } from 'react';
 import * as THREE from 'three';
 import { ArrowDown, ArrowUp, Eye, Video, X } from 'lucide-react';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
@@ -369,7 +369,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     try {
       renderer = new THREE.WebGLRenderer({
         antialias: !isSoftwareGl && !isMobileOrTablet,
-        powerPreference: 'high-performance',
+        powerPreference: isMobileOrTablet ? 'default' : 'high-performance',
       });
     } catch {
       setWebglUnavailable(true);
@@ -379,9 +379,9 @@ export const BuilderViewport = memo(function BuilderViewport({
     renderer.outputColorSpace = THREE.SRGBColorSpace;
     renderer.toneMapping = THREE.ACESFilmicToneMapping;
     renderer.toneMappingExposure = 0.94;
-    // Smart DPR cap drastically cuts GPU fill-rate on high-DPI phones/tablets & Windows laptops while staying crisp
+    // Use integer DPR=1 on phones/tablets to minimize VRAM & prevent non-integer scaling driver bugs on Mali/PowerVR GPUs
     renderer.setPixelRatio(
-      isSoftwareGl ? 1 : Math.min(window.devicePixelRatio || 1, isMobileOrTablet ? 1.05 : 1.25),
+      isSoftwareGl || isMobileOrTablet ? 1 : Math.min(window.devicePixelRatio || 1, 1.25),
     );
     renderer.shadowMap.enabled = !isSoftwareGl;
     renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -394,7 +394,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
 
-    const maxAniso = renderer.capabilities.getMaxAnisotropy();
+    const maxAniso = isMobileOrTablet
+      ? Math.min(renderer.capabilities.getMaxAnisotropy(), 2)
+      : renderer.capabilities.getMaxAnisotropy();
+    let isContextLost = false;
 
     const scene = new THREE.Scene();
     const skyHorizonColor = new THREE.Color('#a6cdf2');
@@ -447,7 +450,8 @@ export const BuilderViewport = memo(function BuilderViewport({
     // Warm afternoon sun elevation (~30°) so the sun disc, Mie glow & ocean reflection shimmer naturally in view
     keyLight.position.set(26, 19, 22);
     keyLight.castShadow = !isSoftwareGl;
-    keyLight.shadow.mapSize.set(1024, 1024);
+    const shadowMapSize = isMobileOrTablet ? 512 : 1024;
+    keyLight.shadow.mapSize.set(shadowMapSize, shadowMapSize);
     keyLight.shadow.camera.near = 2;
     keyLight.shadow.camera.far = 90;
     const d = 42;
@@ -1055,6 +1059,24 @@ export const BuilderViewport = memo(function BuilderViewport({
     let isFreeCam = false;
     let renderBusy = false;
     let renderDirty = false;
+    let suppressOrbitChange = false;
+    let lastOrbitFacing: BlockFacing | null = null;
+    let lastOrbitVertical: BlockVertical | null = null;
+    let previewExitRafA = 0;
+    let previewExitRafB = 0;
+    let previewExitTimers: number[] = [];
+    const clearPreviewExitSchedule = () => {
+      if (previewExitRafA) {
+        cancelAnimationFrame(previewExitRafA);
+        previewExitRafA = 0;
+      }
+      if (previewExitRafB) {
+        cancelAnimationFrame(previewExitRafB);
+        previewExitRafB = 0;
+      }
+      for (const id of previewExitTimers) window.clearTimeout(id);
+      previewExitTimers = [];
+    };
     let camTransition: { targetPos: THREE.Vector3; targetLook: THREE.Vector3 } | null = null;
     let lastTime = performance.now();
 
@@ -1599,7 +1621,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     };
 
     const previewTick = () => {
-      if (!previewActive) return;
+      if (!previewActive || isContextLost) return;
       const now = performance.now();
       const dt = Math.min((now - previewLastTime) / 1000, 0.05);
       previewLastTime = now;
@@ -1684,9 +1706,20 @@ export const BuilderViewport = memo(function BuilderViewport({
           }
         }
 
+        if (isContextLost || renderer.getContext().isContextLost()) {
+          isContextLost = true;
+          setContextLost(true);
+          return;
+        }
         updateDynamicAtmosphere(now);
         renderer.autoClear = true;
-        renderer.render(scene, camera);
+        try {
+          renderer.render(scene, camera);
+        } catch {
+          isContextLost = true;
+          setContextLost(true);
+          return;
+        }
 
         if (isSoftwareGl) {
           afterDraw(previewTick, true);
@@ -1787,12 +1820,23 @@ export const BuilderViewport = memo(function BuilderViewport({
       handController.update(dt, speedRatio, playerState.onGround, isSneaking);
       updateDynamicAtmosphere(now);
 
+      if (isContextLost || renderer.getContext().isContextLost()) {
+        isContextLost = true;
+        setContextLost(true);
+        return;
+      }
       renderer.autoClear = true;
-      renderer.render(scene, camera);
-      renderer.autoClear = false;
-      renderer.clearDepth();
-      renderer.render(handController.scene, handController.camera);
-      renderer.autoClear = true;
+      try {
+        renderer.render(scene, camera);
+        renderer.autoClear = false;
+        renderer.clearDepth();
+        renderer.render(handController.scene, handController.camera);
+        renderer.autoClear = true;
+      } catch {
+        isContextLost = true;
+        setContextLost(true);
+        return;
+      }
 
       if (isSoftwareGl) {
         afterDraw(previewTick, true);
@@ -1802,23 +1846,34 @@ export const BuilderViewport = memo(function BuilderViewport({
     };
 
     const renderImmediate = () => {
+      if (isContextLost || renderer.getContext().isContextLost()) {
+        isContextLost = true;
+        setContextLost(true);
+        return;
+      }
       updateDynamicAtmosphere(performance.now());
-      if (previewActive && !isFreeCam) {
-        renderer.autoClear = true;
-        renderer.render(scene, camera);
-        renderer.autoClear = false;
-        renderer.clearDepth();
-        renderer.render(handController.scene, handController.camera);
-        renderer.autoClear = true;
-      } else {
-        renderer.autoClear = true;
-        renderer.render(scene, camera);
+      try {
+        if (previewActive && !isFreeCam) {
+          renderer.autoClear = true;
+          renderer.render(scene, camera);
+          renderer.autoClear = false;
+          renderer.clearDepth();
+          renderer.render(handController.scene, handController.camera);
+          renderer.autoClear = true;
+        } else {
+          renderer.autoClear = true;
+          renderer.render(scene, camera);
+        }
+      } catch {
+        isContextLost = true;
+        setContextLost(true);
       }
     };
 
     const syncSizeNow = (w?: number, h?: number, redraw = false) => {
       const nextW = Math.max(Math.floor(w ?? container.clientWidth), 1);
       const nextH = Math.max(Math.floor(h ?? container.clientHeight), 1);
+      if ((nextW <= 1 || nextH <= 1) && lastCanvasW > 1 && lastCanvasH > 1) return;
       if (nextW === lastCanvasW && nextH === lastCanvasH) return;
       lastCanvasW = nextW;
       lastCanvasH = nextH;
@@ -1835,6 +1890,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     };
 
     const setPreviewCameraMode = (nextMode: 'fps' | 'free') => {
+      if (!previewActive) {
+        isFreeCam = false;
+        return;
+      }
       const nextFree = nextMode === 'free';
       if (nextFree === isFreeCam) return;
       isFreeCam = nextFree;
@@ -1848,8 +1907,6 @@ export const BuilderViewport = memo(function BuilderViewport({
       playerState.vy = 0;
       playerState.vz = 0;
       lastHoverSig = '';
-
-      if (!previewActive) return;
 
       if (isFreeCam) {
         if (document.pointerLockElement === renderer.domElement) {
@@ -1884,6 +1941,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const setPreviewMode = (active: boolean) => {
       if (active === previewActive) return;
+      clearPreviewExitSchedule();
       previewActive = active;
       isFreeCam = active && propsRef.current.previewCameraMode === 'free';
       pressedKeys.clear();
@@ -1947,12 +2005,30 @@ export const BuilderViewport = memo(function BuilderViewport({
         }
         previewTick();
       } else {
+        camTransition = null;
         cancelAnimationFrame(previewRafId);
+        cancelAnimationFrame(frameRafId);
         window.clearTimeout(previewTimeoutId);
+        window.clearTimeout(frameTimeoutId);
+        renderBusy = false;
+        renderDirty = false;
+        lastTime = performance.now();
+
         previewOutline.visible = false;
         previewOutlineOccluded.visible = false;
+        indicatorGroup.visible = false;
+        dropGuide.visible = false;
+        pasteGhostGroup.visible = false;
         previewTargetKey = null;
         previewPromptText = '';
+        if (previewPromptRef.current) {
+          previewPromptRef.current.textContent = '';
+          previewPromptRef.current.style.opacity = '0';
+        }
+        if (previewCrosshairRef.current) {
+          previewCrosshairRef.current.dataset.interact = 'false';
+        }
+        handController.resetEquip();
         isFreeCam = false;
         if (document.pointerLockElement === renderer.domElement) {
           document.exitPointerLock?.();
@@ -1966,15 +2042,44 @@ export const BuilderViewport = memo(function BuilderViewport({
         camera.position.copy(savedEditorCamPos);
         camera.updateProjectionMatrix();
         controls.target.copy(savedEditorTarget);
+
+        // Silence OrbitControls change event and clear any residual damping velocity on exit
+        suppressOrbitChange = true;
+        const prevDamping = controls.enableDamping;
+        controls.enableDamping = false;
         controls.enabled = true;
         controls.update();
+        controls.enableDamping = prevDamping;
+        suppressOrbitChange = false;
+        lastOrbitFacing = null;
+        lastOrbitVertical = null;
         prevCamDist = camera.position.distanceTo(controls.target);
 
         selectionGroup.visible = true;
         gridGroup.visible = propsRef.current.showGrid;
         lastHoverSig = '';
+
+        // Resize + redraw synchronously before paint to eliminate wrong-aspect/FOV flash
         syncSizeNow(undefined, undefined, false);
         renderImmediate();
+
+        // Settle canvas size after layout, exitFullscreen(), and orientation.unlock() animations finish
+        const settleSize = () => {
+          if (disposed || isContextLost || previewActive) return;
+          syncSizeNow(undefined, undefined, true);
+        };
+        previewExitRafA = requestAnimationFrame(() => {
+          previewExitRafA = 0;
+          settleSize();
+          previewExitRafB = requestAnimationFrame(() => {
+            previewExitRafB = 0;
+            settleSize();
+          });
+        });
+        previewExitTimers = [
+          window.setTimeout(settleSize, 180),
+          window.setTimeout(settleSize, 400),
+        ];
         requestRender();
       }
     };
@@ -2010,14 +2115,14 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     function requestRender() {
       // Never let editor renders compete with the first-person preview loop (prevents door/block flicker & hand blink)
-      if (previewActive) return;
+      if (previewActive || isContextLost) return;
       if (renderBusy) {
         renderDirty = true;
         return;
       }
       renderBusy = true;
       frameRafId = requestAnimationFrame(() => {
-        if (previewActive) {
+        if (previewActive || isContextLost) {
           renderBusy = false;
           renderDirty = false;
           return;
@@ -2070,24 +2175,37 @@ export const BuilderViewport = memo(function BuilderViewport({
         if ((didChange || !document.hidden) && !isSoftwareGl) {
           renderDirty = true;
         }
+        if (isContextLost || renderer.getContext().isContextLost()) {
+          isContextLost = true;
+          renderBusy = false;
+          renderDirty = false;
+          setContextLost(true);
+          return;
+        }
         updateDynamicAtmosphere(now);
-        renderer.render(scene, camera);
+        try {
+          renderer.render(scene, camera);
+        } catch {
+          isContextLost = true;
+          renderBusy = false;
+          renderDirty = false;
+          setContextLost(true);
+          return;
+        }
         const done = () => {
           renderBusy = false;
-          if (renderDirty && !previewActive && !document.hidden) requestRender();
+          if (renderDirty && !previewActive && !isContextLost && !document.hidden) requestRender();
         };
         if (isSoftwareGl) afterDraw(done);
         else done();
       });
     }
 
-    let lastOrbitFacing: BlockFacing | null = null;
-    let lastOrbitVertical: BlockVertical | null = null;
     controls.addEventListener('start', () => {
       camTransition = null;
     });
     controls.addEventListener('change', () => {
-      if (previewActive) return;
+      if (previewActive || suppressOrbitChange) return;
       if (propsRef.current.autoFace && (propsRef.current.mode === 'place' || propsRef.current.mode === 'replace')) {
         const nextFacing = getCameraFacing();
         const nextVertical = getEffectiveVertical(lastNormalY);
@@ -2105,6 +2223,21 @@ export const BuilderViewport = memo(function BuilderViewport({
     let prevBlocksSnapshot: Record<string, string> = {};
     let hasSyncedOnce = false;
 
+    const MOBILE_SHADOW_BLOCK_LIMIT = 6000;
+    function updateMobileShadowBudget(targetBlocks: Record<string, string>) {
+      if (isSoftwareGl || !isMobileOrTablet) return;
+      let count = 0;
+      for (const k in targetBlocks) {
+        if (targetBlocks[k]) count++;
+        if (count > MOBILE_SHADOW_BLOCK_LIMIT) break;
+      }
+      const nextCast = count <= MOBILE_SHADOW_BLOCK_LIMIT;
+      if (keyLight.castShadow !== nextCast) {
+        keyLight.castShadow = nextCast;
+        renderer.shadowMap.needsUpdate = true;
+      }
+    }
+
     function syncBlocks() {
       const targetBlocks = propsRef.current.blocks;
       let changed = false;
@@ -2112,16 +2245,18 @@ export const BuilderViewport = memo(function BuilderViewport({
 
       if (!hasSyncedOnce) {
         hasSyncedOnce = true;
+        updateMobileShadowBudget(targetBlocks);
         connectCache = getBlockConnectMap(targetBlocks);
         shadowChanged = chunkMesher.rebuildAll(targetBlocks, connectCache);
         prevBlocksSnapshot = targetBlocks;
         changed = true;
-        if (shadowChanged) renderer.shadowMap.needsUpdate = true;
+        if (shadowChanged && keyLight.castShadow) renderer.shadowMap.needsUpdate = true;
         requestRender();
         return;
       }
 
       if (targetBlocks === prevBlocksSnapshot) return;
+      updateMobileShadowBudget(targetBlocks);
 
       // Diff changed keys (fast O(N) string reference check)
       const changedKeys: string[] = [];
@@ -3780,17 +3915,64 @@ export const BuilderViewport = memo(function BuilderViewport({
     const onContextMenu = (e: MouseEvent) => e.preventDefault();
     const onContextLost = (e: Event) => {
       e.preventDefault();
+      isContextLost = true;
+      renderBusy = false;
+      renderDirty = false;
+      cancelAnimationFrame(frameRafId);
+      cancelAnimationFrame(previewRafId);
+      window.clearTimeout(frameTimeoutId);
+      window.clearTimeout(previewTimeoutId);
       setContextLost(true);
     };
     const onContextRestored = () => {
+      isContextLost = false;
       setContextLost(false);
-      requestRender();
+      renderer.shadowMap.needsUpdate = true;
+      lastCanvasW = 0;
+      lastCanvasH = 0;
+      syncSizeNow(undefined, undefined, false);
+      if (previewActive) {
+        previewLastTime = performance.now();
+        previewTick();
+      } else {
+        renderImmediate();
+        requestRender();
+      }
     };
 
     const onVisibilityChange = () => {
-      if (!document.hidden && !previewActive) {
-        requestRender();
+      if (!document.hidden && !isContextLost) {
+        if (previewActive) {
+          previewLastTime = performance.now();
+        } else {
+          requestRender();
+        }
       }
+    };
+    let viewportResizeRaf = 0;
+    let viewportResizeTimers: number[] = [];
+    const clearViewportResizeSchedule = () => {
+      if (viewportResizeRaf) {
+        cancelAnimationFrame(viewportResizeRaf);
+        viewportResizeRaf = 0;
+      }
+      for (const id of viewportResizeTimers) window.clearTimeout(id);
+      viewportResizeTimers = [];
+    };
+    const onViewportChange = () => {
+      clearViewportResizeSchedule();
+      const apply = () => {
+        if (disposed || isContextLost) return;
+        syncSizeNow(undefined, undefined, true);
+      };
+      viewportResizeRaf = requestAnimationFrame(() => {
+        viewportResizeRaf = 0;
+        apply();
+      });
+      viewportResizeTimers = [
+        window.setTimeout(apply, 150),
+        window.setTimeout(apply, 360),
+      ];
     };
     const _wheelForward = new THREE.Vector3();
     const _wheelOffset = new THREE.Vector3();
@@ -3863,6 +4045,9 @@ export const BuilderViewport = memo(function BuilderViewport({
     window.addEventListener('blur', onPreviewBlur);
     document.addEventListener('pointerlockchange', onPointerLockChange);
     document.addEventListener('visibilitychange', onVisibilityChange);
+    document.addEventListener('fullscreenchange', onViewportChange);
+    window.addEventListener('orientationchange', onViewportChange);
+    window.visualViewport?.addEventListener('resize', onViewportChange);
 
     let resizeRafId = 0;
     let pendingW = 0;
@@ -3870,8 +4055,11 @@ export const BuilderViewport = memo(function BuilderViewport({
     const resizeObserver = new ResizeObserver((entries) => {
       const entry = entries[entries.length - 1];
       if (!entry) return;
-      pendingW = Math.max(Math.floor(entry.contentRect.width), 1);
-      pendingH = Math.max(Math.floor(entry.contentRect.height), 1);
+      const w = Math.floor(entry.contentRect.width);
+      const h = Math.floor(entry.contentRect.height);
+      if ((w <= 1 || h <= 1) && lastCanvasW > 1 && lastCanvasH > 1) return;
+      pendingW = Math.max(w, 1);
+      pendingH = Math.max(h, 1);
       if (resizeRafId) return;
       resizeRafId = requestAnimationFrame(() => {
         resizeRafId = 0;
@@ -3898,7 +4086,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     syncSelection();
     syncPasteGhost();
     updateIndicatorStyle();
-    if (!isSoftwareGl) {
+    if (!isSoftwareGl && !isMobileOrTablet) {
       renderer.compile(scene, camera);
     }
     if (propsRef.current.previewMode) {
@@ -3912,6 +4100,8 @@ export const BuilderViewport = memo(function BuilderViewport({
       previewActive = false;
       unsubscribeTex();
       if (texRedrawTimer !== null) window.clearTimeout(texRedrawTimer);
+      clearPreviewExitSchedule();
+      clearViewportResizeSchedule();
       cancelAnimationFrame(frameRafId);
       cancelAnimationFrame(previewRafId);
       cancelAnimationFrame(resizeRafId);
@@ -3934,6 +4124,9 @@ export const BuilderViewport = memo(function BuilderViewport({
       window.removeEventListener('blur', onPreviewBlur);
       document.removeEventListener('pointerlockchange', onPointerLockChange);
       document.removeEventListener('visibilitychange', onVisibilityChange);
+      document.removeEventListener('fullscreenchange', onViewportChange);
+      window.removeEventListener('orientationchange', onViewportChange);
+      window.visualViewport?.removeEventListener('resize', onViewportChange);
       if (document.pointerLockElement === dom) {
         document.exitPointerLock?.();
       }
@@ -3990,6 +4183,11 @@ export const BuilderViewport = memo(function BuilderViewport({
       handController.dispose();
       envTex.dispose();
       renderer.dispose();
+      try {
+        renderer.forceContextLoss();
+      } catch {
+        // Ignore if context was already released
+      }
       apiRef.current = null;
     };
     };
@@ -4029,7 +4227,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     apiRef.current?.syncGridMask();
   }, [importedFloorMode, lockedFloorKeys, blocks]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     apiRef.current?.setPreviewMode(previewMode);
     if (!previewMode) {
       resetDpad();
@@ -4040,7 +4238,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     }
   }, [previewMode]);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     apiRef.current?.setPreviewCameraMode(previewCameraMode);
     resetDpad();
     touchJumpRef.current = false;
@@ -4110,8 +4308,18 @@ export const BuilderViewport = memo(function BuilderViewport({
       />
 
       {contextLost && (
-        <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/75 text-white">
-          <p className="text-sm font-medium">Restoring 3D WebGL context...</p>
+        <div className="absolute inset-0 z-50 flex flex-col items-center justify-center gap-3 bg-slate-950/85 p-6 text-center text-white">
+          <p className="text-sm font-semibold">Restoring 3D WebGL context...</p>
+          <p className="max-w-xs text-xs text-slate-300">
+            Large structures can temporarily exceed mobile GPU memory during preview.
+          </p>
+          <button
+            type="button"
+            onClick={() => window.location.reload()}
+            className="mt-1 cursor-pointer rounded-xl bg-sky-500 px-4 py-2 text-xs font-bold text-slate-950 hover:bg-sky-400"
+          >
+            Reload 3D View
+          </button>
         </div>
       )}
 

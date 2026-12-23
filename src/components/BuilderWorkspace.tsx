@@ -257,6 +257,16 @@ export function BuilderWorkspace({
   const [mobileBlockCollapsed, setMobileBlockCollapsed] = useState(false);
   const [paletteHeaderH, setPaletteHeaderH] = useState(44);
   const [isResizing, setIsResizing] = useState(false);
+  const [suppressPanelTransition, setSuppressPanelTransition] = useState(false);
+  const exitPreviewTimerRef = useRef<number | null>(null);
+  useEffect(() => {
+    return () => {
+      if (exitPreviewTimerRef.current !== null) {
+        window.clearTimeout(exitPreviewTimerRef.current);
+      }
+    };
+  }, []);
+  const disablePanelTransitions = isResizing || previewMode || suppressPanelTransition;
 
   const showToast = useCallback((message: string, variant: 'default' | 'warning' = 'default') => {
     setToast({ message, variant });
@@ -304,6 +314,14 @@ export function BuilderWorkspace({
   }, []);
 
   const exitPreviewMode = useCallback(() => {
+    setSuppressPanelTransition(true);
+    if (exitPreviewTimerRef.current !== null) {
+      window.clearTimeout(exitPreviewTimerRef.current);
+    }
+    exitPreviewTimerRef.current = window.setTimeout(() => {
+      exitPreviewTimerRef.current = null;
+      setSuppressPanelTransition(false);
+    }, 450);
     setPreviewMode(false);
     setPreviewCameraMode('free');
     setFreeCamBlocksOpen(false);
@@ -2509,144 +2527,19 @@ export function BuilderWorkspace({
       </header>
 
       <div ref={workspaceRef} className="relative flex min-h-0 flex-1 overflow-hidden">
-        {!isMobile ? (
-          <div className="flex h-full w-full">
-            <div
-              className={`flex h-full min-w-0 flex-col ${
-                isResizing ? '' : 'transition-[width] duration-250 ease-out'
-              }`}
-              style={{
-                width: codeCollapsed ? 'calc(100% - 40px)' : `${leftWidthPct}%`,
-              }}
-            >
-              <div className="relative min-h-0 w-full flex-1">
-                <BuilderViewport
-                  blocks={blocks}
-                  selectedBlockId={selectedBlockId}
-                  facing={facing}
-                  manualVertical={manualVertical}
-                  manualWall={manualWall}
-                  autoFace={autoFace}
-                  mode={mode}
-                  selectedKeys={selectedKeys}
-                  clipboard={clipboard}
-                  movePreview={movePreview}
-                  onPlaceBlock={handlePlaceBlock}
-                  onReplaceBlock={handleReplaceBlock}
-                  onDeleteBlock={handleDeleteBlock}
-                  onToggleSelect={handleToggleSelect}
-                  onSelectMany={handleSelectMany}
-                  onClearSelection={handleClearSelection}
-                  onRotateBlock={handleRotateBlock}
-                  onPasteAt={handlePasteAt}
-                  onMoveAt={handleMoveAt}
-                  onInteractBlock={handleInteractBlock}
-                  onPotBlock={handlePotBlock}
-                  onHoverCoordChange={handleHoverCoordChange}
-                  cameraPresetRef={cameraPresetRef}
-                  showFps={showFps}
-                  showGrid={showGrid}
-                  importedFloorMode={importedFloorMode}
-                  lockedFloorKeys={lockedFloorKeys}
-                  previewMode={previewMode}
-                  previewCameraMode={previewCameraMode}
-                  previewPaused={(Boolean(activeChestInfo) && exportFormat !== 'mcstructure') || (isFreeCam && freeCamBlocksOpen)}
-                  onExitPreview={exitPreviewMode}
-                  onPreviewCameraModeChange={handlePreviewCameraModeChange}
-                />
-                {!previewMode && renderToolRail(false)}
-              </div>
-
-              <div
-                role="separator"
-                aria-orientation="horizontal"
-                aria-label="Resize blocks panel height"
-                onPointerDown={(e) => startResize(e, 'horizontal')}
-                className="group relative flex h-2.5 shrink-0 cursor-row-resize touch-none items-center justify-center bg-[#0f172a] hover:bg-sky-500/30"
-              >
-                <div className="h-1 w-14 rounded-full bg-slate-600 transition-colors group-hover:bg-sky-400" />
-              </div>
-
-              <div
-                className={`min-h-0 w-full shrink-0 overflow-hidden ${
-                  isResizing ? '' : 'transition-[height] duration-250 ease-out'
-                }`}
-                style={{
-                  height: blockCollapsed
-                    ? `${paletteHeaderH}px`
-                    : `calc(${100 - builderHeightPct}% - 10px)`,
-                }}
-              >
-                <BlockPalette
-                  selectedBlockId={selectedBlockId}
-                  facing={facing}
-                  autoFace={autoFace}
-                  onToggleAutoFace={toggleAutoFace}
-                  onRotateFacing={rotateFacing}
-                  onSelectBlock={handleSelectBlock}
-                  collapsed={blockCollapsed}
-                  onToggleCollapse={handleToggleBlockCollapse}
-                  showFps={showFps}
-                  onToggleShowFps={onToggleShowFps}
-                  showGrid={showGrid}
-                  onToggleShowGrid={onToggleShowGrid}
-                  onHeaderHeightChange={setPaletteHeaderH}
-                />
-              </div>
-            </div>
-
-            <div
-              role="separator"
-              aria-orientation="vertical"
-              aria-label="Resize JS code panel width"
-              onPointerDown={(e) => startResize(e, 'vertical')}
-              className="group relative flex h-full w-2.5 shrink-0 cursor-col-resize touch-none items-center justify-center bg-[#0f172a] hover:bg-sky-500/30"
-            >
-              <div className="h-14 w-1 rounded-full bg-slate-600 transition-colors group-hover:bg-sky-400" />
-            </div>
-
-            <div
-              className={`h-full min-w-0 shrink-0 overflow-hidden ${
-                isResizing ? '' : 'transition-[width] duration-250 ease-out'
-              }`}
-              style={{
-                width: codeCollapsed ? '40px' : `calc(${100 - leftWidthPct}% - 10px)`,
-              }}
-            >
-              <CodePanel
-                code={codePreview.code}
-                exportFormat={exportFormat}
-                onExportFormatChange={handleExportFormatChange}
-                scriptMode={scriptMode}
-                onScriptModeChange={handleScriptModeChange}
-                commandName={commandName}
-                onCommandNameChange={handleCommandNameChange}
-                mcStructureStats={codePreview.mcStructureStats}
-                collapsed={codeCollapsed}
-                onToggleCollapse={handleToggleCodeCollapse}
-              />
-            </div>
-
-            {!blockCollapsed && !codeCollapsed && (
-              <button
-                type="button"
-                onPointerDown={(e) => startResize(e, 'corner')}
-                title="Drag corner to resize all 3 panels"
-                aria-label="Resize all three panels"
-                className={`absolute z-30 h-5 w-5 -translate-x-1/2 -translate-y-1/2 cursor-move touch-none rounded-full border-2 border-slate-900 bg-sky-400 shadow-md hover:scale-125 ${
-                  isResizing
-                    ? 'transition-transform'
-                    : 'transition-[left,top,transform] duration-250 ease-out'
-                }`}
-                style={{
-                  left: `calc(${leftWidthPct}% + 5px)`,
-                  top: `calc(${builderHeightPct}% + 5px)`,
-                }}
-              />
-            )}
-          </div>
-        ) : (
-          <div className="flex h-full w-full flex-col">
+        <div className={`flex h-full w-full ${isMobile ? 'flex-col' : 'flex-row'}`}>
+          <div
+            className={`flex h-full min-w-0 flex-col ${
+              disablePanelTransitions ? '' : 'transition-[width] duration-250 ease-out'
+            }`}
+            style={{
+              width: isMobile
+                ? '100%'
+                : codeCollapsed
+                ? 'calc(100% - 40px)'
+                : `${leftWidthPct}%`,
+            }}
+          >
             <div className="relative min-h-0 w-full flex-1">
               <BuilderViewport
                 blocks={blocks}
@@ -2682,78 +2575,157 @@ export function BuilderWorkspace({
                 onExitPreview={exitPreviewMode}
                 onPreviewCameraModeChange={handlePreviewCameraModeChange}
               />
-              {!previewMode && renderToolRail(true)}
+              {!previewMode && renderToolRail(isMobile)}
             </div>
 
-            <div
-              onPointerDown={(e) => startResize(e, 'mobile-horizontal')}
-              className="flex h-5 shrink-0 cursor-row-resize touch-none items-center justify-center bg-[#0f172a]"
-            >
-              <div className="h-1 w-14 rounded-full bg-slate-500" />
-            </div>
+            {isMobile ? (
+              <>
+                <div
+                  onPointerDown={(e) => startResize(e, 'mobile-horizontal')}
+                  className="flex h-5 shrink-0 cursor-row-resize touch-none items-center justify-center bg-[#0f172a]"
+                >
+                  <div className="h-1 w-14 rounded-full bg-slate-500" />
+                </div>
 
-            <div className="flex shrink-0 items-center border-y border-slate-700 bg-[#182338] px-2 py-1 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setMobileTab('blocks')}
-                className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 transition-colors ${
-                  mobileTab === 'blocks' ? 'bg-sky-500 text-slate-950' : 'text-slate-300'
-                }`}
-              >
-                {selectedBlockThumb ? (
-                  <img
-                    src={selectedBlockThumb}
-                    alt=""
-                    className="pixelated h-4 w-4 shrink-0 object-contain"
-                    decoding="async"
-                    draggable={false}
+                <div className="flex shrink-0 items-center border-y border-slate-700 bg-[#182338] px-2 py-1 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab('blocks')}
+                    className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 transition-colors ${
+                      mobileTab === 'blocks' ? 'bg-sky-500 text-slate-950' : 'text-slate-300'
+                    }`}
+                  >
+                    {selectedBlockThumb ? (
+                      <img
+                        src={selectedBlockThumb}
+                        alt=""
+                        className="pixelated h-4 w-4 shrink-0 object-contain"
+                        decoding="async"
+                        draggable={false}
+                      />
+                    ) : (
+                      <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded-sm bg-slate-700/40" />
+                    )}
+                    Blocks
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setMobileTab('code')}
+                    className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 transition-colors ${
+                      mobileTab === 'code' ? 'bg-amber-400 text-slate-950' : 'text-slate-300'
+                    }`}
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Code
+                  </button>
+                </div>
+
+                <div
+                  className={`min-h-0 shrink-0 overflow-hidden ${
+                    disablePanelTransitions ? '' : 'transition-[height] duration-250 ease-out'
+                  }`}
+                  style={{
+                    height:
+                      mobileTab === 'blocks' && mobileBlockCollapsed
+                        ? `${paletteHeaderH}px`
+                        : `${100 - mobileBuilderPct}%`,
+                  }}
+                >
+                  {mobileTab === 'blocks' ? (
+                    <BlockPalette
+                      selectedBlockId={selectedBlockId}
+                      facing={facing}
+                      autoFace={autoFace}
+                      onToggleAutoFace={toggleAutoFace}
+                      onRotateFacing={rotateFacing}
+                      onSelectBlock={handleSelectBlock}
+                      collapsed={mobileBlockCollapsed}
+                      onToggleCollapse={handleMobileBlockToggleCollapse}
+                      showFps={showFps}
+                      onToggleShowFps={onToggleShowFps}
+                      showGrid={showGrid}
+                      onToggleShowGrid={onToggleShowGrid}
+                      onHeaderHeightChange={setPaletteHeaderH}
+                      onPreviewBuild={enterPreviewMode}
+                    />
+                  ) : (
+                    <CodePanel
+                      code={codePreview.code}
+                      exportFormat={exportFormat}
+                      onExportFormatChange={handleExportFormatChange}
+                      scriptMode={scriptMode}
+                      onScriptModeChange={handleScriptModeChange}
+                      commandName={commandName}
+                      onCommandNameChange={handleCommandNameChange}
+                      mcStructureStats={codePreview.mcStructureStats}
+                      collapsed={false}
+                      onToggleCollapse={handleMobileCodeClose}
+                    />
+                  )}
+                </div>
+              </>
+            ) : (
+              <>
+                <div
+                  role="separator"
+                  aria-orientation="horizontal"
+                  aria-label="Resize blocks panel height"
+                  onPointerDown={(e) => startResize(e, 'horizontal')}
+                  className="group relative flex h-2.5 shrink-0 cursor-row-resize touch-none items-center justify-center bg-[#0f172a] hover:bg-sky-500/30"
+                >
+                  <div className="h-1 w-14 rounded-full bg-slate-600 transition-colors group-hover:bg-sky-400" />
+                </div>
+
+                <div
+                  className={`min-h-0 w-full shrink-0 overflow-hidden ${
+                    disablePanelTransitions ? '' : 'transition-[height] duration-250 ease-out'
+                  }`}
+                  style={{
+                    height: blockCollapsed
+                      ? `${paletteHeaderH}px`
+                      : `calc(${100 - builderHeightPct}% - 10px)`,
+                  }}
+                >
+                  <BlockPalette
+                    selectedBlockId={selectedBlockId}
+                    facing={facing}
+                    autoFace={autoFace}
+                    onToggleAutoFace={toggleAutoFace}
+                    onRotateFacing={rotateFacing}
+                    onSelectBlock={handleSelectBlock}
+                    collapsed={blockCollapsed}
+                    onToggleCollapse={handleToggleBlockCollapse}
+                    showFps={showFps}
+                    onToggleShowFps={onToggleShowFps}
+                    showGrid={showGrid}
+                    onToggleShowGrid={onToggleShowGrid}
+                    onHeaderHeightChange={setPaletteHeaderH}
                   />
-                ) : (
-                  <span aria-hidden="true" className="h-4 w-4 shrink-0 rounded-sm bg-slate-700/40" />
-                )}
-                Blocks
-              </button>
-              <button
-                type="button"
-                onClick={() => setMobileTab('code')}
-                className={`flex flex-1 cursor-pointer items-center justify-center gap-1.5 rounded-lg py-1.5 transition-colors ${
-                  mobileTab === 'code' ? 'bg-amber-400 text-slate-950' : 'text-slate-300'
-                }`}
-              >
-                <Download className="h-3.5 w-3.5" />
-                Code
-              </button>
-            </div>
+                </div>
+              </>
+            )}
+          </div>
 
-            <div
-              className={`min-h-0 shrink-0 overflow-hidden ${
-                isResizing ? '' : 'transition-[height] duration-250 ease-out'
-              }`}
-              style={{
-                height:
-                  mobileTab === 'blocks' && mobileBlockCollapsed
-                    ? `${paletteHeaderH}px`
-                    : `${100 - mobileBuilderPct}%`,
-              }}
-            >
-              {mobileTab === 'blocks' ? (
-                <BlockPalette
-                  selectedBlockId={selectedBlockId}
-                  facing={facing}
-                  autoFace={autoFace}
-                  onToggleAutoFace={toggleAutoFace}
-                  onRotateFacing={rotateFacing}
-                  onSelectBlock={handleSelectBlock}
-                  collapsed={mobileBlockCollapsed}
-                  onToggleCollapse={handleMobileBlockToggleCollapse}
-                  showFps={showFps}
-                  onToggleShowFps={onToggleShowFps}
-                  showGrid={showGrid}
-                  onToggleShowGrid={onToggleShowGrid}
-                  onHeaderHeightChange={setPaletteHeaderH}
-                  onPreviewBuild={enterPreviewMode}
-                />
-              ) : (
+          {!isMobile && (
+            <>
+              <div
+                role="separator"
+                aria-orientation="vertical"
+                aria-label="Resize JS code panel width"
+                onPointerDown={(e) => startResize(e, 'vertical')}
+                className="group relative flex h-full w-2.5 shrink-0 cursor-col-resize touch-none items-center justify-center bg-[#0f172a] hover:bg-sky-500/30"
+              >
+                <div className="h-14 w-1 rounded-full bg-slate-600 transition-colors group-hover:bg-sky-400" />
+              </div>
+
+              <div
+                className={`h-full min-w-0 shrink-0 overflow-hidden ${
+                  disablePanelTransitions ? '' : 'transition-[width] duration-250 ease-out'
+                }`}
+                style={{
+                  width: codeCollapsed ? '40px' : `calc(${100 - leftWidthPct}% - 10px)`,
+                }}
+              >
                 <CodePanel
                   code={codePreview.code}
                   exportFormat={exportFormat}
@@ -2763,13 +2735,31 @@ export function BuilderWorkspace({
                   commandName={commandName}
                   onCommandNameChange={handleCommandNameChange}
                   mcStructureStats={codePreview.mcStructureStats}
-                  collapsed={false}
-                  onToggleCollapse={handleMobileCodeClose}
+                  collapsed={codeCollapsed}
+                  onToggleCollapse={handleToggleCodeCollapse}
+                />
+              </div>
+
+              {!blockCollapsed && !codeCollapsed && (
+                <button
+                  type="button"
+                  onPointerDown={(e) => startResize(e, 'corner')}
+                  title="Drag corner to resize all 3 panels"
+                  aria-label="Resize all three panels"
+                  className={`absolute z-30 h-5 w-5 -translate-x-1/2 -translate-y-1/2 cursor-move touch-none rounded-full border-2 border-slate-900 bg-sky-400 shadow-md hover:scale-125 ${
+                    disablePanelTransitions
+                      ? 'transition-transform'
+                      : 'transition-[left,top,transform] duration-250 ease-out'
+                  }`}
+                  style={{
+                    left: `calc(${leftWidthPct}% + 5px)`,
+                    top: `calc(${builderHeightPct}% + 5px)`,
+                  }}
                 />
               )}
-            </div>
-          </div>
-        )}
+            </>
+          )}
+        </div>
 
         {isFreeCam && (
           <>
