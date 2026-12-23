@@ -9,6 +9,7 @@ import {
   getInstancedCubeInfo,
   isDoorBlockId,
   isOpaqueFullCubeId,
+  isSlabBlockId,
   parseBlockSpec,
   resolveBlockDef,
   type BlockFacing,
@@ -601,9 +602,10 @@ function rotateBoxY(b: PixBox, facing: BlockFacing): PixBox {
 }
 
 function isFullCubeBlockId(rawId: string): boolean {
-  const { baseId } = parseBlockSpec(rawId);
+  const { baseId, double: isDouble } = parseBlockSpec(rawId);
   const def = resolveBlockDef(baseId);
   const shape = def.shape ?? 'cube';
+  if (shape === 'slab' && isSlabBlockId(rawId) && isDouble) return true;
   if (shape !== 'cube') return false;
   const shortBaseId = baseId.replace(/^minecraft:/, '');
   return (

@@ -111,6 +111,7 @@ export interface BlockSpec {
   vertical: BlockVertical;
   axis: BlockAxis;
   open?: boolean;
+  double?: boolean;
 }
 
 export interface BlockDefinition {
@@ -793,7 +794,7 @@ export function parseBlockSpec(rawId: string): BlockSpec {
       : isHopperId(baseId)
       ? 'down'
       : 'none';
-    return { baseId, facing: 'north', wall: 'floor', half: 'bottom', vertical: defaultVertical, axis: 'y', open: false };
+    return { baseId, facing: 'north', wall: 'floor', half: 'bottom', vertical: defaultVertical, axis: 'y', open: false, double: false };
   }
   const baseId = toBedrockBlockId(rawId.slice(0, bracketIdx));
   const meta = rawId.slice(bracketIdx + 1, rawId.lastIndexOf(']'));
@@ -802,6 +803,7 @@ export function parseBlockSpec(rawId: string): BlockSpec {
   const halfMatch = meta.match(/half=(bottom|top)/);
   const axisMatch = meta.match(/axis=(x|y|z)/);
   const openMatch = meta.match(/open=(true|false)/);
+  const doubleMatch = meta.match(/double=(true|false)/);
 
   const rawFacing = facingMatch ? facingMatch[1] : null;
   const vertical: BlockVertical =
@@ -823,6 +825,7 @@ export function parseBlockSpec(rawId: string): BlockSpec {
     vertical,
     axis: (axisMatch ? axisMatch[1] : 'y') as BlockAxis,
     open: openMatch ? openMatch[1] === 'true' : false,
+    double: doubleMatch ? doubleMatch[1] === 'true' : false,
   };
 }
 
@@ -834,8 +837,12 @@ export function formatBlockSpec(
   vertical: BlockVertical = 'none',
   axis: BlockAxis = 'y',
   open = false,
+  isDouble = false,
 ): string {
   const def = BLOCK_MAP.get(baseId);
+  if (baseId.endsWith('_slab') && def?.shape === 'slab' && isDouble) {
+    return `${baseId}[double=true]`;
+  }
   if (isAxisRotatableId(baseId)) {
     return axis !== 'y' ? `${baseId}[axis=${axis}]` : baseId;
   }
@@ -893,6 +900,11 @@ export function formatBlockSpec(
   return baseId;
 }
 
+export function isSlabBlockId(rawId: string): boolean {
+  const { baseId } = parseBlockSpec(rawId);
+  return baseId.endsWith('_slab') && BLOCK_MAP.get(baseId)?.shape === 'slab';
+}
+
 export function isTrapdoorBlockId(rawId: string): boolean {
   const { baseId } = parseBlockSpec(rawId);
   return BLOCK_MAP.get(baseId)?.shape === 'trapdoor';
@@ -928,9 +940,10 @@ export function rotateBlockSpecCW(
   blocks?: Record<string, string>,
   key?: string,
 ): string {
-  const { baseId, facing, wall, half, vertical, axis, open } = parseBlockSpec(rawId);
+  const { baseId, facing, wall, half, vertical, axis, open, double: isDouble } = parseBlockSpec(rawId);
   const def = BLOCK_MAP.get(baseId);
   if (!def) return rawId;
+  if (baseId.endsWith('_slab') && def.shape === 'slab' && isDouble) return rawId;
 
   if (baseId === 'minecraft:trip_wire') {
     if (axis === 'x') return `${baseId}[axis=z]`;
@@ -4243,7 +4256,7 @@ export function buildBlockObject(
       : connectOrChest;
   const chestConnect = connect.chest;
 
-  const { baseId, facing, wall, half, vertical, axis, open } = parseBlockSpec(rawId);
+  const { baseId, facing, wall, half, vertical, axis, open, double: isDouble } = parseBlockSpec(rawId);
   const def = resolveBlockDef(baseId);
   const shape = def.shape ?? 'cube';
 
@@ -5076,11 +5089,23 @@ export function buildBlockObject(
       visual.add(body, bottomLip, topLip, recess);
     } else {
       const mat = getBlockMaterial(baseId, maxAnisotropy);
-      const slab = new THREE.Mesh(SHARED_SLAB_GEO, mat);
-      slab.position.set(0, half === 'top' ? 0.25 : -0.25, 0);
-      slab.castShadow = castShadow;
-      slab.receiveShadow = castShadow;
-      visual.add(slab);
+      if (isDouble) {
+        const bottomSlab = new THREE.Mesh(SHARED_SLAB_GEO, mat);
+        bottomSlab.position.set(0, -0.25, 0);
+        bottomSlab.castShadow = castShadow;
+        bottomSlab.receiveShadow = castShadow;
+        const topSlab = new THREE.Mesh(SHARED_SLAB_GEO, mat);
+        topSlab.position.set(0, 0.25, 0);
+        topSlab.castShadow = castShadow;
+        topSlab.receiveShadow = castShadow;
+        visual.add(bottomSlab, topSlab);
+      } else {
+        const slab = new THREE.Mesh(SHARED_SLAB_GEO, mat);
+        slab.position.set(0, half === 'top' ? 0.25 : -0.25, 0);
+        slab.castShadow = castShadow;
+        slab.receiveShadow = castShadow;
+        visual.add(slab);
+      }
     }
   } else if (shape === 'carpet') {
     if (shortBaseId === 'snow_layer') {

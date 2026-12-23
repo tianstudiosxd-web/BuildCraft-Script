@@ -85,12 +85,14 @@ function parseSpecToBedrock(rawSpec: string): {
   const halfMatch = rawSpec.match(/half=(bottom|top)/);
   const axisMatch = rawSpec.match(/axis=(x|y|z)/);
   const openMatch = rawSpec.match(/open=(true|false)/);
+  const doubleMatch = rawSpec.match(/double=(true|false)/);
 
   const facing = facingMatch ? facingMatch[1] : 'north';
   const wall = wallMatch ? wallMatch[1] : 'floor';
   const half = halfMatch ? halfMatch[1] : 'bottom';
   const axis = axisMatch ? axisMatch[1] : null;
   const open = openMatch ? openMatch[1] === 'true' : false;
+  const isDouble = doubleMatch ? doubleMatch[1] === 'true' : false;
 
   if (rawBaseId === 'minecraft:trip_wire') {
     return {
@@ -229,6 +231,18 @@ function parseSpecToBedrock(rawSpec: string): {
   }
 
   if (rawBaseId.endsWith('_slab')) {
+    if (isDouble) {
+      const doubleId = rawBaseId.endsWith('_cut_copper_slab')
+        ? rawBaseId.replace(/_cut_copper_slab$/, '_double_cut_copper_slab')
+        : rawBaseId.replace(/_slab$/, '_double_slab');
+      return {
+        primary: {
+          name: doubleId,
+          states: {},
+          version: BEDROCK_BLOCK_VERSION,
+        },
+      };
+    }
     return {
       primary: {
         name: rawBaseId,

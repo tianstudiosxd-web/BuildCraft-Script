@@ -378,11 +378,13 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   const halfMatch = spec.match(/half=(bottom|top)/);
   const axisMatch = spec.match(/axis=(x|y|z)/);
   const openMatch = spec.match(/open=(true|false)/);
+  const doubleMatch = spec.match(/double=(true|false)/);
   const facing = facingMatch ? facingMatch[1] : "north";
   const wall = wallMatch ? wallMatch[1] : "floor";
   const half = halfMatch ? halfMatch[1] : "bottom";
   const axis = axisMatch ? axisMatch[1] : null;
   const open = openMatch ? openMatch[1] === "true" : false;
+  const isDouble = doubleMatch ? doubleMatch[1] === "true" : false;
 
   const dirMap = { north: 3, south: 2, west: 1, east: 0 };
   const doorDirMap = { east: 0, south: 1, west: 2, north: 3 };
@@ -446,6 +448,13 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     }
 
     if (baseId.endsWith("_slab")) {
+      if (isDouble) {
+        const doubleId = baseId.endsWith("_cut_copper_slab")
+          ? baseId.replace(/_cut_copper_slab$/, "_double_cut_copper_slab")
+          : baseId.replace(/_slab$/, "_double_slab");
+        block.setPermutation(BlockPermutation.resolve(doubleId, {}));
+        return;
+      }
       block.setPermutation(BlockPermutation.resolve(baseId, {
         "minecraft:vertical_half": half === "top" ? "top" : "bottom",
       }));

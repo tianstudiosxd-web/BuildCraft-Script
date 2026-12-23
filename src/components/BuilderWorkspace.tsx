@@ -12,6 +12,7 @@ import {
   HardDrive,
   LogOut,
   MousePointerClick,
+  Move,
   Play,
   PlusSquare,
   Redo2,
@@ -44,6 +45,7 @@ import {
   isDoorBlockId,
   isEmptyFlowerPotBlockId,
   isFlowerPotBlockId,
+  isSlabBlockId,
   isTrapdoorBlockId,
   normalToWallMount,
   parseBlockSpec,
@@ -186,6 +188,7 @@ export function BuilderWorkspace({
   const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
   const [clipboard, setClipboard] = useState<BlockEntry[]>([]);
   const [pasteRotation, setPasteRotation] = useState<0 | 90 | 180 | 270>(0);
+  const [moveRotation, setMoveRotation] = useState<0 | 90 | 180 | 270>(0);
   const [exportFormat, setExportFormat] = useState<ExportFormat>('js');
   const exportFormatRef = useRef<ExportFormat>(exportFormat);
   exportFormatRef.current = exportFormat;
@@ -513,6 +516,44 @@ export function BuilderWorkspace({
         showToast('Cannot build on a deleted imported floor slot.', 'warning');
         return;
       }
+      const existingRaw = blocksRef.current[key];
+      if (existingRaw && isSlabBlockId(selectedBlockId) && isSlabBlockId(existingRaw)) {
+        const existingSpec = parseBlockSpec(existingRaw);
+        const canMergeSlab =
+          !existingSpec.double &&
+          existingSpec.baseId === selectedBlockId &&
+          ((existingSpec.half === 'bottom' && ctx.normal[1] > 0.5) ||
+            (existingSpec.half === 'top' && ctx.normal[1] < -0.5));
+        if (canMergeSlab) {
+          const mergedSpec = formatBlockSpec(
+            selectedBlockId,
+            existingSpec.facing,
+            'floor',
+            'bottom',
+            'none',
+            'y',
+            false,
+            true,
+          );
+          commitBlocks((prev) => {
+            const cur = prev[key];
+            if (!cur || !isSlabBlockId(cur)) return prev;
+            const curSpec = parseBlockSpec(cur);
+            if (curSpec.double || curSpec.baseId !== selectedBlockId) return prev;
+            if (
+              !(
+                (curSpec.half === 'bottom' && ctx.normal[1] > 0.5) ||
+                (curSpec.half === 'top' && ctx.normal[1] < -0.5)
+              )
+            ) {
+              return prev;
+            }
+            if (cur === mergedSpec) return prev;
+            return { ...prev, [key]: mergedSpec };
+          });
+          return;
+        }
+      }
       if (isVoxelCellOccupied(blocksRef.current, x, y, z)) {
         return;
       }
@@ -762,6 +803,12 @@ export function BuilderWorkspace({
       handleRotateClipboard();
       return;
     }
+    if (mode === 'move' && selectedKeys.length > 0) {
+      const nextRot = ((moveRotation + 90) % 360) as 0 | 90 | 180 | 270;
+      setMoveRotation(nextRot);
+      showToast(`Rotated move preview: ${nextRot}°`);
+      return;
+    }
     if (mode === 'replace') {
       rotateFacing();
       return;
@@ -822,7 +869,7 @@ export function BuilderWorkspace({
     });
     setSelectedKeys(newKeys);
     showToast(`Rotated ${entries.length} selected blocks 90°.`);
-  }, [blocks, clipboard.length, commitBlocks, handleRotateBlock, handleRotateClipboard, mode, rotateFacing, selectedKeys, showToast]);
+  }, [blocks, clipboard.length, commitBlocks, handleRotateBlock, handleRotateClipboard, mode, moveRotation, rotateFacing, selectedKeys, showToast]);
 
   const handleDeleteBlock = useCallback(
     (x: number, y: number, z: number) => {
@@ -863,6 +910,8 @@ export function BuilderWorkspace({
 
   const handleClearSelection = useCallback(() => {
     setSelectedKeys([]);
+    setMoveRotation(0);
+    if (modeRef.current === 'move') setMode('interact');
     showToast('Selection cleared.');
   }, [showToast]);
 
@@ -883,7 +932,8 @@ export function BuilderWorkspace({
     const prevSet = new Set(selectedKeys);
     if (allKeys.every((k) => prevSet.has(k))) {
       setSelectedKeys([]);
-      if (selectActivatedBySelectAllRef.current) {
+      setMoveRotation(0);
+      if (selectActivatedBySelectAllRef.current || modeRef.current === 'move') {
         setMode('interact');
       }
       selectActivatedBySelectAllRef.current = false;
@@ -1152,6 +1202,174 @@ export function BuilderWorkspace({
     [clipboard, commitBlocks, showToast],
   );
 
+  const movePreview = useMemo<BlockEntry[]>(() => {
+    if (mode !== 'move' || selectedKeys.length === 0) return [];
+    const base = buildClipboardFromKeys(selectedKeys);
+    if (base.length === 0) return [];
+    const steps = (moveRotation / 90) % 4;
+    if (steps === 0) return base;
+    let cur = base;
+    for (let s = 0; s < steps; s++) {
+      let minX = Infinity;
+      let minZ = Infinity;
+      const rotated = cur.map((item) => {
+        const rx = -item.z;
+        const rz = item.x;
+        if (rx < minX) minX = rx;
+        if (rz < minZ) minZ = rz;
+        return {
+          x: rx,
+          y: item.y,
+          z: rz,
+          blockId: rotateBlockSpecHorizontalCW(item.blockId),
+        };
+      });
+      cur = rotated.map((item) => ({
+        ...item,
+        x: item.x - minX,
+        z: item.z - minZ,
+      }));
+    }
+    return cur;
+  }, [buildClipboardFromKeys, mode, moveRotation, selectedKeys]);
+
+  const handleMoveMode = useCallback(() => {
+    if (modeRef.current === 'move') {
+      setMoveRotation(0);
+      setMode('interact');
+      return;
+    }
+    if (selectedKeys.length === 0) {
+      showToast('Select blocks first to move them.', 'warning');
+      return;
+    }
+    const valid = buildClipboardFromKeys(selectedKeys);
+    if (valid.length === 0) {
+      showToast('Select blocks first to move them.', 'warning');
+      return;
+    }
+    setMoveRotation(0);
+    selectActivatedBySelectAllRef.current = false;
+    setMode('move');
+    showToast('Move mode active — press R to rotate, then click destination.');
+  }, [buildClipboardFromKeys, selectedKeys, showToast]);
+
+  const handleMoveAt = useCallback(
+    (ax: number, ay: number, az: number) => {
+      if (selectedKeys.length === 0) {
+        showToast('Select blocks first to move them.', 'warning');
+        return;
+      }
+      const airIds = new Set([
+        'minecraft:air',
+        'minecraft:cave_air',
+        'minecraft:void_air',
+        'minecraft:structure_void',
+      ]);
+      const sourceMap = new Map<string, string>();
+      let minX = Infinity;
+      let minY = Infinity;
+      let minZ = Infinity;
+      for (const k of selectedKeys) {
+        const spec = blocksRef.current[k];
+        if (!spec || airIds.has(spec.split('[', 1)[0])) continue;
+        sourceMap.set(k, spec);
+        const [sx, sy, sz] = parseBlockKey(k);
+        minX = Math.min(minX, sx);
+        minY = Math.min(minY, sy);
+        minZ = Math.min(minZ, sz);
+      }
+      if (sourceMap.size === 0) {
+        showToast('Select blocks first to move them.', 'warning');
+        return;
+      }
+
+      const steps = (moveRotation / 90) % 4;
+      const pairs: Array<{ oldKey: string; dx: number; dy: number; dz: number; blockId: string }> = [];
+      for (const [oldKey, spec] of sourceMap.entries()) {
+        const [sx, sy, sz] = parseBlockKey(oldKey);
+        let rx = sx - minX;
+        const ry = sy - minY;
+        let rz = sz - minZ;
+        let blockId = spec;
+        for (let s = 0; s < steps; s++) {
+          const nx = -rz;
+          const nz = rx;
+          rx = nx;
+          rz = nz;
+          blockId = rotateBlockSpecHorizontalCW(blockId);
+        }
+        pairs.push({ oldKey, dx: rx, dy: ry, dz: rz, blockId });
+      }
+      let rotMinX = Infinity;
+      let rotMinZ = Infinity;
+      for (const p of pairs) {
+        if (p.dx < rotMinX) rotMinX = p.dx;
+        if (p.dz < rotMinZ) rotMinZ = p.dz;
+      }
+
+      const resolved = pairs.map((p) => {
+        const tx = ax + (p.dx - rotMinX);
+        const ty = ay + p.dy;
+        const tz = az + (p.dz - rotMinZ);
+        const targetKey = makeBlockKey(tx, ty, tz);
+        const outOfBounds =
+          tx < GRID_MIN_XZ ||
+          tx > GRID_MAX_XZ ||
+          tz < GRID_MIN_XZ ||
+          tz > GRID_MAX_XZ ||
+          ty < 0 ||
+          ty > GRID_MAX_Y;
+        const locked = Boolean(importedFloorModeRef.current && lockedFloorKeysRef.current.has(targetKey));
+        return { ...p, targetKey, canPlace: !outOfBounds && !locked };
+      });
+
+      const changed = resolved.some((r) =>
+        r.canPlace ? r.targetKey !== r.oldKey || r.blockId !== sourceMap.get(r.oldKey) : false,
+      );
+      if (!changed) {
+        setMoveRotation(0);
+        return;
+      }
+
+      const newKeys: string[] = [];
+      let movedCount = 0;
+      let keptCount = 0;
+      commitBlocks((prev) => {
+        const next = { ...prev };
+        for (const oldKey of sourceMap.keys()) {
+          delete next[oldKey];
+        }
+        for (const r of resolved) {
+          if (!r.canPlace) {
+            const orig = sourceMap.get(r.oldKey);
+            if (orig) next[r.oldKey] = orig;
+            newKeys.push(r.oldKey);
+            keptCount++;
+            continue;
+          }
+          next[r.targetKey] = r.blockId;
+          newKeys.push(r.targetKey);
+          movedCount++;
+        }
+        return next;
+      });
+
+      setSelectedKeys(newKeys);
+      setMoveRotation(0);
+      if (movedCount > 0) {
+        showToast(
+          keptCount > 0
+            ? `Moved ${movedCount} block${movedCount > 1 ? 's' : ''} (${keptCount} kept inside bounds).`
+            : `Moved ${movedCount} block${movedCount > 1 ? 's' : ''} to (${ax}, ${ay}, ${az}).`,
+        );
+      } else {
+        showToast('Not enough space to move blocks there.', 'warning');
+      }
+    },
+    [commitBlocks, moveRotation, selectedKeys, showToast],
+  );
+
   const handleDuplicate = useCallback(() => {
     const sourceKeys = selectedKeys.length > 0 ? selectedKeys : Object.keys(blocks);
     if (sourceKeys.length === 0) {
@@ -1227,6 +1445,8 @@ export function BuilderWorkspace({
     if (Object.keys(blocks).length === 0) return;
     commitBlocks(() => ({}));
     setSelectedKeys([]);
+    setMoveRotation(0);
+    if (modeRef.current === 'move') setMode('interact');
     importedFloorModeRef.current = false;
     importedFloorKeysRef.current = new Set();
     lockedFloorKeysRef.current = new Set();
@@ -1533,13 +1753,23 @@ export function BuilderWorkspace({
       } else if (e.key.toLowerCase() === 'q' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         handleToggleMode('replace');
+      } else if (e.key.toLowerCase() === 'm' && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        handleMoveMode();
       } else if (
         e.key.toLowerCase() === 'a' &&
         !e.altKey &&
-        (modeRef.current === 'select' || (previewMode && previewCameraMode === 'free' && (e.ctrlKey || e.metaKey)))
+        (modeRef.current === 'select' ||
+          (e.ctrlKey || e.metaKey) ||
+          (!previewMode && selectedKeys.length > 0))
       ) {
         e.preventDefault();
-        handleSelectAll();
+        if (modeRef.current !== 'select' && !(e.ctrlKey || e.metaKey)) {
+          selectActivatedBySelectAllRef.current = false;
+          handleClearSelection();
+        } else {
+          handleSelectAll();
+        }
       } else if (e.key === '1') {
         handleToggleMode('place');
       } else if (e.key === '2') {
@@ -1563,7 +1793,9 @@ export function BuilderWorkspace({
     handleDuplicate,
     handlePasteAt,
     handlePasteMode,
+    handleMoveMode,
     handleRedo,
+    handleClearSelection,
     handleSelectAll,
     handleToggleMode,
     handleUndo,
@@ -1731,6 +1963,22 @@ export function BuilderWorkspace({
             }`}
           >
             <Replace className={iconSize} />
+          </button>
+        )}
+        {(allInRail || !compact) && (
+          <button
+            type="button"
+            onClick={handleMoveMode}
+            title={mode === 'move' ? 'Move (M) · Click again to exit' : 'Move (M · R to rotate)'}
+            aria-label="Move"
+            aria-pressed={mode === 'move'}
+            className={`${allInRail ? 'flex' : 'hidden lg:flex'} ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
+              mode === 'move'
+                ? 'bg-indigo-500 text-white'
+                : 'text-indigo-300 hover:bg-slate-800 hover:text-indigo-200'
+            }`}
+          >
+            <Move className={iconSize} />
           </button>
         )}
 
@@ -2121,6 +2369,30 @@ export function BuilderWorkspace({
               />
               <span className="hidden sm:inline">Replace</span>
             </button>
+
+            <button
+              type="button"
+              onClick={handleMoveMode}
+              title={
+                mode === 'move'
+                  ? 'Move (M) · Click again to exit'
+                  : 'Move Mode (M): move selected blocks to a new location'
+              }
+              aria-label="Move Mode"
+              aria-pressed={mode === 'move'}
+              className={`flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border p-1 text-xs font-semibold whitespace-nowrap transition-colors sm:px-2 sm:py-1.5 lg:hidden ${
+                mode === 'move'
+                  ? 'border-indigo-400/60 bg-indigo-500/20 text-indigo-200 hover:bg-indigo-500/30'
+                  : 'border-slate-700 bg-slate-800 text-slate-300 hover:bg-slate-700'
+              }`}
+            >
+              <Move
+                className={`h-3.5 w-3.5 ${
+                  mode === 'move' ? 'text-indigo-300' : 'text-slate-400'
+                }`}
+              />
+              <span className="hidden sm:inline">Move</span>
+            </button>
           </div>
 
           <div className="flex shrink-0 items-center gap-1 lg:border-l lg:border-slate-700/80 lg:pl-1.5">
@@ -2192,6 +2464,7 @@ export function BuilderWorkspace({
                   mode={mode}
                   selectedKeys={selectedKeys}
                   clipboard={clipboard}
+                  movePreview={movePreview}
                   onPlaceBlock={handlePlaceBlock}
                   onReplaceBlock={handleReplaceBlock}
                   onDeleteBlock={handleDeleteBlock}
@@ -2200,6 +2473,7 @@ export function BuilderWorkspace({
                   onClearSelection={handleClearSelection}
                   onRotateBlock={handleRotateBlock}
                   onPasteAt={handlePasteAt}
+                  onMoveAt={handleMoveAt}
                   onInteractBlock={handleInteractBlock}
                   onPotBlock={handlePotBlock}
                   onHoverCoordChange={handleHoverCoordChange}
@@ -2318,6 +2592,7 @@ export function BuilderWorkspace({
                 mode={mode}
                 selectedKeys={selectedKeys}
                 clipboard={clipboard}
+                movePreview={movePreview}
                 onPlaceBlock={handlePlaceBlock}
                 onReplaceBlock={handleReplaceBlock}
                 onDeleteBlock={handleDeleteBlock}
@@ -2326,6 +2601,7 @@ export function BuilderWorkspace({
                 onClearSelection={handleClearSelection}
                 onRotateBlock={handleRotateBlock}
                 onPasteAt={handlePasteAt}
+                onMoveAt={handleMoveAt}
                 onInteractBlock={handleInteractBlock}
                 onPotBlock={handlePotBlock}
                 onHoverCoordChange={handleHoverCoordChange}

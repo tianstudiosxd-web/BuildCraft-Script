@@ -16,6 +16,7 @@ import {
   isChestBlockId,
   isDoorBlockId,
   isFlowerPotBlockId,
+  isSlabBlockId,
   isTrapdoorBlockId,
   parseBlockSpec,
   updateBlockConnectForKeys,
@@ -38,7 +39,7 @@ import { makeBlockKey, parseBlockKey, type BlockEntry } from '../lib/scriptGener
 import { createMinecraftEnvironment } from '../lib/environment';
 import { createFirstPersonHand } from '../lib/firstPersonHand';
 
-export type BuilderMode = 'interact' | 'place' | 'delete' | 'select' | 'paste' | 'rotate' | 'replace';
+export type BuilderMode = 'interact' | 'place' | 'delete' | 'select' | 'paste' | 'rotate' | 'replace' | 'move';
 
 export interface PlacementContext {
   normal: [number, number, number];
@@ -60,6 +61,7 @@ interface BuilderViewportProps {
   mode: BuilderMode;
   selectedKeys: string[];
   clipboard: BlockEntry[];
+  movePreview?: BlockEntry[];
   onPlaceBlock: (x: number, y: number, z: number, ctx: PlacementContext) => void;
   onReplaceBlock?: (x: number, y: number, z: number, blockKey: string, ctx: PlacementContext) => void;
   onDeleteBlock: (x: number, y: number, z: number) => void;
@@ -68,6 +70,7 @@ interface BuilderViewportProps {
   onClearSelection?: () => void;
   onRotateBlock: (key: string) => void;
   onPasteAt: (x: number, y: number, z: number) => void;
+  onMoveAt?: (x: number, y: number, z: number) => void;
   onInteractBlock?: (blockKey: string, undoPlacedKey?: string | null) => void;
   onPotBlock?: (potKey: string) => void;
   onHoverCoordChange?: (coord: [number, number, number] | null) => void;
@@ -164,6 +167,7 @@ export const BuilderViewport = memo(function BuilderViewport({
   mode,
   selectedKeys,
   clipboard,
+  movePreview = [],
   onPlaceBlock,
   onReplaceBlock,
   onDeleteBlock,
@@ -172,6 +176,7 @@ export const BuilderViewport = memo(function BuilderViewport({
   onClearSelection,
   onRotateBlock,
   onPasteAt,
+  onMoveAt,
   onInteractBlock,
   onPotBlock,
   onHoverCoordChange,
@@ -265,6 +270,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     mode,
     selectedKeys,
     clipboard,
+    movePreview,
     onPlaceBlock,
     onReplaceBlock,
     onDeleteBlock,
@@ -273,6 +279,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     onClearSelection,
     onRotateBlock,
     onPasteAt,
+    onMoveAt,
     onInteractBlock,
     onPotBlock,
     onHoverCoordChange,
@@ -295,6 +302,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     mode,
     selectedKeys,
     clipboard,
+    movePreview,
     onPlaceBlock,
     onReplaceBlock,
     onDeleteBlock,
@@ -303,6 +311,7 @@ export const BuilderViewport = memo(function BuilderViewport({
     onClearSelection,
     onRotateBlock,
     onPasteAt,
+    onMoveAt,
     onInteractBlock,
     onPotBlock,
     onHoverCoordChange,
@@ -525,7 +534,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           ? [bx - 0.5, by + 0.8125, bz - 0.5, bx + 0.5, by + 1, bz + 0.5]
           : [bx - 0.5, by, bz - 0.5, bx + 0.5, by + 0.1875, bz + 0.5];
       }
-      if (shape === 'slab') {
+      if (shape === 'slab' && !sp.double) {
         if (sp.half === 'top') return [bx - 0.5, by + 0.5, bz - 0.5, bx + 0.5, by + 1, bz + 0.5];
         if (sp.half === 'bottom') return [bx - 0.5, by, bz - 0.5, bx + 0.5, by + 0.5, bz + 0.5];
       }
@@ -2163,7 +2172,10 @@ export const BuilderViewport = memo(function BuilderViewport({
       while (pasteGhostGroup.children.length > 0) {
         pasteGhostGroup.remove(pasteGhostGroup.children[0]);
       }
-      const clip = propsRef.current.clipboard;
+      const isMoveMode = propsRef.current.mode === 'move';
+      ghostEdgesMat.color.set(isMoveMode ? '#4f46e5' : '#059669');
+      ghostBoundsMat.color.set(isMoveMode ? '#818cf8' : '#10b981');
+      const clip = isMoveMode ? (propsRef.current.movePreview ?? []) : propsRef.current.clipboard;
       if (clip.length === 0) {
         requestRender();
         return;
@@ -2406,13 +2418,19 @@ export const BuilderViewport = memo(function BuilderViewport({
         ? `${curFacing.toUpperCase()} · TOP`
         : curFacing.toUpperCase();
       const nextLabel =
-        m === 'interact' ? 'INTERACT' : m === 'replace' ? `REPLACE · ${dirLabel}` : dirLabel;
+        m === 'interact'
+          ? 'INTERACT'
+          : m === 'move'
+          ? 'MOVE'
+          : m === 'replace'
+          ? `REPLACE · ${dirLabel}`
+          : dirLabel;
       if (nextLabel !== lastLabelKey) {
         lastLabelKey = nextLabel;
         orientLabelRef.current = nextLabel;
         if (orientRef.current) {
           orientRef.current.textContent =
-            m === 'interact'
+            m === 'interact' || m === 'move'
               ? nextLabel
               : m === 'replace'
               ? propsRef.current.autoFace
@@ -2455,6 +2473,12 @@ export const BuilderViewport = memo(function BuilderViewport({
         indicatorFillMat.color.set('#34d399');
         indicatorFillMat.opacity = 0.08;
         dropGuideMat.color.set('#059669');
+      } else if (m === 'move') {
+        indicatorLineMat.color.set('#6366f1');
+        indicatorLineMat.opacity = 0.85;
+        indicatorFillMat.color.set('#818cf8');
+        indicatorFillMat.opacity = 0.09;
+        dropGuideMat.color.set('#6366f1');
       } else if (m === 'rotate') {
         indicatorLineMat.color.set('#9333ea');
         indicatorLineMat.opacity = 0.82;
@@ -2471,7 +2495,9 @@ export const BuilderViewport = memo(function BuilderViewport({
         arrowMat.color.set(highlightTop ? '#d97706' : '#0284c7');
         dropGuideMat.color.set(highlightTop ? '#d97706' : '#0284c7');
       }
-      pasteGhostGroup.visible = m === 'paste' && indicatorGroup.visible && propsRef.current.clipboard.length > 0;
+      const activeGhostCount =
+        m === 'move' ? (propsRef.current.movePreview?.length ?? 0) : propsRef.current.clipboard.length;
+      pasteGhostGroup.visible = (m === 'paste' || m === 'move') && indicatorGroup.visible && activeGhostCount > 0;
       requestRender();
     }
 
@@ -2587,6 +2613,26 @@ export const BuilderViewport = memo(function BuilderViewport({
               hitBlockKey: blockKey,
               ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none', axis: 'y' },
             };
+          }
+          if (
+            hitRawId &&
+            isSlabBlockId(propsRef.current.selectedBlockId) &&
+            isSlabBlockId(hitRawId)
+          ) {
+            const hitSpec = parseBlockSpec(hitRawId);
+            const canMergeSlab =
+              !hitSpec.double &&
+              hitSpec.baseId === propsRef.current.selectedBlockId &&
+              ((hitSpec.half === 'bottom' && normal[1] > 0.5) ||
+                (hitSpec.half === 'top' && normal[1] < -0.5));
+            if (canMergeSlab) {
+              const [bx, by, bz] = parseBlockKey(blockKey);
+              return {
+                coord: [bx, by, bz],
+                hitBlockKey: blockKey,
+                ctx: { normal, facing: effFacing, half: hitSpec.half, vertical: 'none', axis: 'y' },
+              };
+            }
           }
         }
         const hitRawId = propsRef.current.blocks[blockKey];
@@ -2706,6 +2752,24 @@ export const BuilderViewport = memo(function BuilderViewport({
         propsRef.current.mode === 'place' &&
         !isLockedSlot &&
         Boolean(potHitRaw && pottedForSelected && isFlowerPotBlockId(potHitRaw) && parseBlockSpec(potHitRaw).baseId !== pottedForSelected);
+      const isSlabMergeTarget =
+        propsRef.current.mode === 'place' &&
+        !isLockedSlot &&
+        !isPotTarget &&
+        Boolean(
+          potHitRaw &&
+            isSlabBlockId(propsRef.current.selectedBlockId) &&
+            isSlabBlockId(potHitRaw) &&
+            (() => {
+              const sp = parseBlockSpec(potHitRaw);
+              return (
+                !sp.double &&
+                sp.baseId === propsRef.current.selectedBlockId &&
+                ((sp.half === 'bottom' && target.ctx.normal[1] > 0.5) ||
+                  (sp.half === 'top' && target.ctx.normal[1] < -0.5))
+              );
+            })(),
+        );
       const curMode = propsRef.current.mode;
       const isExistingTargetMode =
         curMode === 'delete' ||
@@ -2716,14 +2780,14 @@ export const BuilderViewport = memo(function BuilderViewport({
         isPotTarget;
       const existingRawId = isExistingTargetMode ? propsRef.current.blocks[key] : undefined;
       const existingConnectKey = existingRawId ? (connectCache.get(key)?.key ?? '') : '';
-      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${curMode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${isLockedSlot ? 1 : 0}|${isPotTarget ? 1 : 0}|${existingRawId ?? ''}|${existingConnectKey}`;
+      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${curMode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${isLockedSlot ? 1 : 0}|${isPotTarget ? 1 : 0}|${isSlabMergeTarget ? 1 : 0}|${existingRawId ?? ''}|${existingConnectKey}`;
       if (sig === lastHoverSig) return;
       lastHoverSig = sig;
 
       indicatorGroup.position.set(x, y + 0.5, z);
       indicatorGroup.visible = true;
 
-      if (curMode === 'place' && !isLockedSlot && !isPotTarget) {
+      if (curMode === 'place' && !isLockedSlot && !isPotTarget && !isSlabMergeTarget) {
         const [hnx, hny, hnz] = target.ctx.normal;
         attachFace.visible = true;
         attachFace.position.set(-hnx * 0.495, -hny * 0.495, -hnz * 0.495);
@@ -2787,7 +2851,9 @@ export const BuilderViewport = memo(function BuilderViewport({
         indicatorFill.visible = indicatorFillMat.opacity > 0.001;
       }
 
-      if (propsRef.current.mode === 'paste' && propsRef.current.clipboard.length > 0) {
+      const activeGhostItems =
+        curMode === 'move' ? (propsRef.current.movePreview ?? []) : propsRef.current.clipboard;
+      if ((curMode === 'paste' || curMode === 'move') && activeGhostItems.length > 0) {
         pasteGhostGroup.position.set(x, y, z);
         pasteGhostGroup.visible = true;
       } else {
@@ -3073,6 +3139,8 @@ export const BuilderViewport = memo(function BuilderViewport({
         rotFn(rawHitKey);
       } else if (curMode === 'paste') {
         pasteFn(x, y, z);
+      } else if (curMode === 'move') {
+        propsRef.current.onMoveAt?.(x, y, z);
       }
     };
 
@@ -3481,6 +3549,12 @@ export const BuilderViewport = memo(function BuilderViewport({
         lastTapPlacedKey = null;
         lastSelectTapWasSelected = false;
         pasteFn(x, y, z);
+      } else if (curMode === 'move') {
+        lastTapTime = 0;
+        lastTapHitKey = null;
+        lastTapPlacedKey = null;
+        lastSelectTapWasSelected = false;
+        propsRef.current.onMoveAt?.(x, y, z);
       } else {
         lastTapTime = 0;
         lastTapHitKey = null;
@@ -3782,7 +3856,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
   useEffect(() => {
     apiRef.current?.syncPasteGhost();
-  }, [clipboard]);
+  }, [clipboard, movePreview, mode]);
 
   useEffect(() => {
     apiRef.current?.updateIndicatorStyle();
