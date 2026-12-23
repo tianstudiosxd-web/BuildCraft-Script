@@ -1,6 +1,12 @@
 import type { ChestSlotItem } from './projects';
 import type { ExportFormat } from './mcstructureGenerator';
 import { getPottedBlockIdForPlant } from './bedrockIds';
+import {
+  FLIP_HORIZONTAL,
+  flipSixDir,
+  isHorizontalFrontFlippedBlock,
+  isSixWayFrontFlippedBlock,
+} from './bedrockBlockCompiler';
 import { makeEnchantedBookKey, type ItemEnchantment } from './enchantments';
 import { sanitizeCommandName } from './scriptGenerator';
 
@@ -781,10 +787,6 @@ const TECHNICAL_SKIP_IDS = new Set([
   'minecraft:nether_portal',
   'minecraft:end_portal',
   'minecraft:end_gateway',
-  'minecraft:water',
-  'minecraft:flowing_water',
-  'minecraft:lava',
-  'minecraft:flowing_lava',
   'minecraft:wheat',
   'minecraft:carrots',
   'minecraft:potatoes',
@@ -1003,8 +1005,16 @@ function normalizeBedrockBlockId(baseId: string, states: NbtCompound, val = 0): 
       return 'minecraft:bamboo';
     case 'minecraft:kelp_plant':
       return 'minecraft:kelp';
+    case 'minecraft:seagrass': {
+      const sgType = normalizeStrState(states.sea_grass_type);
+      return sgType === 'double_bot' ? 'minecraft:tall_seagrass' : 'minecraft:seagrass';
+    }
     case 'minecraft:tall_seagrass':
-      return 'minecraft:seagrass';
+      return 'minecraft:tall_seagrass';
+    case 'minecraft:flowing_water':
+      return 'minecraft:flowing_water';
+    case 'minecraft:flowing_lava':
+      return 'minecraft:flowing_lava';
     case 'minecraft:weeping_vines_plant':
       return 'minecraft:weeping_vines';
     case 'minecraft:twisting_vines_plant':
@@ -1238,9 +1248,13 @@ function convertBedrockPaletteEntry(entry: NbtCompound): {
       baseId === 'minecraft:lilac' ||
       baseId === 'minecraft:rose_bush' ||
       baseId === 'minecraft:peony' ||
+      baseId === 'minecraft:tall_seagrass' ||
       baseId === 'minecraft:pitcher_plant') &&
-    Number(states.upper_block_bit ?? 0) !== 0
+    (Number(states.upper_block_bit ?? 0) !== 0 || normalizeStrState(states.half) === 'upper')
   ) {
+    return null;
+  }
+  if (baseId === 'minecraft:seagrass' && normalizeStrState(states.sea_grass_type) === 'double_top') {
     return null;
   }
   if ((baseId === 'minecraft:bed' || baseId.endsWith('_bed')) && Number(states.head_piece_bit ?? 0) !== 0) {
@@ -1259,10 +1273,17 @@ function convertBedrockPaletteEntry(entry: NbtCompound): {
     baseId.endsWith('_banner');
   const isSkull = baseId === 'minecraft:skull';
 
+  const shortId = normalizedId.startsWith('minecraft:')
+    ? normalizedId.slice('minecraft:'.length)
+    : normalizedId;
+  const rawShortId = baseId.startsWith('minecraft:') ? baseId.slice('minecraft:'.length) : baseId;
   const cardinal =
     typeof states['minecraft:cardinal_direction'] === 'string'
-      ? states['minecraft:cardinal_direction']
+      ? states['minecraft:cardinal_direction'].trim().toLowerCase()
       : null;
+  const flipHoriz = (dir: string): string => FLIP_HORIZONTAL[dir] ?? dir;
+  const isTopFrontVertical =
+    shortId === 'piston' || shortId === 'sticky_piston' || shortId === 'barrel';
 
   if (normalizedId.endsWith('_door')) {
     const facing = cardinal ?? REV_DOOR_DIR_MAP[Number(states.direction ?? 3)] ?? 'north';
@@ -1292,9 +1313,22 @@ function convertBedrockPaletteEntry(entry: NbtCompound): {
   ) {
     const wall = cardinal ?? REV_LADDER_FACE_MAP[Number(states.facing_direction ?? 2)] ?? 'north';
     if (wall !== 'floor') props.push(`wall=${wall}`);
+  } else if (normalizedId.endsWith('_hanging_sign')) {
+    const dir = cardinal ?? REV_LADDER_FACE_MAP[Number(states.facing_direction ?? 2)] ?? 'north';
+    const isWallMount =
+      baseId.endsWith('_wall_hanging_sign') ||
+      (states.hanging !== undefined && Number(states.hanging) === 0);
+    if (isWallMount) {
+      props.push(`wall=${dir}`);
+    } else if (dir !== 'north') {
+      props.push(`facing=${dir}`);
+    }
   } else if (normalizedId.endsWith('_button')) {
     const wall = REV_BUTTON_FACE_MAP[Number(states.facing_direction ?? 1)] ?? 'floor';
     if (wall !== 'floor') props.push(`wall=${wall}`);
+  } else if (normalizedId === 'minecraft:flowing_water' || normalizedId === 'minecraft:flowing_lava') {
+    const ld = Math.max(0, Math.min(8, Number(states.liquid_depth ?? 0)));
+    if (ld > 0) props.push(`depth=${ld}`);
   } else if (normalizedId.endsWith('_stairs')) {
     const facing = cardinal ?? REV_DIR_MAP[Number(states.weirdo_direction ?? 3)] ?? 'north';
     const isTop = Number(states.upside_down_bit ?? 0) !== 0;
@@ -1325,56 +1359,92 @@ function convertBedrockPaletteEntry(entry: NbtCompound): {
     } else if (ldir === 'north' || ldir === 'south' || ldir === 'east' || ldir === 'west') {
       props.push(`wall=${ldir}`);
     }
-  } else if (
-    normalizedId === 'minecraft:piston' ||
-    normalizedId === 'minecraft:sticky_piston' ||
-    normalizedId === 'minecraft:dispenser' ||
-    normalizedId === 'minecraft:dropper' ||
-    normalizedId === 'minecraft:barrel' ||
-    normalizedId === 'minecraft:hopper' ||
-    normalizedId === 'minecraft:command_block' ||
-    normalizedId === 'minecraft:repeating_command_block' ||
-    normalizedId === 'minecraft:chain_command_block' ||
-    normalizedId === 'minecraft:jigsaw'
-  ) {
-    const f = REV_SIX_FACE_MAP[Number(states.facing_direction ?? 1)] ?? 'north';
+    if (Number(states.open_bit ?? 0) !== 0) props.push('open=true');
+  } else if (normalizedId === 'minecraft:hopper') {
+    const f = REV_SIX_FACE_MAP[Number(states.facing_direction ?? 0)] ?? 'down';
+    if (f !== 'down' && f !== 'up') props.push(`facing=${f}`);
+  } else if (isSixWayFrontFlippedBlock(shortId)) {
+    const strFace =
+      typeof states['minecraft:facing_direction'] === 'string'
+        ? states['minecraft:facing_direction'].trim().toLowerCase()
+        : null;
+    const rawFace = strFace ?? REV_SIX_FACE_MAP[Number(states.facing_direction ?? 1)] ?? 'up';
+    const f = flipSixDir(rawFace);
+    if (isTopFrontVertical) {
+      // parseBlockSpec defaults pistons/barrels with no facing tag to vertical='up', so keep facing=north explicit!
+      if (f !== 'up') props.push(`facing=${f}`);
+    } else if (f !== 'north') {
+      props.push(`facing=${f}`);
+    }
+  } else if (normalizedId === 'minecraft:observer') {
+    const strFace =
+      typeof states['minecraft:facing_direction'] === 'string'
+        ? states['minecraft:facing_direction'].trim().toLowerCase()
+        : null;
+    const rawFace = strFace ?? REV_SIX_FACE_MAP[Number(states.facing_direction ?? 2)] ?? 'north';
+    const f = flipSixDir(rawFace);
     if (f !== 'north') props.push(`facing=${f}`);
-  } else if (
-    normalizedId === 'minecraft:chest' ||
-    normalizedId === 'minecraft:trapped_chest' ||
-    normalizedId === 'minecraft:ender_chest' ||
-    normalizedId === 'minecraft:furnace' ||
-    normalizedId === 'minecraft:blast_furnace' ||
-    normalizedId === 'minecraft:smoker' ||
-    normalizedId === 'minecraft:lectern' ||
-    normalizedId === 'minecraft:loom' ||
-    normalizedId === 'minecraft:cartography_table' ||
-    normalizedId === 'minecraft:grindstone' ||
-    normalizedId === 'minecraft:stonecutter' ||
-    normalizedId === 'minecraft:beehive' ||
-    normalizedId === 'minecraft:bee_nest' ||
-    normalizedId === 'minecraft:carved_pumpkin' ||
-    normalizedId === 'minecraft:lit_pumpkin' ||
-    normalizedId.endsWith('_hanging_sign')
-  ) {
-    if (cardinal) {
-      if (cardinal !== 'north') props.push(`facing=${cardinal}`);
-    } else if (states.facing_direction !== undefined) {
-      const f = REV_HORIZONTAL_FACE_MAP[Number(states.facing_direction)] ?? 'north';
+  } else if (shortId === 'bell' || shortId === 'grindstone') {
+    const attachment = normalizeStrState(states.attachment);
+    const dir = cardinal ?? REV_HOOK_DIR_MAP[Number(states.direction ?? 2)] ?? 'north';
+    if (attachment === 'hanging') {
+      props.push('wall=ceiling');
+      if (dir !== 'north') props.push(`facing=${dir}`);
+    } else if (attachment === 'side') {
+      props.push(`wall=${dir}`);
+    } else if (dir !== 'north') {
+      props.push(`facing=${dir}`);
+    }
+  } else if (shortId === 'lectern') {
+    const f =
+      cardinal ??
+      (states.facing_direction !== undefined
+        ? REV_HORIZONTAL_FACE_MAP[Number(states.facing_direction)] ?? 'north'
+        : 'north');
+    if (f !== 'north') props.push(`facing=${f}`);
+  } else if (isHorizontalFrontFlippedBlock(shortId) || isHorizontalFrontFlippedBlock(rawShortId)) {
+    const rawDir =
+      cardinal ??
+      (states.facing_direction !== undefined
+        ? REV_HORIZONTAL_FACE_MAP[Number(states.facing_direction)] ?? 'north'
+        : null);
+    if (rawDir) {
+      const f = flipHoriz(rawDir);
       if (f !== 'north') props.push(`facing=${f}`);
     }
-  } else if (baseId === 'minecraft:standing_sign' || baseId === 'minecraft:standing_banner') {
+  } else if (baseId === 'minecraft:standing_banner' || (!baseId.endsWith('_wall_banner') && normalizedId.endsWith('_banner'))) {
+    const f = flipHoriz(groundSignDirToFacing(states.ground_sign_direction));
+    if (f !== 'north') props.push(`facing=${f}`);
+  } else if (baseId === 'minecraft:standing_sign' || baseId.endsWith('_standing_sign')) {
     const f = groundSignDirToFacing(states.ground_sign_direction);
     if (f !== 'north') props.push(`facing=${f}`);
-  } else if (normalizedId === 'minecraft:anvil') {
+  } else if (
+    normalizedId === 'minecraft:unpowered_repeater' ||
+    normalizedId === 'minecraft:powered_repeater' ||
+    normalizedId === 'minecraft:unpowered_comparator' ||
+    normalizedId === 'minecraft:powered_comparator'
+  ) {
     const f = cardinal ?? REV_BED_DIR_MAP[Number(states.direction ?? 2)] ?? 'north';
     if (f !== 'north') props.push(`facing=${f}`);
-  } else if (
-    normalizedId === 'minecraft:lightning_rod' ||
-    normalizedId === 'minecraft:end_rod' ||
-    normalizedId.includes('amethyst_bud') ||
-    normalizedId === 'minecraft:amethyst_cluster'
-  ) {
+  } else if (normalizedId === 'minecraft:anvil' || normalizedId.endsWith('_anvil')) {
+    const f = cardinal ?? REV_BED_DIR_MAP[Number(states.direction ?? 2)] ?? 'north';
+    if (f !== 'north') props.push(`facing=${f}`);
+  } else if (shortId.includes('amethyst_bud') || shortId === 'amethyst_cluster') {
+    const blockFace = normalizeStrState(states['minecraft:block_face']);
+    const blockFaceMap: Record<string, string> = {
+      up: 'floor',
+      down: 'ceiling',
+      north: 'north',
+      south: 'south',
+      west: 'west',
+      east: 'east',
+    };
+    const wall =
+      blockFace && blockFaceMap[blockFace]
+        ? blockFaceMap[blockFace]
+        : REV_BUTTON_FACE_MAP[Number(states.facing_direction ?? 1)] ?? 'floor';
+    if (wall !== 'floor') props.push(`wall=${wall}`);
+  } else if (normalizedId === 'minecraft:lightning_rod' || normalizedId === 'minecraft:end_rod') {
     const wall = REV_BUTTON_FACE_MAP[Number(states.facing_direction ?? 1)] ?? 'floor';
     if (wall !== 'floor') props.push(`wall=${wall}`);
   } else if (normalizedId === 'minecraft:tripwire_hook') {
@@ -1390,16 +1460,10 @@ function convertBedrockPaletteEntry(entry: NbtCompound): {
     normalizedId === 'minecraft:activator_rail'
   ) {
     if (Number(states.rail_direction ?? 0) === 1) props.push('facing=east');
-  } else if (normalizedId === 'minecraft:observer') {
-    const facing = String(states['minecraft:facing_direction'] ?? 'north');
-    if (facing !== 'north') props.push(`facing=${facing}`);
   } else if (typeof states.pillar_axis === 'string' && states.pillar_axis !== 'y') {
     props.push(`axis=${states.pillar_axis}`);
-  } else if (
-    typeof states['minecraft:cardinal_direction'] === 'string' &&
-    states['minecraft:cardinal_direction'] !== 'north'
-  ) {
-    props.push(`facing=${states['minecraft:cardinal_direction']}`);
+  } else if (cardinal && cardinal !== 'north') {
+    props.push(`facing=${cardinal}`);
   } else if (states.facing_direction !== undefined) {
     const f = REV_HORIZONTAL_FACE_MAP[Number(states.facing_direction)];
     if (f && f !== 'north') props.push(`facing=${f}`);

@@ -464,6 +464,7 @@ function placeBlock(dimension, location, spec) {
   const doublePlantMatch = spec.match(/double_plant=(true|false)/);
   const ageMatch = spec.match(/age=(\\d+)/);
   const attachMatch = spec.match(/attachment=(standing|hanging|side)/);
+  const depthMatch = spec.match(/depth=(\\d+)/);
 
   const facing = facingMatch ? facingMatch[1] : "north";
   const wall = wallMatch ? wallMatch[1] : "floor";
@@ -549,7 +550,31 @@ function placeBlock(dimension, location, spec) {
       return;
     }
 
+    if (
+      baseId === "minecraft:water" ||
+      baseId === "minecraft:flowing_water" ||
+      baseId === "minecraft:lava" ||
+      baseId === "minecraft:flowing_lava"
+    ) {
+      const depth = depthMatch ? Math.max(0, Math.min(8, Number(depthMatch[1]))) : 0;
+      const perm = resolvePermSafe(baseId, { liquid_depth: depth }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
     if (doublePlantMatch && doublePlantMatch[1] === "true") {
+      if (baseId === "minecraft:tall_seagrass") {
+        const lower = resolvePermSafe("minecraft:seagrass", { sea_grass_type: "double_bot" }, null);
+        const upper = resolvePermSafe("minecraft:seagrass", { sea_grass_type: "double_top" }, null);
+        const topBlock = dimension.getBlock({ x: location.x, y: location.y + 1, z: location.z });
+        if (lower) block.setPermutation(lower);
+        else dimension.setBlockType(location, "minecraft:seagrass");
+        if (topBlock && upper && topBlock.typeId === "minecraft:air") {
+          topBlock.setPermutation(upper);
+        }
+        return;
+      }
       const lower = resolvePermSafe(baseId, { upper_block_bit: false }, null);
       const upper = resolvePermSafe(baseId, { upper_block_bit: true }, null);
       const topBlock = dimension.getBlock({ x: location.x, y: location.y + 1, z: location.z });

@@ -989,6 +989,10 @@ export const BuilderViewport = memo(function BuilderViewport({
     const stairPrevStep = new THREE.Mesh(stairPrevStepGeo, stairPrevMat);
     stairPreviewGroup.add(stairPrevSlab, stairPrevStep);
 
+    // Translucent miniature slab half preview (bottom / top) inside indicator cube
+    const slabPreviewMesh = new THREE.Mesh(stairPrevSlabGeo, stairPrevMat);
+    slabPreviewMesh.visible = false;
+
     // Translucent 2-block bed head cell preview inside indicatorGroup
     const bedHeadPreviewGroup = new THREE.Group();
     bedHeadPreviewGroup.visible = false;
@@ -1016,7 +1020,12 @@ export const BuilderViewport = memo(function BuilderViewport({
     const attachFace = new THREE.Mesh(attachFaceGeo, attachFaceMat);
     attachFace.visible = false;
 
-    indicatorGroup.add(indicatorWireOccluded, indicatorWire, indicatorFill, indicatorShapeFill, attachFace, facingArrow, stairPreviewGroup, bedHeadPreviewGroup);
+    const selectionOutlineGroup = new THREE.Group();
+    selectionOutlineGroup.visible = false;
+    selectionOutlineGroup.add(indicatorWireOccluded, indicatorWire, indicatorFill, indicatorShapeFill);
+    scene.add(selectionOutlineGroup);
+
+    indicatorGroup.add(attachFace, facingArrow, stairPreviewGroup, slabPreviewMesh, bedHeadPreviewGroup);
     scene.add(indicatorGroup);
 
     const dropGuideGeo = new THREE.BufferGeometry().setFromPoints([
@@ -1941,6 +1950,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         updateIndicatorStyle();
       } else {
         indicatorGroup.visible = false;
+        selectionOutlineGroup.visible = false;
         dropGuide.visible = false;
         pasteGhostGroup.visible = false;
         selectionGroup.visible = false;
@@ -1974,6 +1984,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         controls.enabled = false;
 
         indicatorGroup.visible = false;
+        selectionOutlineGroup.visible = false;
         dropGuide.visible = false;
         pasteGhostGroup.visible = false;
         selectionGroup.visible = isFreeCam;
@@ -2028,6 +2039,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         previewOutline.visible = false;
         previewOutlineOccluded.visible = false;
         indicatorGroup.visible = false;
+        selectionOutlineGroup.visible = false;
         dropGuide.visible = false;
         pasteGhostGroup.visible = false;
         previewTargetKey = null;
@@ -2540,11 +2552,12 @@ export const BuilderViewport = memo(function BuilderViewport({
       const selId = propsRef.current.selectedBlockId;
       const def = BLOCK_MAP.get(selId);
       const isStair = def?.shape === 'stairs';
+      const isSlab = isSlabBlockId(selId);
       const isHopper = selId === 'minecraft:hopper';
       const isAxis = isAxisRotatableId(selId);
       const curFacing = getEffectiveFacing(effAuto);
       const showDirPreview = m === 'place' || m === 'replace';
-      const curHalf: BlockHalf = showDirPreview && isStair ? (halfOverride ?? lastHalf) : 'bottom';
+      const curHalf: BlockHalf = showDirPreview && (isStair || isSlab) ? (halfOverride ?? lastHalf) : 'bottom';
       const curVertical: BlockVertical =
         showDirPreview && (def?.verticalRotatable || isHopper)
           ? effAuto
@@ -2554,8 +2567,9 @@ export const BuilderViewport = memo(function BuilderViewport({
       const curAxis: BlockAxis = showDirPreview && isAxis ? (axisOverride ?? lastAxis) : 'y';
 
       const isBed = def?.shape === 'bed';
-      facingArrow.visible = showDirPreview;
+      facingArrow.visible = showDirPreview && !isSlab;
       stairPreviewGroup.visible = showDirPreview && isStair;
+      slabPreviewMesh.visible = showDirPreview && isSlab;
       bedHeadPreviewGroup.visible = showDirPreview && isBed;
 
       if (bedHeadPreviewGroup.visible) {
@@ -2621,12 +2635,20 @@ export const BuilderViewport = memo(function BuilderViewport({
         stairPrevSlab.position.set(0, isTop ? 0.25 : -0.25, 0);
         stairPrevStep.position.set(0, isTop ? -0.25 : 0.25, -0.25);
         stairPrevMat.color.set(m === 'replace' ? '#22d3ee' : isTop ? '#fbbf24' : '#38bdf8');
+      } else if (slabPreviewMesh.visible) {
+        const isTop = curHalf === 'top';
+        slabPreviewMesh.position.set(0, isTop ? 0.25 : -0.25, 0);
+        stairPrevMat.color.set(m === 'replace' ? '#22d3ee' : isTop ? '#fbbf24' : '#38bdf8');
       }
 
       const dirLabel = isAxis
         ? `AXIS ${curAxis.toUpperCase()}`
         : curVertical !== 'none'
         ? curVertical.toUpperCase()
+        : isSlab
+        ? curHalf === 'top'
+          ? 'TOP'
+          : 'BOTTOM'
         : isStair && curHalf === 'top'
         ? `${curFacing.toUpperCase()} · TOP`
         : curFacing.toUpperCase();
@@ -2671,7 +2693,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         indicatorLineMat.color.set('#0284c7');
         indicatorLineMat.opacity = 0.82;
         indicatorFillMat.color.set('#22d3ee');
-        indicatorFillMat.opacity = isStair ? 0.04 : 0.07;
+        indicatorFillMat.opacity = isStair || isSlab ? 0.04 : 0.07;
         arrowMat.color.set('#06b6d4');
         dropGuideMat.color.set('#06b6d4');
       } else if (m === 'select') {
@@ -2699,11 +2721,11 @@ export const BuilderViewport = memo(function BuilderViewport({
         indicatorFillMat.opacity = 0.09;
         dropGuideMat.color.set('#9333ea');
       } else {
-        const highlightTop = isStair && curHalf === 'top';
+        const highlightTop = (isStair || isSlab) && curHalf === 'top';
         indicatorLineMat.color.set(highlightTop ? '#d97706' : '#ffffff');
         indicatorLineMat.opacity = highlightTop ? 0.82 : 0.78;
         indicatorFillMat.color.set(highlightTop ? '#fbbf24' : '#38bdf8');
-        indicatorFillMat.opacity = isStair ? 0.02 : 0.05;
+        indicatorFillMat.opacity = isStair || isSlab ? 0.02 : 0.05;
         bedHeadLineMat.color.set(highlightTop ? '#d97706' : '#0284c7');
         arrowMat.color.set(highlightTop ? '#d97706' : '#0284c7');
         dropGuideMat.color.set(highlightTop ? '#d97706' : '#0284c7');
@@ -2835,9 +2857,7 @@ export const BuilderViewport = memo(function BuilderViewport({
             const hitSpec = parseBlockSpec(hitRawId);
             const canMergeSlab =
               !hitSpec.double &&
-              hitSpec.baseId === propsRef.current.selectedBlockId &&
-              ((hitSpec.half === 'bottom' && normal[1] > 0.5) ||
-                (hitSpec.half === 'top' && normal[1] < -0.5));
+              hitSpec.baseId === propsRef.current.selectedBlockId;
             if (canMergeSlab) {
               const [bx, by, bz] = parseBlockKey(blockKey);
               return {
@@ -2938,6 +2958,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         if (lastHoverSig === '') return;
         lastHoverSig = '';
         indicatorGroup.visible = false;
+        selectionOutlineGroup.visible = false;
         dropGuide.visible = false;
         pasteGhostGroup.visible = false;
         if (lastCoordKey !== '') {
@@ -2977,9 +2998,7 @@ export const BuilderViewport = memo(function BuilderViewport({
               const sp = parseBlockSpec(potHitRaw);
               return (
                 !sp.double &&
-                sp.baseId === propsRef.current.selectedBlockId &&
-                ((sp.half === 'bottom' && target.ctx.normal[1] > 0.5) ||
-                  (sp.half === 'top' && target.ctx.normal[1] < -0.5))
+                sp.baseId === propsRef.current.selectedBlockId
               );
             })(),
         );
@@ -3012,16 +3031,15 @@ export const BuilderViewport = memo(function BuilderViewport({
         const previewSpec = formatBlockSpec(selId, usedFacing, usedWall, target.ctx.half, usedVertical, target.ctx.axis);
         isInvalidPlacement = !validateBlockPlacement(previewSpec, x, y, z, propsRef.current.blocks).valid;
       }
-      const isExistingTargetMode =
-        curMode === 'delete' ||
-        curMode === 'replace' ||
-        curMode === 'select' ||
-        curMode === 'rotate' ||
-        curMode === 'interact' ||
-        isPotTarget;
-      const existingRawId = isExistingTargetMode ? propsRef.current.blocks[key] : undefined;
-      const existingConnectKey = existingRawId ? (connectCache.get(key)?.key ?? '') : '';
-      const sig = `${key}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${curMode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${propsRef.current.facing}|${propsRef.current.manualWall}|${propsRef.current.manualVertical}|${isLockedSlot ? 1 : 0}|${isInvalidPlacement ? 1 : 0}|${isPotTarget ? 1 : 0}|${isSlabMergeTarget ? 1 : 0}|${existingRawId ?? ''}|${existingConnectKey}`;
+      const outlineKey =
+        target.hitBlockKey && propsRef.current.blocks[target.hitBlockKey]
+          ? target.hitBlockKey
+          : propsRef.current.blocks[key]
+          ? key
+          : null;
+      const existingRawId = outlineKey ? propsRef.current.blocks[outlineKey] : undefined;
+      const existingConnectKey = existingRawId && outlineKey ? (connectCache.get(outlineKey)?.key ?? '') : '';
+      const sig = `${key}|${outlineKey ?? ''}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${curMode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${propsRef.current.facing}|${propsRef.current.manualWall}|${propsRef.current.manualVertical}|${isLockedSlot ? 1 : 0}|${isInvalidPlacement ? 1 : 0}|${isPotTarget ? 1 : 0}|${isSlabMergeTarget ? 1 : 0}|${existingRawId ?? ''}|${existingConnectKey}`;
       if (sig === lastHoverSig) return;
       lastHoverSig = sig;
 
@@ -3042,16 +3060,22 @@ export const BuilderViewport = memo(function BuilderViewport({
         attachFace.visible = false;
       }
 
-      lastHalf = target.ctx.half;
+      const previewHalf: BlockHalf = isSlabMergeTarget
+        ? target.ctx.half === 'bottom'
+          ? 'top'
+          : 'bottom'
+        : target.ctx.half;
+      lastHalf = previewHalf;
       lastVertical = target.ctx.vertical;
       lastNormalY = target.ctx.normal[1];
       lastAxis = target.ctx.axis;
-      updateIndicatorStyle(target.ctx.half, target.ctx.vertical, target.ctx.axis, forceAuto);
+      updateIndicatorStyle(previewHalf, target.ctx.vertical, target.ctx.axis, forceAuto);
       if (isLockedSlot || isInvalidPlacement) {
         indicatorLineMat.color.set('#dc2626');
         indicatorLineMat.opacity = 0.88;
         indicatorFillMat.color.set('#ef4444');
         indicatorFillMat.opacity = 0.16;
+        stairPrevMat.color.set('#ef4444');
         dropGuideMat.color.set('#ef4444');
       } else if (isPotTarget) {
         indicatorLineMat.color.set('#16a34a');
@@ -3059,18 +3083,34 @@ export const BuilderViewport = memo(function BuilderViewport({
         indicatorFillMat.color.set('#22c55e');
         indicatorFillMat.opacity = 0.08;
         dropGuideMat.color.set('#22c55e');
+      } else if (isSlabMergeTarget) {
+        indicatorLineMat.color.set('#10b981');
+        indicatorLineMat.opacity = 0.88;
+        indicatorFillMat.color.set('#10b981');
+        indicatorFillMat.opacity = 0.06;
+        stairPrevMat.color.set('#10b981');
+        dropGuideMat.color.set('#10b981');
+        if (orientRef.current) {
+          orientRef.current.textContent = 'FULL SLAB';
+        }
+        lastLabelKey = 'FULL SLAB';
       }
 
       // Sync occluded X-ray pass color & opacity so edges hidden behind other blocks remain visible
       indicatorWireOccludedMat.color.copy(indicatorLineMat.color);
       indicatorWireOccludedMat.opacity = Math.max(0.28, indicatorLineMat.opacity * 0.42);
 
-      // Conform selection/hover wireframe & fill directly to the targeted block's actual Minecraft VoxelShape
-      if (existingRawId) {
-        const shape = shapeCache.getShape(existingRawId, connectCache.get(key));
+      // Anchor selection outline strictly on the hovered existing block and conform to its VoxelShape
+      if (outlineKey && existingRawId) {
+        const [ox, oy, oz] = parseBlockKey(outlineKey);
+        selectionOutlineGroup.position.set(ox, oy + 0.5, oz);
+        selectionOutlineGroup.visible = true;
+        const shape = shapeCache.getShape(existingRawId, connectCache.get(outlineKey));
         indicatorWire.geometry = shape.line2Geo;
         indicatorWireOccluded.geometry = shape.line2Geo;
-        if (indicatorFillMat.opacity > 0.001) {
+        const hideFillOnPlainPlace =
+          curMode === 'place' && !isLockedSlot && !isInvalidPlacement && !isPotTarget && !isSlabMergeTarget;
+        if (!hideFillOnPlainPlace && indicatorFillMat.opacity > 0.001) {
           if (!shape.isFullCube) {
             indicatorShapeFill.geometry = shape.fillGeo;
             indicatorShapeFillMat.color.copy(indicatorFillMat.color);
@@ -3086,10 +3126,11 @@ export const BuilderViewport = memo(function BuilderViewport({
           indicatorFill.visible = false;
         }
       } else {
+        selectionOutlineGroup.visible = false;
         indicatorWire.geometry = cubeLine2Geo;
         indicatorWireOccluded.geometry = cubeLine2Geo;
         indicatorShapeFill.visible = false;
-        indicatorFill.visible = indicatorFillMat.opacity > 0.001;
+        indicatorFill.visible = false;
       }
 
       const activeGhostItems =
@@ -3308,6 +3349,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
       controls.enabled = false;
       indicatorGroup.visible = false;
+      selectionOutlineGroup.visible = false;
       dropGuide.visible = false;
       try {
         renderer.domElement.setPointerCapture?.(pointerId);

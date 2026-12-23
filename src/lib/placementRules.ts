@@ -335,6 +335,7 @@ function isNonSolidDecorationShortId(s: string): boolean {
     s === 'nether_wart' ||
     s === 'kelp' ||
     s === 'seagrass' ||
+    s === 'tall_seagrass' ||
     isCoralPlantShortId(s) ||
     isCoralFanShortId(s) ||
     s === 'chorus_flower'
@@ -1086,6 +1087,20 @@ export function validateBlockPlacement(
   if (s === 'seagrass') {
     if (!isFullSolidCubeAt(blocks, x, y - 1, z)) {
       return { valid: false, reason: 'Seagrass requires a full solid block underneath.' };
+    }
+    return { valid: true };
+  }
+  if (s === 'tall_seagrass') {
+    if (!isFullSolidCubeAt(blocks, x, y - 1, z)) {
+      return { valid: false, reason: 'Tall seagrass requires a full solid block underneath.' };
+    }
+    if (!skipOccupancy && !isRecheck) {
+      if (y + 1 > GRID_MAX_Y) {
+        return { valid: false, reason: 'Not enough vertical space for tall seagrass.' };
+      }
+      if (isVoxelCellOccupied(blocks, x, y + 1, z)) {
+        return { valid: false, reason: 'Space blocked above for 2-block tall seagrass.' };
+      }
     }
     return { valid: true };
   }

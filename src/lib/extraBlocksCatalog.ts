@@ -579,6 +579,7 @@ export function buildExtraBlocksCatalog(existingIds: Set<string>): BlockDefiniti
     ['bamboo', 'Bamboo', '#53822c', '#76ab41', '#3d631d', 'bamboo'],
     ['kelp', 'Kelp', '#3d6e28', '#528f37', '#2b521a', 'kelp'],
     ['seagrass', 'Seagrass', '#2d7540', '#40a35a', '#1e542c', 'grass'],
+    ['tall_seagrass', 'Tall Seagrass', '#2d7540', '#40a35a', '#1e542c', 'grass'],
     ['web', 'Cobweb', '#d8dee0', '#eef2f5', '#ffffff', 'cobweb', 'Decor'],
     ['vine', 'Vines', '#386b24', '#4f8f34', '#284f19', 'vine'],
     ['cave_vines', 'Glow Berries', '#3c6e2c', '#54913e', '#ffbe3b', 'vine'],

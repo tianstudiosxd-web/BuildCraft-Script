@@ -952,7 +952,8 @@ function getExplicitVoxelShapeBoxes(rawId: string, connect: ConnectState): AABB6
       s === 'rose_bush' ||
       s === 'peony' ||
       s === 'tall_grass' ||
-      s === 'large_fern'
+      s === 'large_fern' ||
+      s === 'tall_seagrass'
     ) {
       return [pixToWorld([2, 0, 2, 14, 32, 14])];
     }
@@ -1240,6 +1241,10 @@ function resolveVoxelKey(
   iy: number,
   iz: number,
 ): { blockKey: string; x: number; y: number; z: number; isTall: boolean } | null {
+  const isTallDoublePlantId = (rawId: string): boolean => {
+    const s = parseBlockSpec(rawId).baseId.replace(/^minecraft:/, '');
+    return s === 'tall_seagrass';
+  };
   const directKey = `${ix},${iy},${iz}`;
   const directId = blocks[directKey];
   if (directId) {
@@ -1248,14 +1253,14 @@ function resolveVoxelKey(
       x: ix,
       y: iy,
       z: iz,
-      isTall: isDoorBlockId(directId),
+      isTall: isDoorBlockId(directId) || isTallDoublePlantId(directId),
     };
   }
-  // Upper half of a 2-block-tall door anchored at (ix, iy - 1, iz)
+  // Upper half of a 2-block-tall door or tall seagrass anchored at (ix, iy - 1, iz)
   if (iy > 0) {
     const belowKey = `${ix},${iy - 1},${iz}`;
     const belowId = blocks[belowKey];
-    if (belowId && isDoorBlockId(belowId)) {
+    if (belowId && (isDoorBlockId(belowId) || isTallDoublePlantId(belowId))) {
       return { blockKey: belowKey, x: ix, y: iy - 1, z: iz, isTall: true };
     }
   }

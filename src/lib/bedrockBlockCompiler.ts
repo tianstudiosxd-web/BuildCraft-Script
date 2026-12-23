@@ -201,14 +201,14 @@ const BED_DIR_MAP: Record<string, { dx: number; dz: number; dir: number }> = {
 // Builder renders local +Z as front face (`[+X, -X, +Y, -Y, +Z=front, -Z=back]`),
 // so `facing=north` (rotY=0) visually faces SOUTH (+Z). Flip horizontal directions
 // so Bedrock's front face matches the exact direction seen in the Builder viewport.
-const FLIP_HORIZONTAL: Record<string, BlockFacing> = {
+export const FLIP_HORIZONTAL: Record<string, BlockFacing> = {
   north: 'south',
   south: 'north',
   east: 'west',
   west: 'east',
 };
 
-function flipSixDir(rawFacing: string): string {
+export function flipSixDir(rawFacing: string): string {
   if (rawFacing === 'up' || rawFacing === 'down') return rawFacing;
   return FLIP_HORIZONTAL[rawFacing] ?? 'south';
 }
@@ -231,7 +231,8 @@ export function isDoublePlantId(baseId: string): boolean {
     s === 'rose_bush' ||
     s === 'peony' ||
     s === 'tall_grass' ||
-    s === 'large_fern'
+    s === 'large_fern' ||
+    s === 'tall_seagrass'
   );
 }
 
@@ -253,7 +254,7 @@ function isSolidSupport(rawSpec: string | undefined): boolean {
   if (!rawSpec) return false;
   const baseId = getBaseId(rawSpec);
   const s = getShortId(baseId);
-  if (s === 'air' || s === 'water' || s === 'lava' || s === 'fire' || s === 'soul_fire') return false;
+  if (s === 'air' || s === 'water' || s === 'flowing_water' || s === 'lava' || s === 'flowing_lava' || s === 'fire' || s === 'soul_fire') return false;
   if (
     s.endsWith('_torch') ||
     s === 'torch' ||
@@ -309,6 +310,8 @@ function isSolidSupport(rawSpec: string | undefined): boolean {
     s === 'deadbush' ||
     s === 'reeds' ||
     s === 'bamboo' ||
+    s === 'seagrass' ||
+    s === 'tall_seagrass' ||
     s === 'waterlily' ||
     s === 'web' ||
     s === 'cocoa' ||
@@ -498,7 +501,7 @@ function isLanternId(shortId: string): boolean {
   );
 }
 
-function isHorizontalFrontFlippedBlock(shortId: string): boolean {
+export function isHorizontalFrontFlippedBlock(shortId: string): boolean {
   return (
     shortId === 'chest' ||
     shortId === 'trapped_chest' ||
@@ -510,6 +513,7 @@ function isHorizontalFrontFlippedBlock(shortId: string): boolean {
     shortId === 'lit_blast_furnace' ||
     shortId === 'smoker' ||
     shortId === 'lit_smoker' ||
+    shortId === 'stonecutter' ||
     shortId === 'stonecutter_block' ||
     shortId === 'beehive' ||
     shortId === 'bee_nest' ||
@@ -526,7 +530,7 @@ function isHorizontalFrontFlippedBlock(shortId: string): boolean {
   );
 }
 
-function isSixWayFrontFlippedBlock(shortId: string): boolean {
+export function isSixWayFrontFlippedBlock(shortId: string): boolean {
   return (
     shortId === 'piston' ||
     shortId === 'sticky_piston' ||
@@ -547,7 +551,9 @@ function isNoStateSimpleBlock(shortId: string): boolean {
   return (
     shortId === 'air' ||
     shortId === 'water' ||
+    shortId === 'flowing_water' ||
     shortId === 'lava' ||
+    shortId === 'flowing_lava' ||
     shortId === 'stone' ||
     shortId === 'cobblestone' ||
     shortId === 'mossy_cobblestone' ||
@@ -887,9 +893,61 @@ export function compileBlockForBedrock(
     };
   }
 
-  // 4. Double plants (sunflower, lilac, rose_bush, peony, tall_grass, large_fern)
+  // 3b. Liquids with depth state (water, flowing_water, lava, flowing_lava)
+  if (
+    shortId === 'water' ||
+    shortId === 'flowing_water' ||
+    shortId === 'lava' ||
+    shortId === 'flowing_lava'
+  ) {
+    const depthMatch = rawSpec.match(/depth=(\d+)/);
+    const parsedDepth = depthMatch ? Number.parseInt(depthMatch[1], 10) : 0;
+    const depth = Number.isFinite(parsedDepth) ? Math.max(0, Math.min(8, parsedDepth)) : 0;
+    return {
+      primary: {
+        name: rawBaseId,
+        states: { liquid_depth: nbtInt(depth) },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 2,
+      scriptSpec: depth > 0 ? `${rawBaseId}[depth=${depth}]` : rawBaseId,
+      noFill: true,
+    };
+  }
+
+  // 4. Double plants (sunflower, lilac, rose_bush, peony, tall_grass, large_fern, tall_seagrass)
   if (isDoublePlantId(rawBaseId)) {
     const aboveOccupied = Boolean(blocks[`${x},${y + 1},${z}`]);
+    if (shortId === 'tall_seagrass') {
+      return {
+        primary: {
+          name: 'minecraft:seagrass',
+          states: {
+            sea_grass_type: nbtString('double_bot'),
+          },
+          version: BEDROCK_BLOCK_VERSION,
+        },
+        extra: aboveOccupied
+          ? undefined
+          : {
+              dx: 0,
+              dy: 1,
+              dz: 0,
+              entry: {
+                name: 'minecraft:seagrass',
+                states: {
+                  sea_grass_type: nbtString('double_top'),
+                },
+                version: BEDROCK_BLOCK_VERSION,
+              },
+            },
+        entities: [],
+        phase: 1,
+        scriptSpec: 'minecraft:tall_seagrass[double_plant=true]',
+        noFill: true,
+      };
+    }
     return {
       primary: {
         name: rawBaseId,

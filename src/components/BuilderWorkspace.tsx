@@ -87,6 +87,13 @@ import {
 } from '../lib/mcstructureGenerator';
 import { isVoxelCellOccupied } from '../lib/chunkMesher';
 import { cascadeRemoveUnsupportedBlocks, validateBlockPlacement } from '../lib/placementRules';
+import {
+  collectNearbyLiquidKeys,
+  LAVA_TICK_MS,
+  stepLiquidPhysicsForFamily,
+  WATER_TICK_MS,
+  type LiquidFamily,
+} from '../lib/liquidPhysics';
 
 interface BuilderWorkspaceProps {
   onBackHome: () => void;
@@ -204,10 +211,79 @@ export function BuilderWorkspace({
 
   const [toast, setToast] = useState<{ message: string; variant?: 'default' | 'warning' } | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const activeWaterKeysRef = useRef<Set<string>>(new Set());
+  const activeLavaKeysRef = useRef<Set<string>>(new Set());
+  const waterTimerRef = useRef<number | null>(null);
+  const lavaTimerRef = useRef<number | null>(null);
+
+  const resetLiquidSimulation = useCallback(() => {
+    if (waterTimerRef.current !== null) {
+      window.clearTimeout(waterTimerRef.current);
+      waterTimerRef.current = null;
+    }
+    if (lavaTimerRef.current !== null) {
+      window.clearTimeout(lavaTimerRef.current);
+      lavaTimerRef.current = null;
+    }
+    activeWaterKeysRef.current.clear();
+    activeLavaKeysRef.current.clear();
+  }, []);
+
+  const scheduleLiquidFamily = useCallback((family: LiquidFamily) => {
+    const isWater = family === 'water';
+    const timerRef = isWater ? waterTimerRef : lavaTimerRef;
+    const activeRef = isWater ? activeWaterKeysRef : activeLavaKeysRef;
+    const delayMs = isWater ? WATER_TICK_MS : LAVA_TICK_MS;
+    if (timerRef.current !== null || activeRef.current.size === 0) return;
+
+    timerRef.current = window.setTimeout(() => {
+      timerRef.current = null;
+      const curActive = activeRef.current;
+      if (curActive.size === 0) return;
+      const prevBlocks = blocksRef.current;
+      const res = stepLiquidPhysicsForFamily(prevBlocks, curActive, family);
+      activeRef.current = res.nextActiveKeys;
+
+      if (res.changed) {
+        blocksRef.current = res.nextBlocks;
+        setBlocks(res.nextBlocks);
+        setSaveState('dirty');
+        // Wake the opposite liquid family near any newly updated cells so reactions stay synced
+        const otherRef = isWater ? activeLavaKeysRef : activeWaterKeysRef;
+        const nearby = collectNearbyLiquidKeys(res.nextBlocks, res.nextActiveKeys);
+        const otherList = isWater ? nearby.lava : nearby.water;
+        if (otherList.length > 0) {
+          for (const k of otherList) otherRef.current.add(k);
+          scheduleLiquidFamily(isWater ? 'lava' : 'water');
+        }
+      }
+
+      if (activeRef.current.size > 0) {
+        scheduleLiquidFamily(family);
+      }
+    }, delayMs);
+  }, []);
+
+  const wakeLiquidsNear = useCallback(
+    (nextBlocks: Record<string, string>, seedKeys: Iterable<string>) => {
+      const { water, lava } = collectNearbyLiquidKeys(nextBlocks, seedKeys);
+      if (water.length > 0) {
+        for (const k of water) activeWaterKeysRef.current.add(k);
+        scheduleLiquidFamily('water');
+      }
+      if (lava.length > 0) {
+        for (const k of lava) activeLavaKeysRef.current.add(k);
+        scheduleLiquidFamily('lava');
+      }
+    },
+    [scheduleLiquidFamily],
+  );
 
   useEffect(() => {
     return () => {
       if (toastTimerRef.current !== null) window.clearTimeout(toastTimerRef.current);
+      if (waterTimerRef.current !== null) window.clearTimeout(waterTimerRef.current);
+      if (lavaTimerRef.current !== null) window.clearTimeout(lavaTimerRef.current);
     };
   }, []);
 
@@ -541,9 +617,7 @@ export function BuilderWorkspace({
         const existingSpec = parseBlockSpec(existingRaw);
         const canMergeSlab =
           !existingSpec.double &&
-          existingSpec.baseId === selectedBlockId &&
-          ((existingSpec.half === 'bottom' && ctx.normal[1] > 0.5) ||
-            (existingSpec.half === 'top' && ctx.normal[1] < -0.5));
+          existingSpec.baseId === selectedBlockId;
         if (canMergeSlab) {
           const mergedSpec = formatBlockSpec(
             selectedBlockId,
@@ -560,14 +634,6 @@ export function BuilderWorkspace({
             if (!cur || !isSlabBlockId(cur)) return prev;
             const curSpec = parseBlockSpec(cur);
             if (curSpec.double || curSpec.baseId !== selectedBlockId) return prev;
-            if (
-              !(
-                (curSpec.half === 'bottom' && ctx.normal[1] > 0.5) ||
-                (curSpec.half === 'top' && ctx.normal[1] < -0.5)
-              )
-            ) {
-              return prev;
-            }
             if (cur === mergedSpec) return prev;
             return { ...prev, [key]: mergedSpec };
           });
@@ -626,8 +692,9 @@ export function BuilderWorkspace({
           `Detached ${detachedKeys.length} unsupported block${detachedKeys.length === 1 ? '' : 's'}.`,
         );
       }
+      wakeLiquidsNear(blocksRef.current, [key, ...detachedKeys]);
     },
-    [autoFace, commitBlocks, facing, manualVertical, manualWall, selectedBlockId, showToast],
+    [autoFace, commitBlocks, facing, manualVertical, manualWall, selectedBlockId, showToast, wakeLiquidsNear],
   );
 
   const handleReplaceBlock = useCallback(
@@ -750,8 +817,9 @@ export function BuilderWorkspace({
           `Detached ${detachedKeys.length} unsupported block${detachedKeys.length === 1 ? '' : 's'}.`,
         );
       }
+      wakeLiquidsNear(blocksRef.current, [blockKey, ...detachedKeys]);
     },
-    [autoFace, commitBlocks, facing, manualVertical, manualWall, selectedBlockId, showToast],
+    [autoFace, commitBlocks, facing, manualVertical, manualWall, selectedBlockId, showToast, wakeLiquidsNear],
   );
 
   const handleRotateBlock = useCallback(
@@ -809,6 +877,7 @@ export function BuilderWorkspace({
         return;
       }
 
+      wakeLiquidsNear(blocksRef.current, [key, ...detachedKeys]);
       const spec = parseBlockSpec(validRotated);
       if (isAxisRotatableId(validRotated)) {
         showToast(`Rotated axis: ${spec.axis.toUpperCase()}`);
@@ -822,13 +891,15 @@ export function BuilderWorkspace({
         showToast(`Rotated mount: ${spec.wall.toUpperCase()}`);
       } else if (spec.vertical !== 'none') {
         showToast(`Rotated direction: ${spec.vertical.toUpperCase()}`);
+      } else if (isSlabBlockId(validRotated)) {
+        showToast(`Rotated slab: ${spec.half === 'top' ? 'TOP' : 'BOTTOM'}`);
       } else if (spec.half === 'top') {
         showToast(`Rotated: ${spec.facing.toUpperCase()} (Upside-down)`);
       } else {
         showToast(`Rotated facing: ${spec.facing.toUpperCase()}`);
       }
     },
-    [commitBlocks, showToast],
+    [commitBlocks, showToast, wakeLiquidsNear],
   );
 
   const handleRotateClipboard = useCallback(() => {
@@ -956,8 +1027,9 @@ export function BuilderWorkspace({
       } else {
         setSelectedKeys((prev) => prev.filter((k) => k !== key));
       }
+      wakeLiquidsNear(blocksRef.current, [key, ...detachedKeys]);
     },
-    [commitBlocks, showToast],
+    [commitBlocks, showToast, wakeLiquidsNear],
   );
 
   const handleToggleSelect = useCallback((key: string) => {
@@ -1279,9 +1351,13 @@ export function BuilderWorkspace({
         }
         return next;
       });
+      wakeLiquidsNear(
+        blocksRef.current,
+        clipboard.map((item) => makeBlockKey(ax + item.x, ay + item.y, az + item.z)),
+      );
       showToast(`Pasted ${placed} blocks at (${ax}, ${ay}, ${az}).`);
     },
-    [clipboard, commitBlocks, showToast],
+    [clipboard, commitBlocks, showToast, wakeLiquidsNear],
   );
 
   const movePreview = useMemo<BlockEntry[]>(() => {
@@ -1440,6 +1516,10 @@ export function BuilderWorkspace({
       setSelectedKeys(newKeys);
       setMoveRotation(0);
       if (movedCount > 0) {
+        wakeLiquidsNear(blocksRef.current, [
+          ...sourceMap.keys(),
+          ...resolved.filter((r) => r.canPlace).map((r) => r.targetKey),
+        ]);
         showToast(
           keptCount > 0
             ? `Moved ${movedCount} block${movedCount > 1 ? 's' : ''} (${keptCount} kept inside bounds).`
@@ -1449,7 +1529,7 @@ export function BuilderWorkspace({
         showToast('Not enough space to move blocks there.', 'warning');
       }
     },
-    [commitBlocks, moveRotation, selectedKeys, showToast],
+    [commitBlocks, moveRotation, selectedKeys, showToast, wakeLiquidsNear],
   );
 
   const handleDuplicate = useCallback(() => {
@@ -1494,6 +1574,7 @@ export function BuilderWorkspace({
   const handleUndo = useCallback(() => {
     const prevH = historyRef.current;
     if (prevH.length === 0) return;
+    resetLiquidSimulation();
     const previous = prevH[prevH.length - 1];
     const current = blocksRef.current;
     const nextHistory = prevH.slice(0, -1);
@@ -1506,11 +1587,12 @@ export function BuilderWorkspace({
     setFuture(nextFuture);
     setSelectedKeys((prev) => prev.filter((k) => k in previous));
     setSaveState('dirty');
-  }, []);
+  }, [resetLiquidSimulation]);
 
   const handleRedo = useCallback(() => {
     const prevF = futureRef.current;
     if (prevF.length === 0) return;
+    resetLiquidSimulation();
     const restored = prevF[0];
     const current = blocksRef.current;
     const nextHistory = [...historyRef.current.slice(-(MAX_HISTORY - 1)), current];
@@ -1523,10 +1605,11 @@ export function BuilderWorkspace({
     setFuture(nextFuture);
     setSelectedKeys((prev) => prev.filter((k) => k in restored));
     setSaveState('dirty');
-  }, []);
+  }, [resetLiquidSimulation]);
 
   const handleClear = useCallback(() => {
     if (Object.keys(blocks).length === 0) return;
+    resetLiquidSimulation();
     commitBlocks(() => ({}));
     setSelectedKeys([]);
     setMoveRotation(0);
@@ -1537,7 +1620,7 @@ export function BuilderWorkspace({
     setImportedFloorMode(false);
     setLockedFloorKeys([]);
     showToast('Grid cleared (Undo available).');
-  }, [blocks, commitBlocks, showToast]);
+  }, [blocks, commitBlocks, resetLiquidSimulation, showToast]);
 
   const handleSave = useCallback(() => {
     setSaveState('saving');
@@ -1664,6 +1747,7 @@ export function BuilderWorkspace({
 
   const handleCreateNew = (customTitle?: string) => {
     const cleanTitle = customTitle?.trim() || 'Untitled Build';
+    resetLiquidSimulation();
     resetImportedFloor();
     setProjectId(generateProjectId());
     setIsPersisted(false);
@@ -1683,6 +1767,7 @@ export function BuilderWorkspace({
   };
 
   const handleCreateFromTemplate = (template: StructureTemplate) => {
+    resetLiquidSimulation();
     resetImportedFloor();
     setProjectId(generateProjectId());
     setIsPersisted(false);
@@ -1702,6 +1787,7 @@ export function BuilderWorkspace({
   };
 
   const handleImportStructure = (imported: ImportedStructure) => {
+    resetLiquidSimulation();
     if (imported.format === 'mcstructure') {
       const floorKeys = new Set<string>();
       for (const k in imported.blocks) {
@@ -1742,6 +1828,7 @@ export function BuilderWorkspace({
   };
 
   const handleLoadProject = (proj: BuilderProject) => {
+    resetLiquidSimulation();
     resetImportedFloor();
     setProjectId(proj.id);
     setIsPersisted(true);
