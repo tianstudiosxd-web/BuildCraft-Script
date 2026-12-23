@@ -1,3 +1,8 @@
+import {
+  compileBlockForBedrock,
+  isChestBlockIdCanonical,
+  isContainerChestBlockIdCanonical,
+} from './bedrockBlockCompiler';
 import { toBedrockBlockId } from './bedrockIds';
 import type { ItemEnchantment } from './enchantments';
 import {
@@ -30,22 +35,11 @@ function getBaseBlockId(blockId: string): string {
 }
 
 function isChestBlock(blockId: string): boolean {
-  const baseId = getBaseBlockId(blockId);
-  return (
-    baseId === 'minecraft:chest' ||
-    baseId === 'minecraft:trapped_chest' ||
-    baseId.endsWith('copper_chest') ||
-    baseId === 'minecraft:ender_chest'
-  );
+  return isChestBlockIdCanonical(getBaseBlockId(blockId));
 }
 
 function isContainerChestBlock(blockId: string): boolean {
-  const baseId = getBaseBlockId(blockId);
-  return (
-    baseId === 'minecraft:chest' ||
-    baseId === 'minecraft:trapped_chest' ||
-    baseId.endsWith('copper_chest')
-  );
+  return isContainerChestBlockIdCanonical(getBaseBlockId(blockId));
 }
 
 function toFullBedrockItemId(rawId: string): string {
@@ -71,6 +65,15 @@ export function entriesFromMap(blocks: Record<string, string>): BlockEntry[] {
   });
 }
 
+interface CompiledEntry {
+  x: number;
+  y: number;
+  z: number;
+  blockId: string;
+  phase: 0 | 1 | 2;
+  noFill: boolean;
+}
+
 interface BoxFillOp {
   type: 'fill';
   blockId: string;
@@ -88,18 +91,60 @@ interface SingleSetOp {
   x: number;
   y: number;
   z: number;
+  phase: 0 | 1 | 2;
 }
 
 type BuildOp = BoxFillOp | SingleSetOp;
 
-function compressBlocks(entries: BlockEntry[]): BuildOp[] {
-  const remaining = new Map<string, BlockEntry>();
+// Bedrock dimension.fillBlocks hard limit per BlockVolume call is 32,768 blocks.
+const MAX_FILL_VOLUME = 32768;
+
+function splitFillBox(op: BoxFillOp): BoxFillOp[] {
+  const sx = op.x2 - op.x1 + 1;
+  const sy = op.y2 - op.y1 + 1;
+  const sz = op.z2 - op.z1 + 1;
+  if (sx * sy * sz <= MAX_FILL_VOLUME) return [op];
+
+  const out: BoxFillOp[] = [];
+  const stack: BoxFillOp[] = [op];
+  while (stack.length > 0) {
+    const cur = stack.pop()!;
+    const cx = cur.x2 - cur.x1 + 1;
+    const cy = cur.y2 - cur.y1 + 1;
+    const cz = cur.z2 - cur.z1 + 1;
+    if (cx * cy * cz <= MAX_FILL_VOLUME) {
+      out.push(cur);
+      continue;
+    }
+    if (cy >= cx && cy >= cz && cy > 1) {
+      const mid = cur.y1 + Math.floor((cur.y2 - cur.y1) / 2);
+      stack.push({ ...cur, y1: mid + 1 });
+      stack.push({ ...cur, y2: mid });
+    } else if (cz >= cx && cz > 1) {
+      const mid = cur.z1 + Math.floor((cur.z2 - cur.z1) / 2);
+      stack.push({ ...cur, z1: mid + 1 });
+      stack.push({ ...cur, z2: mid });
+    } else if (cx > 1) {
+      const mid = cur.x1 + Math.floor((cur.x2 - cur.x1) / 2);
+      stack.push({ ...cur, x1: mid + 1 });
+      stack.push({ ...cur, x2: mid });
+    } else {
+      out.push(cur);
+    }
+  }
+  return out;
+}
+
+function compressBlocks(entries: CompiledEntry[]): BuildOp[] {
+  const remaining = new Map<string, CompiledEntry>();
   for (const e of entries) {
     remaining.set(makeBlockKey(e.x, e.y, e.z), e);
   }
 
+  // Strictly order by placement phase (0 solid -> 1 floor/multi-block -> 2 wall/ceiling attachments),
+  // then bottom-to-top (y, z, x) so every supporting block exists before dependent blocks place.
   const sorted = [...entries].sort(
-    (a, b) => a.y - b.y || a.z - b.z || a.x - b.x,
+    (a, b) => a.phase - b.phase || a.y - b.y || a.z - b.z || a.x - b.x,
   );
   const ops: BuildOp[] = [];
 
@@ -107,31 +152,34 @@ function compressBlocks(entries: BlockEntry[]): BuildOp[] {
     const startKey = makeBlockKey(start.x, start.y, start.z);
     if (!remaining.has(startKey)) continue;
 
-    const { blockId } = start;
-    // Do not merge blocks with orientation/wall states, 2-block-tall doors, 2-block beds, or chests
+    const { blockId, phase, noFill } = start;
+    // Only merge simple, stateless Phase-0 structural blocks into BlockVolume fills.
     if (
+      phase !== 0 ||
+      noFill ||
       blockId.includes('[') ||
-      blockId.endsWith('_door') ||
-      blockId.endsWith('bed') ||
       isChestBlock(blockId)
     ) {
       remaining.delete(startKey);
-      ops.push({ type: 'set', blockId, x: start.x, y: start.y, z: start.z });
+      ops.push({ type: 'set', blockId, x: start.x, y: start.y, z: start.z, phase });
       continue;
     }
+
+    const canMerge = (cell: CompiledEntry | undefined): boolean =>
+      Boolean(cell && cell.blockId === blockId && cell.phase === 0 && !cell.noFill);
 
     let x2 = start.x;
     let y2 = start.y;
     let z2 = start.z;
 
-    while (remaining.get(makeBlockKey(x2 + 1, start.y, start.z))?.blockId === blockId) {
+    while (canMerge(remaining.get(makeBlockKey(x2 + 1, start.y, start.z)))) {
       x2++;
     }
 
     outerZ: while (true) {
       const nextZ = z2 + 1;
       for (let x = start.x; x <= x2; x++) {
-        if (remaining.get(makeBlockKey(x, start.y, nextZ))?.blockId !== blockId) {
+        if (!canMerge(remaining.get(makeBlockKey(x, start.y, nextZ)))) {
           break outerZ;
         }
       }
@@ -142,7 +190,7 @@ function compressBlocks(entries: BlockEntry[]): BuildOp[] {
       const nextY = y2 + 1;
       for (let z = start.z; z <= z2; z++) {
         for (let x = start.x; x <= x2; x++) {
-          if (remaining.get(makeBlockKey(x, nextY, z))?.blockId !== blockId) {
+          if (!canMerge(remaining.get(makeBlockKey(x, nextY, z)))) {
             break outerY;
           }
         }
@@ -159,9 +207,9 @@ function compressBlocks(entries: BlockEntry[]): BuildOp[] {
     }
 
     if (start.x === x2 && start.y === y2 && start.z === z2) {
-      ops.push({ type: 'set', blockId, x: start.x, y: start.y, z: start.z });
+      ops.push({ type: 'set', blockId, x: start.x, y: start.y, z: start.z, phase: 0 });
     } else {
-      ops.push({
+      const boxes = splitFillBox({
         type: 'fill',
         blockId,
         x1: start.x,
@@ -171,8 +219,16 @@ function compressBlocks(entries: BlockEntry[]): BuildOp[] {
         y2,
         z2,
       });
+      for (const box of boxes) ops.push(box);
     }
   }
+
+  // Final guarantee: all Phase 0 ops first, then Phase 1, then Phase 2.
+  ops.sort((a, b) => {
+    const pa = a.type === 'fill' ? 0 : a.phase;
+    const pb = b.type === 'fill' ? 0 : b.phase;
+    return pa - pb;
+  });
 
   return ops;
 }
@@ -202,9 +258,9 @@ export function generateBedrockScript(options: {
   const { title, commandName, blocks, chestInventories, medievalLootChests, mode } = options;
   const safeCmd = sanitizeCommandName(commandName);
   const fnName = sanitizeFunctionName(title);
-  const entries = entriesFromMap(blocks);
+  const rawEntries = entriesFromMap(blocks);
 
-  if (entries.length === 0) {
+  if (rawEntries.length === 0) {
     return `import { system } from "@minecraft/server";
 
 export function ${fnName}(dimension, origin) {
@@ -233,34 +289,40 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
-
-  const uniqueBlocks = new Set<string>();
-  let needsHelper = false;
-  for (const e of entries) {
+  for (const e of rawEntries) {
     minX = Math.min(minX, e.x);
     minY = Math.min(minY, e.y);
     minZ = Math.min(minZ, e.z);
-    uniqueBlocks.add(e.blockId);
+  }
+
+  const uniqueBlocks = new Set<string>();
+  let needsHelper = false;
+  const compiledEntries: CompiledEntry[] = [];
+  const blockEntryMap = new Map<string, BlockEntry>();
+
+  for (const e of rawEntries) {
+    blockEntryMap.set(makeBlockKey(e.x, e.y, e.z), e);
+    const compiled = compileBlockForBedrock(e.blockId, e.x, e.y, e.z, blocks);
+    const spec = compiled.scriptSpec;
+    uniqueBlocks.add(spec);
     if (
-      e.blockId.includes('[') ||
-      e.blockId.endsWith('_door') ||
-      e.blockId.endsWith('bed') ||
-      isChestBlock(e.blockId)
+      spec.includes('[') ||
+      spec.endsWith('_door') ||
+      spec.endsWith('_bed') ||
+      spec === 'minecraft:bed' ||
+      isChestBlock(spec) ||
+      compiled.pottedPlantId !== undefined
     ) {
       needsHelper = true;
     }
-  }
-
-  const normalized = entries.map((e) => ({
-    x: e.x - minX,
-    y: e.y - minY,
-    z: e.z - minZ,
-    blockId: e.blockId,
-  }));
-
-  const blockEntryMap = new Map<string, BlockEntry>();
-  for (const e of entries) {
-    blockEntryMap.set(makeBlockKey(e.x, e.y, e.z), e);
+    compiledEntries.push({
+      x: e.x - minX,
+      y: e.y - minY,
+      z: e.z - minZ,
+      blockId: spec,
+      phase: compiled.phase,
+      noFill: compiled.noFill,
+    });
   }
 
   const medievalSet = new Set<string>(medievalLootChests ?? []);
@@ -339,10 +401,10 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   const hasMedievalLoot = medievalChestEntries.length > 0;
   const usesFill = mode === 'compact';
   const ops: BuildOp[] = usesFill
-    ? compressBlocks(normalized)
-    : normalized
-        .sort((a, b) => a.y - b.y || a.z - b.z || a.x - b.x)
-        .map((e) => ({ type: 'set', blockId: e.blockId, x: e.x, y: e.y, z: e.z }));
+    ? compressBlocks(compiledEntries)
+    : compiledEntries
+        .sort((a, b) => a.phase - b.phase || a.y - b.y || a.z - b.z || a.x - b.x)
+        .map((e) => ({ type: 'set', blockId: e.blockId, x: e.x, y: e.y, z: e.z, phase: e.phase }));
 
   const hasFillOp = ops.some((op) => op.type === 'fill');
   const importParts = ['system'];
@@ -370,7 +432,19 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     .join('\n');
 
   const setHelper = needsHelper
-    ? `function placeBlock(dimension, location, spec) {
+    ? `function resolvePermSafe(baseId, primaryStates, fallbackStates) {
+  try {
+    return BlockPermutation.resolve(baseId, primaryStates);
+  } catch {}
+  if (fallbackStates) {
+    try {
+      return BlockPermutation.resolve(baseId, fallbackStates);
+    } catch {}
+  }
+  return null;
+}
+
+function placeBlock(dimension, location, spec) {
   const bracket = spec.indexOf("[");
   const baseId = bracket === -1 ? spec : spec.slice(0, bracket);
   const facingMatch = spec.match(/facing=(north|east|south|west|up|down)/);
@@ -379,17 +453,39 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   const axisMatch = spec.match(/axis=(x|y|z)/);
   const openMatch = spec.match(/open=(true|false)/);
   const doubleMatch = spec.match(/double=(true|false)/);
+  const hingeMatch = spec.match(/hinge=(left|right)/);
+  const inWallMatch = spec.match(/in_wall=(true|false)/);
+  const hangingMatch = spec.match(/hanging=(true|false)/);
+  const attachedMatch = spec.match(/attached=(true|false)/);
+  const vineBitsMatch = spec.match(/vine_bits=(\\d+)/);
+  const railDirMatch = spec.match(/rail_direction=(\\d+)/);
+  const litMatch = spec.match(/lit=(true|false)/);
+  const extMatch = spec.match(/extinguished=(true|false)/);
+  const doublePlantMatch = spec.match(/double_plant=(true|false)/);
+  const ageMatch = spec.match(/age=(\\d+)/);
+  const attachMatch = spec.match(/attachment=(standing|hanging|side)/);
+
   const facing = facingMatch ? facingMatch[1] : "north";
   const wall = wallMatch ? wallMatch[1] : "floor";
   const half = halfMatch ? halfMatch[1] : "bottom";
   const axis = axisMatch ? axisMatch[1] : null;
   const open = openMatch ? openMatch[1] === "true" : false;
   const isDouble = doubleMatch ? doubleMatch[1] === "true" : false;
+  const hingeRight = hingeMatch ? hingeMatch[1] === "right" : false;
+  const inWall = inWallMatch ? inWallMatch[1] === "true" : false;
+  const hanging = hangingMatch ? hangingMatch[1] === "true" : false;
+  const attached = attachedMatch ? attachedMatch[1] === "true" : false;
+  const lit = litMatch ? litMatch[1] === "true" : true;
+  const extinguished = extMatch ? extMatch[1] === "true" : false;
 
   const dirMap = { north: 3, south: 2, west: 1, east: 0 };
   const doorDirMap = { east: 0, south: 1, west: 2, north: 3 };
+  const hookDirMap = { south: 0, west: 1, north: 2, east: 3 };
+  const cocoaDirMap = { north: 0, west: 1, south: 2, east: 3 };
   const torchDirMap = { floor: "top", east: "west", west: "east", south: "north", north: "south" };
-  const buttonFaceMap = { floor: 1, ceiling: 0, south: 2, north: 3, east: 4, west: 5 };
+  const buttonFaceMap = { floor: 1, ceiling: 0, north: 2, south: 3, west: 4, east: 5 };
+  const ladderFaceMap = { north: 2, south: 3, west: 4, east: 5 };
+  const groundSignDirMap = { south: 0, west: 4, north: 8, east: 12 };
   const sixFaceMap = { down: 0, up: 1, north: 2, south: 3, west: 4, east: 5 };
 
   const block = dimension.getBlock(location);
@@ -397,11 +493,21 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
 
   try {
     if (baseId.endsWith("_door")) {
-      const upper = dimension.getBlock({ x: location.x, y: location.y + 1, z: location.z });
-      block.setPermutation(BlockPermutation.resolve(baseId, { direction: doorDirMap[facing] ?? 3, upper_block_bit: false, open_bit: open }));
-      if (upper) {
-        upper.setPermutation(BlockPermutation.resolve(baseId, { direction: doorDirMap[facing] ?? 3, upper_block_bit: true, open_bit: open }));
-      }
+      const dir = doorDirMap[facing] ?? 3;
+      const lower = resolvePermSafe(
+        baseId,
+        { direction: dir, upper_block_bit: false, open_bit: open, door_hinge_bit: hingeRight },
+        { direction: dir, upper_block_bit: false, open_bit: open }
+      );
+      const upper = resolvePermSafe(
+        baseId,
+        { direction: dir, upper_block_bit: true, open_bit: open, door_hinge_bit: hingeRight },
+        { direction: dir, upper_block_bit: true, open_bit: open }
+      );
+      const topBlock = dimension.getBlock({ x: location.x, y: location.y + 1, z: location.z });
+      if (lower) block.setPermutation(lower);
+      else dimension.setBlockType(location, baseId);
+      if (topBlock && upper) topBlock.setPermutation(upper);
       return;
     }
 
@@ -413,37 +519,111 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         east: { dx: 1, dz: 0, dir: 3 },
       };
       const cfg = bedDirMap[facing] ?? bedDirMap.north;
-      const head = dimension.getBlock({ x: location.x + cfg.dx, y: location.y, z: location.z + cfg.dz });
-      block.setPermutation(BlockPermutation.resolve(baseId, { direction: cfg.dir, head_piece_bit: false }));
-      if (head) {
-        head.setPermutation(BlockPermutation.resolve(baseId, { direction: cfg.dir, head_piece_bit: true }));
+      const foot = resolvePermSafe(
+        "minecraft:bed",
+        { direction: cfg.dir, head_piece_bit: false, occupied_bit: false },
+        { direction: cfg.dir, head_piece_bit: false }
+      );
+      const head = resolvePermSafe(
+        "minecraft:bed",
+        { direction: cfg.dir, head_piece_bit: true, occupied_bit: false },
+        { direction: cfg.dir, head_piece_bit: true }
+      );
+      const headBlock = dimension.getBlock({ x: location.x + cfg.dx, y: location.y, z: location.z + cfg.dz });
+      if (foot) block.setPermutation(foot);
+      if (headBlock && head) headBlock.setPermutation(head);
+      return;
+    }
+
+    if (doublePlantMatch && doublePlantMatch[1] === "true") {
+      const lower = resolvePermSafe(baseId, { upper_block_bit: false }, null);
+      const upper = resolvePermSafe(baseId, { upper_block_bit: true }, null);
+      const topBlock = dimension.getBlock({ x: location.x, y: location.y + 1, z: location.z });
+      if (lower) block.setPermutation(lower);
+      else dimension.setBlockType(location, baseId);
+      if (topBlock && upper && topBlock.typeId === "minecraft:air") {
+        topBlock.setPermutation(upper);
       }
       return;
     }
 
     if (baseId === "minecraft:torch" || baseId.endsWith("_torch")) {
       const torchDir = torchDirMap[wall] ?? "top";
-      block.setPermutation(BlockPermutation.resolve(baseId, { torch_facing_direction: torchDir }));
+      const perm = resolvePermSafe(baseId, { torch_facing_direction: torchDir }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:ladder") {
+      const mountDir = wall !== "floor" && wall !== "ceiling" ? wall : facing;
+      const perm = resolvePermSafe(baseId, { facing_direction: ladderFaceMap[mountDir] ?? 2 }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
     if (baseId === "minecraft:vine") {
       const vineDirBits = { north: 1, east: 2, south: 4, west: 8 };
-      const bits = vineDirBits[wall] ?? vineDirBits[facing] ?? 4;
-      block.setPermutation(BlockPermutation.resolve(baseId, { vine_direction_bits: bits }));
+      const bits = vineBitsMatch ? Number(vineBitsMatch[1]) : (vineDirBits[wall] ?? vineDirBits[facing] ?? 4);
+      const perm = resolvePermSafe(baseId, { vine_direction_bits: bits }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId.endsWith("_wall_sign") || baseId === "minecraft:wall_banner" || baseId.endsWith("_wall_hanging_sign")) {
+      const mountDir = wall !== "floor" && wall !== "ceiling" ? wall : facing;
+      const perm = resolvePermSafe(baseId, { facing_direction: ladderFaceMap[mountDir] ?? 2 }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId.endsWith("_standing_sign") || baseId === "minecraft:standing_banner") {
+      const perm = resolvePermSafe(baseId, { ground_sign_direction: groundSignDirMap[facing] ?? 8 }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId.endsWith("_hanging_sign")) {
+      const perm = resolvePermSafe(
+        baseId,
+        { facing_direction: ladderFaceMap[facing] ?? 2, hanging },
+        { facing_direction: ladderFaceMap[facing] ?? 2 }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:lantern" || baseId === "minecraft:soul_lantern" || baseId.includes("copper_lantern")) {
+      const perm = resolvePermSafe(baseId, { hanging }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
     if (baseId.endsWith("_button")) {
-      block.setPermutation(BlockPermutation.resolve(baseId, { facing_direction: buttonFaceMap[wall] ?? 1 }));
+      const face = buttonFaceMap[wall] ?? 1;
+      const perm = resolvePermSafe(
+        baseId,
+        { facing_direction: face, button_pressed_bit: false },
+        { facing_direction: face }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
     if (baseId.endsWith("_stairs")) {
-      block.setPermutation(BlockPermutation.resolve(baseId, {
+      const perm = resolvePermSafe(baseId, {
         weirdo_direction: dirMap[facing] ?? 3,
         upside_down_bit: half === "top",
-      }));
+      }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
@@ -452,21 +632,36 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         const doubleId = baseId.endsWith("_cut_copper_slab")
           ? baseId.replace(/_cut_copper_slab$/, "_double_cut_copper_slab")
           : baseId.replace(/_slab$/, "_double_slab");
-        block.setPermutation(BlockPermutation.resolve(doubleId, {}));
+        dimension.setBlockType(location, doubleId);
         return;
       }
-      block.setPermutation(BlockPermutation.resolve(baseId, {
+      const perm = resolvePermSafe(baseId, {
         "minecraft:vertical_half": half === "top" ? "top" : "bottom",
-      }));
+      }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
-    if (baseId.endsWith("_trapdoor")) {
-      block.setPermutation(BlockPermutation.resolve(baseId, {
+    if (baseId.endsWith("_trapdoor") || baseId === "minecraft:trapdoor") {
+      const perm = resolvePermSafe(baseId, {
         direction: dirMap[facing] ?? 3,
         upside_down_bit: half === "top",
         open_bit: open,
-      }));
+      }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId.endsWith("_fence_gate") || baseId === "minecraft:fence_gate") {
+      const perm = resolvePermSafe(
+        baseId,
+        { "minecraft:cardinal_direction": facing, open_bit: open, in_wall_bit: inWall },
+        { "minecraft:cardinal_direction": facing, open_bit: open }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
@@ -480,7 +675,14 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         east: "east",
         west: "west",
       };
-      block.setPermutation(BlockPermutation.resolve(baseId, { lever_direction: leverMap[wall] ?? "up_north_south" }));
+      const ldir = leverMap[wall] ?? "up_north_south";
+      const perm = resolvePermSafe(
+        baseId,
+        { lever_direction: ldir, open_bit: open },
+        { lever_direction: ldir }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
@@ -490,18 +692,25 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       baseId === "minecraft:dispenser" ||
       baseId === "minecraft:dropper" ||
       baseId === "minecraft:barrel" ||
+      baseId === "minecraft:crafter" ||
+      baseId === "minecraft:shulker_box" ||
+      baseId.endsWith("_shulker_box") ||
       baseId === "minecraft:command_block" ||
       baseId === "minecraft:repeating_command_block" ||
       baseId === "minecraft:chain_command_block" ||
       baseId === "minecraft:jigsaw"
     ) {
-      block.setPermutation(BlockPermutation.resolve(baseId, { facing_direction: sixFaceMap[facing] ?? 1 }));
+      const perm = resolvePermSafe(baseId, { facing_direction: sixFaceMap[facing] ?? 1 }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
     if (baseId === "minecraft:hopper") {
       const hopperDir = facingMatch ? (sixFaceMap[facing] ?? 0) : 0;
-      block.setPermutation(BlockPermutation.resolve(baseId, { facing_direction: hopperDir }));
+      const perm = resolvePermSafe(baseId, { facing_direction: hopperDir }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
@@ -511,14 +720,22 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       baseId.includes("amethyst_bud") ||
       baseId === "minecraft:amethyst_cluster"
     ) {
-      block.setPermutation(BlockPermutation.resolve(baseId, { facing_direction: buttonFaceMap[wall] ?? 1 }));
+      const perm = resolvePermSafe(baseId, { facing_direction: buttonFaceMap[wall] ?? 1 }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
     if (baseId === "minecraft:tripwire_hook") {
-      const hookDirMap = { south: 0, west: 1, north: 2, east: 3 };
       const hookDirKey = wall === "floor" || wall === "ceiling" ? facing : wall;
-      block.setPermutation(BlockPermutation.resolve(baseId, { direction: hookDirMap[hookDirKey] ?? 2 }));
+      const dir = hookDirMap[hookDirKey] ?? 2;
+      const perm = resolvePermSafe(
+        baseId,
+        { direction: dir, attached_bit: attached, powered_bit: false },
+        { direction: dir }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
@@ -527,8 +744,23 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       return;
     }
 
-    if (baseId === "minecraft:cocoa" || baseId === "minecraft:end_portal_frame") {
-      block.setPermutation(BlockPermutation.resolve(baseId, { direction: dirMap[facing] ?? 3 }));
+    if (baseId === "minecraft:cocoa") {
+      const dir = cocoaDirMap[facing] ?? 0;
+      const age = ageMatch ? Number(ageMatch[1]) : 2;
+      const perm = resolvePermSafe(baseId, { direction: dir, age }, { direction: dir });
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:end_portal_frame") {
+      const perm = resolvePermSafe(
+        baseId,
+        { "minecraft:cardinal_direction": facing, end_portal_eye_bit: false },
+        { "minecraft:cardinal_direction": facing }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
@@ -538,22 +770,62 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
       baseId === "minecraft:detector_rail" ||
       baseId === "minecraft:activator_rail"
     ) {
-      const railDir = facing === "east" || facing === "west" ? 1 : 0;
-      block.setPermutation(BlockPermutation.resolve(baseId, { rail_direction: railDir }));
+      const railDir = railDirMatch ? Number(railDirMatch[1]) : (facing === "east" || facing === "west" ? 1 : 0);
+      const perm = resolvePermSafe(baseId, { rail_direction: railDir }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
     if (baseId === "minecraft:observer") {
-      block.setPermutation(BlockPermutation.resolve(baseId, { "minecraft:facing_direction": facing }));
+      const perm = resolvePermSafe(baseId, { "minecraft:facing_direction": facing }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:campfire" || baseId === "minecraft:soul_campfire") {
+      const perm = resolvePermSafe(
+        baseId,
+        { "minecraft:cardinal_direction": facing, extinguished },
+        { "minecraft:cardinal_direction": facing }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:candle" || (baseId.endsWith("_candle") && !baseId.endsWith("candle_cake"))) {
+      const perm = resolvePermSafe(baseId, { lit, candles: 0 }, { lit });
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:bell" || baseId === "minecraft:grindstone") {
+      const attachment = attachMatch ? attachMatch[1] : (wall === "ceiling" ? "hanging" : wall === "floor" ? "standing" : "side");
+      const dir = hookDirMap[facing] ?? 2;
+      const perm = resolvePermSafe(baseId, { direction: dir, attachment }, { direction: dir });
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
     if (axis) {
-      block.setPermutation(BlockPermutation.resolve(baseId, { pillar_axis: axis }));
+      const perm = resolvePermSafe(baseId, { pillar_axis: axis }, null);
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
       return;
     }
 
-    block.setPermutation(BlockPermutation.resolve(baseId, { "minecraft:cardinal_direction": facing }));
+    if (bracket === -1) {
+      dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    const perm = resolvePermSafe(baseId, { "minecraft:cardinal_direction": facing }, null);
+    if (perm) block.setPermutation(perm);
+    else dimension.setBlockType(location, baseId);
   } catch {
     dimension.setBlockType(location, baseId);
   }
@@ -575,7 +847,17 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
         { x: origin.x + x1, y: origin.y + y1, z: origin.z + z1 },
         { x: origin.x + x2, y: origin.y + y2, z: origin.z + z2 }
       );
-      dimension.fillBlocks(volume, blockType);
+      try {
+        dimension.fillBlocks(volume, blockType, { ignoreChunkBoundErrors: true });
+      } catch {
+        for (let y = y1; y <= y2; y++) {
+          for (let z = z1; z <= z2; z++) {
+            for (let x = x1; x <= x2; x++) {
+              dimension.setBlockType({ x: origin.x + x, y: origin.y + y, z: origin.z + z }, blockType);
+            }
+          }
+        }
+      }
     } else {
       const [, x, y, z] = entry;
       ${placeCall}
@@ -634,7 +916,7 @@ function fillChest(dimension, origin, rx, ry, rz, items, attempt = 0) {
     if (slot > maxSlot) maxSlot = slot;
   }
   if (!container || container.size <= maxSlot) {
-    if (attempt < 5) {
+    if (attempt < 10) {
       system.runTimeout(() => fillChest(dimension, origin, rx, ry, rz, items, attempt + 1), 1);
     }
     return;
@@ -716,7 +998,7 @@ function fillMedievalChest(dimension, origin, rx, ry, rz, attempt = 0) {
   const block = dimension.getBlock(location);
   const container = block?.getComponent("inventory")?.container;
   if (!container || container.size < 27) {
-    if (attempt < 5) {
+    if (attempt < 10) {
       system.runTimeout(() => fillMedievalChest(dimension, origin, rx, ry, rz, attempt + 1), 1);
     }
     return;

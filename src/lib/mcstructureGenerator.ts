@@ -1,18 +1,16 @@
-import { getPlantBlockIdFromPotted, toBedrockBlockId } from './bedrockIds';
-import { entriesFromMap, sanitizeFileName } from './scriptGenerator';
+import {
+  BEDROCK_BLOCK_VERSION,
+  BEDROCK_ENCHANT_NUMERIC_ID,
+  compileBlockForBedrock,
+  getDoubleChestPairOffsets,
+  isContainerChestBlockIdCanonical,
+  type CompiledPaletteEntry,
+  type NbtStateValue,
+} from './bedrockBlockCompiler';
+import { toBedrockBlockId } from './bedrockIds';
+import { entriesFromMap, sanitizeFileName, type ScriptChestItem } from './scriptGenerator';
 
 export type ExportFormat = 'js' | 'mcstructure';
-
-type NbtStateValue =
-  | { type: 'byte'; value: number }
-  | { type: 'int'; value: number }
-  | { type: 'string'; value: string };
-
-interface PaletteEntry {
-  name: string;
-  states: Record<string, NbtStateValue>;
-  version: number;
-}
 
 export interface McStructureStats {
   sizeX: number;
@@ -22,387 +20,34 @@ export interface McStructureStats {
   paletteCount: number;
 }
 
-// Bedrock 1.21+ block state schema version (auto-upgraded seamlessly by modern Bedrock clients).
-const BEDROCK_BLOCK_VERSION = 18100737;
-
 const TAG_END = 0;
 const TAG_BYTE = 1;
+const TAG_SHORT = 2;
 const TAG_INT = 3;
 const TAG_STRING = 8;
 const TAG_LIST = 9;
 const TAG_COMPOUND = 10;
 
-const DIR_MAP: Record<string, number> = { north: 3, south: 2, west: 1, east: 0 };
-const DOOR_DIR_MAP: Record<string, number> = { east: 0, south: 1, west: 2, north: 3 };
-const HOOK_DIR_MAP: Record<string, number> = { south: 0, west: 1, north: 2, east: 3 };
-const TORCH_DIR_MAP: Record<string, string> = {
-  floor: 'top',
-  east: 'west',
-  west: 'east',
-  south: 'north',
-  north: 'south',
-};
-const BUTTON_FACE_MAP: Record<string, number> = {
-  floor: 1,
-  ceiling: 0,
-  south: 2,
-  north: 3,
-  east: 4,
-  west: 5,
-};
-const SIX_FACE_MAP: Record<string, number> = {
-  down: 0,
-  up: 1,
-  north: 2,
-  south: 3,
-  west: 4,
-  east: 5,
-};
-const BED_DIR_MAP: Record<string, { dx: number; dz: number; dir: number }> = {
-  south: { dx: 0, dz: 1, dir: 0 },
-  west: { dx: -1, dz: 0, dir: 1 },
-  north: { dx: 0, dz: -1, dir: 2 },
-  east: { dx: 1, dz: 0, dir: 3 },
-};
-
-const nbtByte = (value: boolean | number): NbtStateValue => ({
-  type: 'byte',
-  value: typeof value === 'boolean' ? (value ? 1 : 0) : value,
-});
-const nbtInt = (value: number): NbtStateValue => ({ type: 'int', value });
-const nbtString = (value: string): NbtStateValue => ({ type: 'string', value });
-
-function parseSpecToBedrock(rawSpec: string): {
-  primary: PaletteEntry;
-  extra?: { dx: number; dy: number; dz: number; entry: PaletteEntry };
-} {
-  const bracketIdx = rawSpec.indexOf('[');
-  const rawBaseId = toBedrockBlockId(bracketIdx === -1 ? rawSpec : rawSpec.slice(0, bracketIdx));
-  const hasState = bracketIdx !== -1;
-
-  const facingMatch = rawSpec.match(/facing=(north|east|south|west|up|down)/);
-  const wallMatch = rawSpec.match(/wall=(floor|ceiling|north|east|south|west)/);
-  const halfMatch = rawSpec.match(/half=(bottom|top)/);
-  const axisMatch = rawSpec.match(/axis=(x|y|z)/);
-  const openMatch = rawSpec.match(/open=(true|false)/);
-  const doubleMatch = rawSpec.match(/double=(true|false)/);
-
-  const facing = facingMatch ? facingMatch[1] : 'north';
-  const wall = wallMatch ? wallMatch[1] : 'floor';
-  const half = halfMatch ? halfMatch[1] : 'bottom';
-  const axis = axisMatch ? axisMatch[1] : null;
-  const open = openMatch ? openMatch[1] === 'true' : false;
-  const isDouble = doubleMatch ? doubleMatch[1] === 'true' : false;
-
-  if (rawBaseId === 'minecraft:trip_wire') {
-    return {
-      primary: {
-        name: 'minecraft:trip_wire',
-        states: {},
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (getPlantBlockIdFromPotted(rawBaseId)) {
-    return {
-      primary: {
-        name: 'minecraft:flower_pot',
-        states: {},
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId.endsWith('_door')) {
-    const dir = DOOR_DIR_MAP[facing] ?? 3;
-    return {
-      primary: {
-        name: rawBaseId,
-        states: {
-          direction: nbtInt(dir),
-          upper_block_bit: nbtByte(false),
-          open_bit: nbtByte(open),
-        },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-      extra: {
-        dx: 0,
-        dy: 1,
-        dz: 0,
-        entry: {
-          name: rawBaseId,
-          states: {
-            direction: nbtInt(dir),
-            upper_block_bit: nbtByte(true),
-            open_bit: nbtByte(open),
-          },
-          version: BEDROCK_BLOCK_VERSION,
-        },
-      },
-    };
-  }
-
-  if (rawBaseId === 'minecraft:bed' || rawBaseId.endsWith('_bed')) {
-    const cfg = BED_DIR_MAP[facing] ?? BED_DIR_MAP.north;
-    return {
-      primary: {
-        name: rawBaseId,
-        states: {
-          direction: nbtInt(cfg.dir),
-          head_piece_bit: nbtByte(false),
-        },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-      extra: {
-        dx: cfg.dx,
-        dy: 0,
-        dz: cfg.dz,
-        entry: {
-          name: rawBaseId,
-          states: {
-            direction: nbtInt(cfg.dir),
-            head_piece_bit: nbtByte(true),
-          },
-          version: BEDROCK_BLOCK_VERSION,
-        },
-      },
-    };
-  }
-
-  if (!hasState) {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: {},
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId === 'minecraft:torch' || rawBaseId.endsWith('_torch')) {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { torch_facing_direction: nbtString(TORCH_DIR_MAP[wall] ?? 'top') },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId === 'minecraft:vine') {
-    const vineDirBits: Record<string, number> = {
-      north: 1,
-      east: 2,
-      south: 4,
-      west: 8,
-    };
-    const bits = vineDirBits[wall] ?? vineDirBits[facing] ?? 4;
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { vine_direction_bits: nbtInt(bits) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId.endsWith('_button')) {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { facing_direction: nbtInt(BUTTON_FACE_MAP[wall] ?? 1) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId.endsWith('_stairs')) {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: {
-          weirdo_direction: nbtInt(DIR_MAP[facing] ?? 3),
-          upside_down_bit: nbtByte(half === 'top'),
-        },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId.endsWith('_slab')) {
-    if (isDouble) {
-      const doubleId = rawBaseId.endsWith('_cut_copper_slab')
-        ? rawBaseId.replace(/_cut_copper_slab$/, '_double_cut_copper_slab')
-        : rawBaseId.replace(/_slab$/, '_double_slab');
-      return {
-        primary: {
-          name: doubleId,
-          states: {},
-          version: BEDROCK_BLOCK_VERSION,
-        },
-      };
-    }
-    return {
-      primary: {
-        name: rawBaseId,
-        states: {
-          'minecraft:vertical_half': nbtString(half === 'top' ? 'top' : 'bottom'),
-        },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId.endsWith('_trapdoor')) {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: {
-          direction: nbtInt(DIR_MAP[facing] ?? 3),
-          upside_down_bit: nbtByte(half === 'top'),
-          open_bit: nbtByte(open),
-        },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId === 'minecraft:lever') {
-    const isEW = facing === 'east' || facing === 'west';
-    const leverMap: Record<string, string> = {
-      floor: isEW ? 'up_east_west' : 'up_north_south',
-      ceiling: isEW ? 'down_east_west' : 'down_north_south',
-      north: 'north',
-      south: 'south',
-      east: 'east',
-      west: 'west',
-    };
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { lever_direction: nbtString(leverMap[wall] ?? 'up_north_south') },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (
-    rawBaseId === 'minecraft:piston' ||
-    rawBaseId === 'minecraft:sticky_piston' ||
-    rawBaseId === 'minecraft:dispenser' ||
-    rawBaseId === 'minecraft:dropper' ||
-    rawBaseId === 'minecraft:barrel' ||
-    rawBaseId === 'minecraft:command_block' ||
-    rawBaseId === 'minecraft:repeating_command_block' ||
-    rawBaseId === 'minecraft:chain_command_block' ||
-    rawBaseId === 'minecraft:jigsaw'
-  ) {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { facing_direction: nbtInt(SIX_FACE_MAP[facing] ?? 1) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId === 'minecraft:hopper') {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { facing_direction: nbtInt(facingMatch ? (SIX_FACE_MAP[facing] ?? 0) : 0) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (
-    rawBaseId === 'minecraft:lightning_rod' ||
-    rawBaseId === 'minecraft:end_rod' ||
-    rawBaseId.includes('amethyst_bud') ||
-    rawBaseId === 'minecraft:amethyst_cluster'
-  ) {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { facing_direction: nbtInt(BUTTON_FACE_MAP[wall] ?? 1) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId === 'minecraft:tripwire_hook') {
-    const hookDirKey = wall === 'floor' || wall === 'ceiling' ? facing : wall;
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { direction: nbtInt(HOOK_DIR_MAP[hookDirKey] ?? 2) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId === 'minecraft:cocoa' || rawBaseId === 'minecraft:end_portal_frame') {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { direction: nbtInt(DIR_MAP[facing] ?? 3) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (
-    rawBaseId === 'minecraft:rail' ||
-    rawBaseId === 'minecraft:golden_rail' ||
-    rawBaseId === 'minecraft:detector_rail' ||
-    rawBaseId === 'minecraft:activator_rail'
-  ) {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { rail_direction: nbtInt(facing === 'east' || facing === 'west' ? 1 : 0) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (rawBaseId === 'minecraft:observer') {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { 'minecraft:facing_direction': nbtString(facing) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  if (axis) {
-    return {
-      primary: {
-        name: rawBaseId,
-        states: { pillar_axis: nbtString(axis) },
-        version: BEDROCK_BLOCK_VERSION,
-      },
-    };
-  }
-
-  return {
-    primary: {
-      name: rawBaseId,
-      states: { 'minecraft:cardinal_direction': nbtString(facing) },
-      version: BEDROCK_BLOCK_VERSION,
-    },
-  };
+interface ChestNbtItem {
+  slot: number;
+  name: string;
+  count: number;
+  enchants: Array<{ id: number; lvl: number }>;
 }
 
-interface PotEntityEntry {
+interface StructureBlockEntity {
   flatIdx: number;
   x: number;
   y: number;
   z: number;
-  plantName: string;
+  kind: 'flower_pot' | 'bed' | 'banner' | 'chest';
+  plantName?: string;
+  bedColor?: number;
+  bannerBase?: number;
+  chestItems?: ChestNbtItem[];
+  pairX?: number;
+  pairZ?: number;
+  pairLead?: boolean;
 }
 
 interface BuiltStructure {
@@ -410,12 +55,58 @@ interface BuiltStructure {
   sizeY: number;
   sizeZ: number;
   layer0: number[];
-  palette: PaletteEntry[];
-  potEntities: PotEntityEntry[];
+  palette: CompiledPaletteEntry[];
+  blockEntities: StructureBlockEntity[];
   blockCount: number;
 }
 
-function buildStructureData(blocks: Record<string, string>): BuiltStructure {
+function toFullBedrockItemId(rawId: string): string {
+  const trimmed = rawId.trim();
+  if (!trimmed) return '';
+  const withNs = trimmed.startsWith('minecraft:') ? trimmed : `minecraft:${trimmed}`;
+  return toBedrockBlockId(withNs);
+}
+
+function buildChestNbtItems(
+  slots: (ScriptChestItem | null)[] | undefined,
+  startSlot: number,
+  endSlot: number,
+): ChestNbtItem[] {
+  if (!Array.isArray(slots) || slots.length === 0) return [];
+  const items: ChestNbtItem[] = [];
+  const limit = Math.min(slots.length, endSlot);
+  for (let i = startSlot; i < limit; i++) {
+    const slot = slots[i];
+    if (!slot || typeof slot.id !== 'string') continue;
+    const count = Math.floor(Number(slot.count));
+    if (!Number.isFinite(count) || count <= 0) continue;
+    const name = toFullBedrockItemId(slot.id);
+    if (!name || name === 'minecraft:') continue;
+    const enchants: Array<{ id: number; lvl: number }> = [];
+    if (Array.isArray(slot.enchantments)) {
+      for (const e of slot.enchantments) {
+        if (!e || typeof e.id !== 'string') continue;
+        const cleanId = e.id.replace(/^minecraft:/, '').trim();
+        const numId = BEDROCK_ENCHANT_NUMERIC_ID[cleanId];
+        const lvl = Math.floor(Number(e.level));
+        if (numId === undefined || !Number.isFinite(lvl) || lvl < 1) continue;
+        enchants.push({ id: numId, lvl: Math.max(1, Math.min(255, lvl)) });
+      }
+    }
+    items.push({
+      slot: i - startSlot,
+      name,
+      count: Math.max(1, Math.min(64, count)),
+      enchants,
+    });
+  }
+  return items;
+}
+
+function buildStructureData(
+  blocks: Record<string, string>,
+  chestInventories?: Record<string, (ScriptChestItem | null)[]>,
+): BuiltStructure {
   const entries = entriesFromMap(blocks);
   if (entries.length === 0) {
     return {
@@ -424,12 +115,26 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
       sizeZ: 1,
       layer0: [-1],
       palette: [],
-      potEntities: [],
+      blockEntities: [],
       blockCount: 0,
     };
   }
 
-  const placed: Array<{ x: number; y: number; z: number; entry: PaletteEntry; plantName?: string | null }> = [];
+  const placed: Array<{ x: number; y: number; z: number; entry: CompiledPaletteEntry }> = [];
+  const rawEntities: Array<{
+    x: number;
+    y: number;
+    z: number;
+    kind: 'flower_pot' | 'bed' | 'banner' | 'chest';
+    plantName?: string;
+    bedColor?: number;
+    bannerBase?: number;
+    chestItems?: ChestNbtItem[];
+    pairX?: number;
+    pairZ?: number;
+    pairLead?: boolean;
+  }> = [];
+
   let minX = Infinity;
   let minY = Infinity;
   let minZ = Infinity;
@@ -437,22 +142,37 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
   let maxY = -Infinity;
   let maxZ = -Infinity;
 
-  const track = (x: number, y: number, z: number, entry: PaletteEntry, plantName?: string | null) => {
+  const track = (x: number, y: number, z: number, entry: CompiledPaletteEntry) => {
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     if (z < minZ) minZ = z;
     if (x > maxX) maxX = x;
     if (y > maxY) maxY = y;
     if (z > maxZ) maxZ = z;
-    placed.push({ x, y, z, entry, plantName });
+    placed.push({ x, y, z, entry });
   };
 
   for (const b of entries) {
-    const { primary, extra } = parseSpecToBedrock(b.blockId);
-    const plantName = getPlantBlockIdFromPotted(b.blockId);
-    track(b.x, b.y, b.z, primary, plantName);
-    if (extra) {
-      track(b.x + extra.dx, b.y + extra.dy, b.z + extra.dz, extra.entry);
+    const compiled = compileBlockForBedrock(b.blockId, b.x, b.y, b.z, blocks);
+    track(b.x, b.y, b.z, compiled.primary);
+    if (compiled.extra) {
+      track(
+        b.x + compiled.extra.dx,
+        b.y + compiled.extra.dy,
+        b.z + compiled.extra.dz,
+        compiled.extra.entry,
+      );
+    }
+    for (const ent of compiled.entities) {
+      rawEntities.push({
+        x: b.x + ent.dx,
+        y: b.y + ent.dy,
+        z: b.z + ent.dz,
+        kind: ent.kind,
+        plantName: ent.plantName,
+        bedColor: ent.bedColor,
+        bannerBase: ent.bannerBase,
+      });
     }
   }
 
@@ -462,10 +182,10 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
   const total = sizeX * sizeY * sizeZ;
   const layer0 = new Array<number>(total).fill(-1);
 
-  const palette: PaletteEntry[] = [];
+  const palette: CompiledPaletteEntry[] = [];
   const paletteIndexMap = new Map<string, number>();
 
-  const getPaletteIndex = (entry: PaletteEntry): number => {
+  const getPaletteIndex = (entry: CompiledPaletteEntry): number => {
     const stateKeys = Object.keys(entry.states).sort();
     const sig = `${entry.name}|${stateKeys.map((k) => `${k}:${entry.states[k].type}=${entry.states[k].value}`).join(',')}`;
     const existing = paletteIndexMap.get(sig);
@@ -476,7 +196,6 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
     return idx;
   };
 
-  const potEntityByIdx = new Map<number, PotEntityEntry>();
   for (const p of placed) {
     const rx = p.x - minX;
     const ry = p.y - minY;
@@ -484,16 +203,90 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
     // Exact Bedrock .mcstructure flat order: X-major, Y-middle, Z-minor
     const flatIdx = (rx * sizeY + ry) * sizeZ + rz;
     layer0[flatIdx] = getPaletteIndex(p.entry);
-    if (p.plantName) {
-      potEntityByIdx.set(flatIdx, {
+  }
+
+  const entityByIdx = new Map<number, StructureBlockEntity>();
+  for (const ent of rawEntities) {
+    const rx = ent.x - minX;
+    const ry = ent.y - minY;
+    const rz = ent.z - minZ;
+    const flatIdx = (rx * sizeY + ry) * sizeZ + rz;
+    entityByIdx.set(flatIdx, {
+      flatIdx,
+      x: rx,
+      y: ry,
+      z: rz,
+      kind: ent.kind,
+      plantName: ent.plantName,
+      bedColor: ent.bedColor,
+      bannerBase: ent.bannerBase,
+    });
+  }
+
+  // Export paired double chest metadata + custom chest inventories (with enchantments!)
+  const pairOffsets = getDoubleChestPairOffsets(blocks);
+  const handledPairKeys = new Set<string>();
+  for (const b of entries) {
+    const bracket = b.blockId.indexOf('[');
+    const baseId = bracket === -1 ? b.blockId : b.blockId.slice(0, bracket);
+    if (!isContainerChestBlockIdCanonical(baseId)) continue;
+
+    const key = `${b.x},${b.y},${b.z}`;
+    const rx = b.x - minX;
+    const ry = b.y - minY;
+    const rz = b.z - minZ;
+    const flatIdx = (rx * sizeY + ry) * sizeZ + rz;
+
+    const partner = pairOffsets.get(key);
+    if (partner) {
+      const pKey = `${partner[0]},${partner[1]},${partner[2]}`;
+      if (handledPairKeys.has(key)) continue;
+      handledPairKeys.add(key);
+      handledPairKeys.add(pKey);
+
+      const slots = chestInventories?.[key] ?? chestInventories?.[pKey];
+      const leadItems = buildChestNbtItems(slots, 0, 27);
+      const tailItems = buildChestNbtItems(slots, 27, 54);
+      const prx = partner[0] - minX;
+      const pry = partner[1] - minY;
+      const prz = partner[2] - minZ;
+      const pFlatIdx = (prx * sizeY + pry) * sizeZ + prz;
+
+      entityByIdx.set(flatIdx, {
         flatIdx,
         x: rx,
         y: ry,
         z: rz,
-        plantName: p.plantName,
+        kind: 'chest',
+        chestItems: leadItems,
+        pairX: prx,
+        pairZ: prz,
+        pairLead: true,
       });
-    } else {
-      potEntityByIdx.delete(flatIdx);
+      entityByIdx.set(pFlatIdx, {
+        flatIdx: pFlatIdx,
+        x: prx,
+        y: pry,
+        z: prz,
+        kind: 'chest',
+        chestItems: tailItems,
+        pairX: rx,
+        pairZ: rz,
+        pairLead: false,
+      });
+      continue;
+    }
+
+    const items = buildChestNbtItems(chestInventories?.[key], 0, 27);
+    if (items.length > 0) {
+      entityByIdx.set(flatIdx, {
+        flatIdx,
+        x: rx,
+        y: ry,
+        z: rz,
+        kind: 'chest',
+        chestItems: items,
+      });
     }
   }
 
@@ -503,7 +296,7 @@ function buildStructureData(blocks: Record<string, string>): BuiltStructure {
     sizeZ,
     layer0,
     palette,
-    potEntities: Array.from(potEntityByIdx.values()),
+    blockEntities: Array.from(entityByIdx.values()).sort((a, b) => a.flatIdx - b.flatIdx),
     blockCount: entries.length,
   };
 }
@@ -517,6 +310,10 @@ class NbtWriterLE {
   }
 
   writeUInt16(v: number) {
+    this.chunks.push(v & 0xff, (v >>> 8) & 0xff);
+  }
+
+  writeInt16(v: number) {
     this.chunks.push(v & 0xff, (v >>> 8) & 0xff);
   }
 
@@ -553,8 +350,11 @@ class NbtWriterLE {
 /**
  * Generates a spec-compliant Minecraft Bedrock Edition binary Little-Endian NBT .mcstructure file.
  */
-export function generateMcStructureBinary(blocks: Record<string, string>): Uint8Array {
-  const data = buildStructureData(blocks);
+export function generateMcStructureBinary(
+  blocks: Record<string, string>,
+  chestInventories?: Record<string, (ScriptChestItem | null)[]>,
+): Uint8Array {
+  const data = buildStructureData(blocks, chestInventories);
   const w = new NbtWriterLE();
 
   // Root compound ""
@@ -621,31 +421,107 @@ export function generateMcStructureBinary(blocks: Record<string, string>): Uint8
     w.writeByte(TAG_END);
   }
 
-  // block_position_data: TAG_Compound (includes FlowerPot PlantBlock tile entities)
+  // block_position_data: TAG_Compound (FlowerPot, Bed colors, Banner Base colors, Chest inventories)
   w.writeTagHeader(TAG_COMPOUND, 'block_position_data');
-  for (const pe of data.potEntities) {
-    w.writeTagHeader(TAG_COMPOUND, String(pe.flatIdx));
+  for (const be of data.blockEntities) {
+    w.writeTagHeader(TAG_COMPOUND, String(be.flatIdx));
     w.writeTagHeader(TAG_COMPOUND, 'block_entity_data');
-    w.writeTagHeader(TAG_STRING, 'id');
-    w.writeStringPayload('FlowerPot');
-    w.writeTagHeader(TAG_INT, 'x');
-    w.writeInt32(pe.x);
-    w.writeTagHeader(TAG_INT, 'y');
-    w.writeInt32(pe.y);
-    w.writeTagHeader(TAG_INT, 'z');
-    w.writeInt32(pe.z);
-    w.writeTagHeader(TAG_COMPOUND, 'PlantBlock');
-    w.writeTagHeader(TAG_STRING, 'name');
-    w.writeStringPayload(pe.plantName);
-    w.writeTagHeader(TAG_COMPOUND, 'states');
-    w.writeByte(TAG_END);
-    w.writeTagHeader(TAG_INT, 'version');
-    w.writeInt32(BEDROCK_BLOCK_VERSION);
-    w.writeByte(TAG_END); // end PlantBlock
+
+    if (be.kind === 'flower_pot' && be.plantName) {
+      w.writeTagHeader(TAG_STRING, 'id');
+      w.writeStringPayload('FlowerPot');
+      w.writeTagHeader(TAG_INT, 'x');
+      w.writeInt32(be.x);
+      w.writeTagHeader(TAG_INT, 'y');
+      w.writeInt32(be.y);
+      w.writeTagHeader(TAG_INT, 'z');
+      w.writeInt32(be.z);
+      w.writeTagHeader(TAG_COMPOUND, 'PlantBlock');
+      w.writeTagHeader(TAG_STRING, 'name');
+      w.writeStringPayload(be.plantName);
+      w.writeTagHeader(TAG_COMPOUND, 'states');
+      w.writeByte(TAG_END);
+      w.writeTagHeader(TAG_INT, 'version');
+      w.writeInt32(BEDROCK_BLOCK_VERSION);
+      w.writeByte(TAG_END); // end PlantBlock
+    } else if (be.kind === 'bed') {
+      w.writeTagHeader(TAG_STRING, 'id');
+      w.writeStringPayload('Bed');
+      w.writeTagHeader(TAG_INT, 'x');
+      w.writeInt32(be.x);
+      w.writeTagHeader(TAG_INT, 'y');
+      w.writeInt32(be.y);
+      w.writeTagHeader(TAG_INT, 'z');
+      w.writeInt32(be.z);
+      w.writeTagHeader(TAG_BYTE, 'color');
+      w.writeByte(be.bedColor ?? 14);
+    } else if (be.kind === 'banner') {
+      w.writeTagHeader(TAG_STRING, 'id');
+      w.writeStringPayload('Banner');
+      w.writeTagHeader(TAG_INT, 'x');
+      w.writeInt32(be.x);
+      w.writeTagHeader(TAG_INT, 'y');
+      w.writeInt32(be.y);
+      w.writeTagHeader(TAG_INT, 'z');
+      w.writeInt32(be.z);
+      w.writeTagHeader(TAG_INT, 'Base');
+      w.writeInt32(be.bannerBase ?? 15);
+      w.writeTagHeader(TAG_INT, 'Type');
+      w.writeInt32(0);
+    } else if (be.kind === 'chest') {
+      w.writeTagHeader(TAG_STRING, 'id');
+      w.writeStringPayload('Chest');
+      w.writeTagHeader(TAG_INT, 'x');
+      w.writeInt32(be.x);
+      w.writeTagHeader(TAG_INT, 'y');
+      w.writeInt32(be.y);
+      w.writeTagHeader(TAG_INT, 'z');
+      w.writeInt32(be.z);
+      if (be.pairX !== undefined && be.pairZ !== undefined) {
+        w.writeTagHeader(TAG_INT, 'pairx');
+        w.writeInt32(be.pairX);
+        w.writeTagHeader(TAG_INT, 'pairz');
+        w.writeInt32(be.pairZ);
+        w.writeTagHeader(TAG_BYTE, 'pairlead');
+        w.writeByte(be.pairLead ? 1 : 0);
+      }
+      const items = be.chestItems ?? [];
+      w.writeTagHeader(TAG_LIST, 'Items');
+      w.writeByte(TAG_COMPOUND);
+      w.writeInt32(items.length);
+      for (const item of items) {
+        w.writeTagHeader(TAG_BYTE, 'Slot');
+        w.writeByte(item.slot);
+        w.writeTagHeader(TAG_STRING, 'Name');
+        w.writeStringPayload(item.name);
+        w.writeTagHeader(TAG_BYTE, 'Count');
+        w.writeByte(item.count);
+        w.writeTagHeader(TAG_SHORT, 'Damage');
+        w.writeInt16(0);
+        w.writeTagHeader(TAG_BYTE, 'WasPickedUp');
+        w.writeByte(0);
+        if (item.enchants.length > 0) {
+          w.writeTagHeader(TAG_COMPOUND, 'tag');
+          w.writeTagHeader(TAG_LIST, 'ench');
+          w.writeByte(TAG_COMPOUND);
+          w.writeInt32(item.enchants.length);
+          for (const ench of item.enchants) {
+            w.writeTagHeader(TAG_SHORT, 'id');
+            w.writeInt16(ench.id);
+            w.writeTagHeader(TAG_SHORT, 'lvl');
+            w.writeInt16(ench.lvl);
+            w.writeByte(TAG_END);
+          }
+          w.writeByte(TAG_END); // end tag
+        }
+        w.writeByte(TAG_END); // end item compound
+      }
+    }
+
     w.writeByte(TAG_END); // end block_entity_data
     w.writeByte(TAG_END); // end flatIdx compound
   }
-  w.writeByte(TAG_END);
+  w.writeByte(TAG_END); // end block_position_data
 
   w.writeByte(TAG_END); // end default
   w.writeByte(TAG_END); // end palette
@@ -667,8 +543,9 @@ function formatStateValue(st: NbtStateValue): string {
 export function generateMcStructurePreview(
   _title: string,
   blocks: Record<string, string>,
+  chestInventories?: Record<string, (ScriptChestItem | null)[]>,
 ): { text: string; stats: McStructureStats } {
-  const data = buildStructureData(blocks);
+  const data = buildStructureData(blocks, chestInventories);
   const maxShown = 256;
   const layer0Truncated = data.layer0.length > maxShown;
   const shownIndices = layer0Truncated ? data.layer0.slice(0, maxShown) : data.layer0;
@@ -700,7 +577,7 @@ export function generateMcStructurePreview(
     lines.push(`          { name: ${JSON.stringify(p.name)}, states: ${statesStr}, version: ${p.version} }${comma}`);
   });
 
-  if (data.potEntities.length === 0) {
+  if (data.blockEntities.length === 0) {
     lines.push(
       `        ],`,
       `        block_position_data: {}`,
@@ -711,11 +588,30 @@ export function generateMcStructurePreview(
     );
   } else {
     lines.push(`        ],`, `        block_position_data: {`);
-    data.potEntities.forEach((pe, idx) => {
-      const comma = idx < data.potEntities.length - 1 ? ',' : '';
-      lines.push(
-        `          "${pe.flatIdx}": { block_entity_data: { id: "FlowerPot", x: ${pe.x}, y: ${pe.y}, z: ${pe.z}, PlantBlock: { name: ${JSON.stringify(pe.plantName)}, states: {}, version: ${BEDROCK_BLOCK_VERSION} } } }${comma}`,
-      );
+    data.blockEntities.forEach((be, idx) => {
+      const comma = idx < data.blockEntities.length - 1 ? ',' : '';
+      if (be.kind === 'flower_pot' && be.plantName) {
+        lines.push(
+          `          "${be.flatIdx}": { block_entity_data: { id: "FlowerPot", x: ${be.x}, y: ${be.y}, z: ${be.z}, PlantBlock: { name: ${JSON.stringify(be.plantName)}, states: {}, version: ${BEDROCK_BLOCK_VERSION} } } }${comma}`,
+        );
+      } else if (be.kind === 'bed') {
+        lines.push(
+          `          "${be.flatIdx}": { block_entity_data: { id: "Bed", x: ${be.x}, y: ${be.y}, z: ${be.z}, color: ${be.bedColor ?? 14}b } }${comma}`,
+        );
+      } else if (be.kind === 'banner') {
+        lines.push(
+          `          "${be.flatIdx}": { block_entity_data: { id: "Banner", x: ${be.x}, y: ${be.y}, z: ${be.z}, Base: ${be.bannerBase ?? 15}, Type: 0 } }${comma}`,
+        );
+      } else if (be.kind === 'chest') {
+        const pairStr =
+          be.pairX !== undefined && be.pairZ !== undefined
+            ? `, pairx: ${be.pairX}, pairz: ${be.pairZ}, pairlead: ${be.pairLead ? 1 : 0}b`
+            : '';
+        const itemCount = be.chestItems?.length ?? 0;
+        lines.push(
+          `          "${be.flatIdx}": { block_entity_data: { id: "Chest", x: ${be.x}, y: ${be.y}, z: ${be.z}${pairStr}, Items: [${itemCount} item${itemCount === 1 ? '' : 's'}] } }${comma}`,
+        );
+      }
     });
     lines.push(`        }`, `      }`, `    }`, `  }`, `}`);
   }

@@ -477,7 +477,7 @@ export function BuilderWorkspace({
       return { code: '', mcStructureStats: null };
     }
     if (exportFormat === 'mcstructure') {
-      const { text, stats } = generateMcStructurePreview(title, deferredBlocks);
+      const { text, stats } = generateMcStructurePreview(title, deferredBlocks, chestInventories);
       return { code: text, mcStructureStats: stats };
     }
     return {
@@ -1509,7 +1509,7 @@ export function BuilderWorkspace({
   const handleExport = useCallback(() => {
     const safeTitle = title || 'bedrock_build';
     if (exportFormat === 'mcstructure') {
-      const bytes = generateMcStructureBinary(blocksRef.current);
+      const bytes = generateMcStructureBinary(blocksRef.current, chestInventories);
       downloadMcStructureFile(safeTitle, bytes);
       showToast(`Downloaded ${sanitizeFileName(safeTitle)}.mcstructure`);
       return;
