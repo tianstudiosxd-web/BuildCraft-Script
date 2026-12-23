@@ -235,7 +235,7 @@ export const BlockPalette = memo(function BlockPalette({
 
   const activeThumb = useMemo(() => {
     void texRev;
-    return getBlockThumbnail(selectedBlockId);
+    return selectedBlockId ? getBlockThumbnail(selectedBlockId) : null;
   }, [selectedBlockId, texRev]);
 
   const filtered = useMemo(() => {

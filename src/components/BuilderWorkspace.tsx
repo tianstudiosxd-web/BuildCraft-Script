@@ -39,6 +39,10 @@ import {
   getChestGroupInfo,
   getPottedBlockIdForPlant,
   getPottedPlantEntry,
+  getRestoredWaterSpec,
+  getSameCellStackMax,
+  getStackablePlantGroup,
+  getTallPlantUpgradeId,
   isAxisRotatableId,
   isBedBlockId,
   isChestBlockId,
@@ -47,6 +51,8 @@ import {
   isFlowerPotBlockId,
   isSlabBlockId,
   isTrapdoorBlockId,
+  isTwoBlockTallPlantId,
+  isWaterloggablePlantId,
   normalToWallMount,
   parseBlockSpec,
   rotateBlockSpecCW,
@@ -54,6 +60,8 @@ import {
   subscribeThumbReady,
   toggleDoorOpen,
   toggleTrapdoorOpen,
+  withBlockCount,
+  withWaterlogged,
   type BlockAxis,
   type BlockFacing,
   type BlockHalf,
@@ -86,7 +94,7 @@ import {
   type ExportFormat,
 } from '../lib/mcstructureGenerator';
 import { isVoxelCellOccupied } from '../lib/chunkMesher';
-import { cascadeRemoveUnsupportedBlocks, validateBlockPlacement } from '../lib/placementRules';
+import { cascadeRemoveUnsupportedBlocks, isSturdyFaceAt, validateBlockPlacement } from '../lib/placementRules';
 import {
   collectNearbyLiquidKeys,
   LAVA_TICK_MS,
@@ -103,7 +111,7 @@ interface BuilderWorkspaceProps {
   onToggleShowGrid: () => void;
 }
 
-const DEFAULT_BLOCK_ID = 'minecraft:grass_block';
+const DEFAULT_BLOCK_ID = '';
 const FACING_ORDER: BlockFacing[] = ['north', 'east', 'south', 'west'];
 const MAX_HISTORY = 40;
 const GRID_MIN_XZ = -68;
@@ -153,6 +161,33 @@ function useIsTouchDevice(): boolean {
   return isTouch;
 }
 
+function getConnectedPlantColumnKeys(
+  blocks: Record<string, string>,
+  x: number,
+  y: number,
+  z: number,
+  group: string,
+): string[] {
+  const keys: string[] = [makeBlockKey(x, y, z)];
+  let cy = y + 1;
+  while (cy <= GRID_MAX_Y) {
+    const k = makeBlockKey(x, cy, z);
+    const b = blocks[k];
+    if (!b || getStackablePlantGroup(parseBlockSpec(b).baseId) !== group) break;
+    keys.push(k);
+    cy++;
+  }
+  cy = y - 1;
+  while (cy >= 0) {
+    const k = makeBlockKey(x, cy, z);
+    const b = blocks[k];
+    if (!b || getStackablePlantGroup(parseBlockSpec(b).baseId) !== group) break;
+    keys.push(k);
+    cy--;
+  }
+  return keys;
+}
+
 export function BuilderWorkspace({
   onBackHome,
   showFps,
@@ -188,6 +223,8 @@ export function BuilderWorkspace({
   futureRef.current = future;
 
   const [selectedBlockId, setSelectedBlockId] = useState<string>(DEFAULT_BLOCK_ID);
+  const selectedBlockIdRef = useRef(selectedBlockId);
+  selectedBlockIdRef.current = selectedBlockId;
   const [facing, setFacing] = useState<BlockFacing>('north');
   const [manualVertical, setManualVertical] = useState<BlockVertical>('none');
   const [manualWall, setManualWall] = useState<BlockWallMount>('floor');
@@ -317,10 +354,10 @@ export function BuilderWorkspace({
     };
   }, []);
 
-  const selectedBlockInfo = useMemo(() => BLOCK_MAP.get(selectedBlockId), [selectedBlockId]);
+  const selectedBlockInfo = useMemo(() => (selectedBlockId ? BLOCK_MAP.get(selectedBlockId) : undefined), [selectedBlockId]);
   const selectedBlockThumb = useMemo(() => {
     void thumbRev;
-    return getBlockThumbnail(selectedBlockId);
+    return selectedBlockId ? getBlockThumbnail(selectedBlockId) : null;
   }, [selectedBlockId, thumbRev]);
 
   const workspaceRef = useRef<HTMLDivElement>(null);
@@ -431,10 +468,26 @@ export function BuilderWorkspace({
 
   const rotateFacing = useCallback(() => {
     setAutoFace(false);
+    if (!selectedBlockId) {
+      setManualVertical('none');
+      setFacing((prev) => {
+        const next = FACING_ORDER[(FACING_ORDER.indexOf(prev) + 1) % FACING_ORDER.length];
+        showToast(`Manual facing: ${next.toUpperCase()}`);
+        return next;
+      });
+      return;
+    }
     const selDef = BLOCK_MAP.get(selectedBlockId);
     const isLever = selectedBlockId === 'minecraft:lever';
     const isHopper = selectedBlockId === 'minecraft:hopper';
     const isVerticalBlock = Boolean(selDef?.verticalRotatable);
+
+    if (selectedBlockId === 'minecraft:pointed_dripstone') {
+      const nextW: BlockWallMount = manualWall === 'ceiling' ? 'floor' : 'ceiling';
+      setManualWall(nextW);
+      showToast(`Manual mount: ${nextW.toUpperCase()}`);
+      return;
+    }
 
     if (isLever) {
       const isEW = facing === 'east' || facing === 'west';
@@ -607,6 +660,7 @@ export function BuilderWorkspace({
 
   const handlePlaceBlock = useCallback(
     (x: number, y: number, z: number, ctx: PlacementContext) => {
+      if (!selectedBlockId) return;
       const key = makeBlockKey(x, y, z);
       if (importedFloorModeRef.current && lockedFloorKeysRef.current.has(key)) {
         showToast('Cannot build on a deleted imported floor slot.', 'warning');
@@ -640,14 +694,294 @@ export function BuilderWorkspace({
           return;
         }
       }
+      const isPlainWaterId = (raw: string | undefined): boolean => {
+        if (!raw) return false;
+        const b = parseBlockSpec(raw).baseId;
+        return b === 'minecraft:water' || b === 'minecraft:flowing_water';
+      };
+      // Waterlog merge: placing water onto a dry waterloggable plant merges them in the same cell
+      if (
+        existingRaw &&
+        (selectedBlockId === 'minecraft:water' || selectedBlockId === 'minecraft:flowing_water') &&
+        isWaterloggablePlantId(existingRaw) &&
+        !parseBlockSpec(existingRaw).waterlogged
+      ) {
+        const wlKind: 'water' | 'flowing_water' =
+          selectedBlockId === 'minecraft:flowing_water' ? 'flowing_water' : 'water';
+        const mergedSpec = withWaterlogged(existingRaw, wlKind, wlKind === 'flowing_water' ? 0 : undefined);
+        commitBlocks((prev) => {
+          const cur = prev[key];
+          if (!cur || !isWaterloggablePlantId(cur) || parseBlockSpec(cur).waterlogged) return prev;
+          if (cur === mergedSpec) return prev;
+          return { ...prev, [key]: mergedSpec };
+        });
+        if (wlKind === 'flowing_water') {
+          wakeLiquidsNear(blocksRef.current, [key]);
+        }
+        return;
+      }
+      // 1-click upgrade: clicking water directly above waterlogged seagrass with seagrass upgrades it to tall_seagrass
+      if (selectedBlockId === 'minecraft:seagrass' && existingRaw && isPlainWaterId(existingRaw) && y > 0) {
+        const belowKey = makeBlockKey(x, y - 1, z);
+        const belowRaw = blocksRef.current[belowKey];
+        if (belowRaw) {
+          const belowSpec = parseBlockSpec(belowRaw);
+          if (belowSpec.baseId === 'minecraft:seagrass' && belowSpec.waterlogged) {
+            const upgradedSpec = formatBlockSpec(
+              'minecraft:tall_seagrass',
+              belowSpec.facing,
+              'floor',
+              'bottom',
+              'none',
+              'y',
+              false,
+              false,
+              belowSpec.waterlogged === 'flowing_water' ? belowSpec.depth : undefined,
+              belowSpec.waterlogged,
+            );
+            commitBlocks((prev) => {
+              const curBelow = prev[belowKey];
+              if (!curBelow) return prev;
+              const curBelowSp = parseBlockSpec(curBelow);
+              if (curBelowSp.baseId !== 'minecraft:seagrass' || !curBelowSp.waterlogged) return prev;
+              if (!isPlainWaterId(prev[key])) return prev;
+              if (curBelow === upgradedSpec) return prev;
+              return { ...prev, [belowKey]: upgradedSpec };
+            });
+            return;
+          }
+        }
+      }
+      // Waterlog merge: placing a waterloggable sea plant INSIDE a water cell
+      if (existingRaw && isPlainWaterId(existingRaw) && isWaterloggablePlantId(selectedBlockId)) {
+        const waterSpec = parseBlockSpec(existingRaw);
+        const wlKind: 'water' | 'flowing_water' =
+          waterSpec.baseId === 'minecraft:flowing_water' ? 'flowing_water' : 'water';
+        const selDef = BLOCK_MAP.get(selectedBlockId);
+        const effAutoFace = isFreeCamRef.current || autoFace;
+        const hitWall = normalToWallMount(ctx.normal[0], ctx.normal[1], ctx.normal[2]);
+        const usedWall: BlockWallMount =
+          selDef?.wallMountable && !effAutoFace ? manualWall : hitWall;
+        const usedFacing = effAutoFace ? ctx.facing : facing;
+        const mergedSpec = formatBlockSpec(
+          selectedBlockId,
+          usedFacing,
+          usedWall,
+          'bottom',
+          'none',
+          'y',
+          false,
+          false,
+          wlKind === 'flowing_water' ? waterSpec.depth : undefined,
+          wlKind,
+        );
+        const placementCheck = validateBlockPlacement(mergedSpec, x, y, z, blocksRef.current, {
+          skipOccupancy: true,
+        });
+        if (!placementCheck.valid) {
+          showToast(placementCheck.reason ?? 'Cannot place sea plant here.', 'warning');
+          return;
+        }
+        commitBlocks((prev) => {
+          const cur = prev[key];
+          if (!cur || !isPlainWaterId(cur)) return prev;
+          if (!validateBlockPlacement(mergedSpec, x, y, z, prev, { skipOccupancy: true }).valid) return prev;
+          if (cur === mergedSpec) return prev;
+          const next = { ...prev, [key]: mergedSpec };
+          if (selectedBlockId === 'minecraft:tall_seagrass' && y + 1 <= GRID_MAX_Y) {
+            const aboveKey = makeBlockKey(x, y + 1, z);
+            const curAbove = prev[aboveKey];
+            if (!curAbove || !isPlainWaterId(curAbove)) {
+              next[aboveKey] = 'minecraft:water';
+            }
+          }
+          return next;
+        });
+        if (wlKind === 'flowing_water') {
+          wakeLiquidsNear(blocksRef.current, [key]);
+        }
+        return;
+      }
+      const tallUpgradeId = getTallPlantUpgradeId(selectedBlockId);
+      if (existingRaw && tallUpgradeId) {
+        const existingSpec = parseBlockSpec(existingRaw);
+        if (existingSpec.baseId === selectedBlockId) {
+          const needsSpaceAbove = isTwoBlockTallPlantId(tallUpgradeId);
+          const isSeagrassUpgrade = tallUpgradeId === 'minecraft:tall_seagrass';
+          if (isSeagrassUpgrade) {
+            const aboveKey = makeBlockKey(x, y + 1, z);
+            const aboveRaw = blocksRef.current[aboveKey];
+            const aboveIsWater = isPlainWaterId(aboveRaw);
+            const aboveIsEmpty = !aboveRaw || !isVoxelCellOccupied(blocksRef.current, x, y + 1, z);
+            if (y + 1 > GRID_MAX_Y || (!aboveIsWater && !aboveIsEmpty)) {
+              showToast('Not enough space above for tall seagrass.', 'warning');
+              return;
+            }
+            const wlKind = existingSpec.waterlogged ?? 'water';
+            const upgradedSpec = formatBlockSpec(
+              tallUpgradeId,
+              existingSpec.facing,
+              'floor',
+              'bottom',
+              'none',
+              'y',
+              false,
+              false,
+              wlKind === 'flowing_water' ? existingSpec.depth : undefined,
+              wlKind,
+            );
+            commitBlocks((prev) => {
+              const cur = prev[key];
+              if (!cur || parseBlockSpec(cur).baseId !== selectedBlockId) return prev;
+              const curAbove = prev[aboveKey];
+              const curAboveIsWater = isPlainWaterId(curAbove);
+              const curAboveIsEmpty = !curAbove || !isVoxelCellOccupied(prev, x, y + 1, z);
+              if (y + 1 > GRID_MAX_Y || (!curAboveIsWater && !curAboveIsEmpty)) return prev;
+              const next = { ...prev, [key]: upgradedSpec };
+              if (!curAboveIsWater) {
+                next[aboveKey] = 'minecraft:water';
+              }
+              return next;
+            });
+            return;
+          }
+          if (needsSpaceAbove && (y + 1 > GRID_MAX_Y || isVoxelCellOccupied(blocksRef.current, x, y + 1, z))) {
+            showToast('Not enough space above for tall plant.', 'warning');
+            return;
+          }
+          const upgradedSpec = formatBlockSpec(tallUpgradeId, existingSpec.facing, 'floor', 'bottom', 'none', 'y');
+          commitBlocks((prev) => {
+            const cur = prev[key];
+            if (!cur || parseBlockSpec(cur).baseId !== selectedBlockId) return prev;
+            if (needsSpaceAbove && (y + 1 > GRID_MAX_Y || isVoxelCellOccupied(prev, x, y + 1, z))) return prev;
+            if (cur === upgradedSpec) return prev;
+            return { ...prev, [key]: upgradedSpec };
+          });
+          return;
+        }
+      }
+      // Same-cell 1-click stacking (snow layers, candles, sea pickles, turtle eggs, pink petals, wildflowers, leaf litter)
+      const sameCellMax = getSameCellStackMax(selectedBlockId);
+      if (existingRaw && sameCellMax > 0) {
+        const existingSpec = parseBlockSpec(existingRaw);
+        if (existingSpec.baseId === selectedBlockId) {
+          const curCount = existingSpec.count ?? 1;
+          if (curCount < sameCellMax) {
+            const nextSpec = withBlockCount(existingRaw, curCount + 1);
+            let detachedKeys: string[] = [];
+            commitBlocks((prev) => {
+              const cur = prev[key];
+              if (!cur) return prev;
+              const sp = parseBlockSpec(cur);
+              if (sp.baseId !== selectedBlockId || (sp.count ?? 1) !== curCount) return prev;
+              const placed = { ...prev, [key]: nextSpec };
+              const res = cascadeRemoveUnsupportedBlocks(placed, [key]);
+              detachedKeys = res.detachedKeys;
+              return res.blocks;
+            });
+            if (detachedKeys.length > 0) {
+              const detachedSet = new Set(detachedKeys);
+              setSelectedKeys((prev) => prev.filter((k) => !detachedSet.has(k)));
+            }
+            return;
+          }
+        }
+      }
       if (isVoxelCellOccupied(blocksRef.current, x, y, z)) {
         return;
+      }
+      // 1-click extension/upgrade: clicking on the same stackable plant block or directly above it extends/upgrades it
+      if (y <= GRID_MAX_Y) {
+        // Check if clicking directly on an existing stackable plant to extend upwards (or immediately above it)
+        const targetPlantRaw = existingRaw || (y > 0 ? blocksRef.current[makeBlockKey(x, y - 1, z)] : undefined);
+        const targetPlantY = existingRaw ? y : y > 0 ? y - 1 : -1;
+        const placeY = existingRaw ? y + 1 : y;
+
+        if (targetPlantRaw && placeY <= GRID_MAX_Y) {
+          const plantSp = parseBlockSpec(targetPlantRaw);
+          const plantBase = plantSp.baseId;
+          const group = getStackablePlantGroup(plantBase);
+          const isKelpOrVines = group === 'kelp' || group === 'twisting_vines' || group === 'weeping_vines' || group === 'cave_vines' || group === 'sugar_cane' || group === 'bamboo';
+          const isDripleafGroup = group === 'big_dripleaf' || group === 'small_dripleaf';
+          const targetKey = makeBlockKey(x, placeY, z);
+          const targetExisting = blocksRef.current[targetKey];
+
+          if (isKelpOrVines && (!targetExisting || isPlainWaterId(targetExisting))) {
+            const nextPlantId = group === 'kelp' ? 'minecraft:kelp' : group === 'twisting_vines' ? 'minecraft:twisting_vines' : group === 'weeping_vines' ? 'minecraft:weeping_vines' : group === 'cave_vines' ? 'minecraft:cave_vines' : group === 'sugar_cane' ? 'minecraft:sugar_cane' : 'minecraft:bamboo';
+            const placedSpec = formatBlockSpec(nextPlantId, plantSp.facing, plantSp.wall, plantSp.half, plantSp.vertical, plantSp.axis, false, false, plantSp.depth, plantSp.waterlogged);
+            commitBlocks((prev) => {
+              const curBelow = prev[makeBlockKey(x, targetPlantY, z)];
+              if (!curBelow) return prev;
+              const next = { ...prev, [targetKey]: placedSpec };
+              if (group === 'kelp' && isPlainWaterId(prev[targetKey])) {
+                next[targetKey] = 'minecraft:kelp';
+              }
+              return next;
+            });
+            return;
+          }
+          if (isDripleafGroup && (!targetExisting || isPlainWaterId(targetExisting))) {
+            const placedSpec = formatBlockSpec(plantBase, plantSp.facing, plantSp.wall, plantSp.half, plantSp.vertical, plantSp.axis);
+            commitBlocks((prev) => {
+              const curBelow = prev[makeBlockKey(x, targetPlantY, z)];
+              if (!curBelow) return prev;
+              const next = { ...prev, [targetKey]: placedSpec };
+              return next;
+            });
+            return;
+          }
+          if (plantBase === selectedBlockId && tallUpgradeId && targetPlantY === y) {
+            const isSeagrass = tallUpgradeId === 'minecraft:tall_seagrass';
+            const upgradedSpec = formatBlockSpec(
+              tallUpgradeId,
+              plantSp.facing,
+              'floor',
+              'bottom',
+              'none',
+              'y',
+              false,
+              false,
+              plantSp.waterlogged === 'flowing_water' ? plantSp.depth : undefined,
+              isSeagrass ? plantSp.waterlogged || 'water' : undefined,
+            );
+            commitBlocks((prev) => {
+              const curBelow = prev[targetKey];
+              if (!curBelow || parseBlockSpec(curBelow).baseId !== selectedBlockId) return prev;
+              if (y + 1 > GRID_MAX_Y || isVoxelCellOccupied(prev, x, y + 1, z)) return prev;
+              const aboveKey = makeBlockKey(x, y + 1, z);
+              const next = { ...prev, [targetKey]: upgradedSpec };
+              const curAbove = prev[aboveKey];
+              if (isSeagrass && (!curAbove || !isPlainWaterId(curAbove))) {
+                next[aboveKey] = 'minecraft:water';
+              }
+              return next;
+            });
+            return;
+          }
+        }
       }
       const selDef = BLOCK_MAP.get(selectedBlockId);
       const effAutoFace = isFreeCamRef.current || autoFace;
       const hitWall = normalToWallMount(ctx.normal[0], ctx.normal[1], ctx.normal[2]);
-      const usedWall: BlockWallMount =
+      let usedWall: BlockWallMount =
         selDef?.wallMountable && !effAutoFace ? manualWall : hitWall;
+      if (selectedBlockId === 'minecraft:pointed_dripstone') {
+        if (!effAutoFace) {
+          usedWall = manualWall === 'ceiling' ? 'ceiling' : 'floor';
+        } else if (hitWall !== 'floor' && hitWall !== 'ceiling') {
+          const belowRaw = y > 0 ? blocksRef.current[makeBlockKey(x, y - 1, z)] : undefined;
+          const belowSp = belowRaw ? parseBlockSpec(belowRaw) : null;
+          const aboveRaw = y < GRID_MAX_Y ? blocksRef.current[makeBlockKey(x, y + 1, z)] : undefined;
+          const aboveSp = aboveRaw ? parseBlockSpec(aboveRaw) : null;
+          const canFloor =
+            isSturdyFaceAt(blocksRef.current, x, y - 1, z, 'top') ||
+            (belowSp?.baseId === 'minecraft:pointed_dripstone' && belowSp.wall !== 'ceiling');
+          const canCeiling =
+            isSturdyFaceAt(blocksRef.current, x, y + 1, z, 'bottom') ||
+            (aboveSp?.baseId === 'minecraft:pointed_dripstone' && aboveSp.wall === 'ceiling');
+          usedWall = canFloor ? 'floor' : canCeiling ? 'ceiling' : 'floor';
+        }
+      }
       let usedFacing = effAutoFace ? ctx.facing : facing;
       let usedVertical = effAutoFace
         ? ctx.vertical
@@ -676,11 +1010,36 @@ export function BuilderWorkspace({
       }
 
       let detachedKeys: string[] = [];
+      const plantGroup = getStackablePlantGroup(selectedBlockId);
+      const isDripleafStack = plantGroup === 'big_dripleaf' || plantGroup === 'small_dripleaf';
       commitBlocks((prev) => {
         if (isVoxelCellOccupied(prev, x, y, z)) return prev;
         if (!validateBlockPlacement(spec, x, y, z, prev).valid) return prev;
-        if (prev[key] === spec) return prev;
+        if (prev[key] === spec && !isDripleafStack) return prev;
         const placed = { ...prev, [key]: spec };
+        if (isDripleafStack && plantGroup) {
+          const colKeys = getConnectedPlantColumnKeys(placed, x, y, z, plantGroup);
+          for (const ck of colKeys) {
+            const curB = placed[ck];
+            if (!curB) continue;
+            const curSp = parseBlockSpec(curB);
+            if (curSp.facing !== usedFacing) {
+              placed[ck] = formatBlockSpec(
+                curSp.baseId,
+                usedFacing,
+                curSp.wall,
+                curSp.half,
+                curSp.vertical,
+                curSp.axis,
+                curSp.open,
+                false,
+                curSp.depth,
+                curSp.waterlogged,
+                curSp.count,
+              );
+            }
+          }
+        }
         const res = cascadeRemoveUnsupportedBlocks(placed, [key]);
         detachedKeys = res.detachedKeys;
         return res.blocks;
@@ -699,6 +1058,7 @@ export function BuilderWorkspace({
 
   const handleReplaceBlock = useCallback(
     (x: number, y: number, z: number, blockKey: string, ctx: PlacementContext) => {
+      if (!selectedBlockId) return;
       const oldRawId = blocksRef.current[blockKey];
       if (!oldRawId) return;
       const oldSpec = parseBlockSpec(oldRawId);
@@ -778,6 +1138,8 @@ export function BuilderWorkspace({
           ? Boolean(oldSpec.open)
           : false;
 
+      const preserveWl =
+        oldSpec.waterlogged && isWaterloggablePlantId(selectedBlockId) ? oldSpec.waterlogged : undefined;
       const nextSpec = formatBlockSpec(
         selectedBlockId,
         usedFacing,
@@ -786,12 +1148,21 @@ export function BuilderWorkspace({
         usedVertical,
         usedAxis,
         usedOpen,
+        false,
+        preserveWl === 'flowing_water' ? oldSpec.depth : undefined,
+        preserveWl,
       );
       if (nextSpec === oldRawId) return;
 
       const blocksWithoutOld = { ...blocksRef.current };
-      delete blocksWithoutOld[blockKey];
+      const restoredOldWater = getRestoredWaterSpec(oldRawId);
+      if (restoredOldWater) {
+        blocksWithoutOld[blockKey] = restoredOldWater;
+      } else {
+        delete blocksWithoutOld[blockKey];
+      }
       const skipOccupancy =
+        Boolean(restoredOldWater) ||
         (isDoorBlockId(selectedBlockId) && isDoorBlockId(oldSpec.baseId)) ||
         (isBedBlockId(selectedBlockId) && isBedBlockId(oldSpec.baseId));
       const replaceCheck = validateBlockPlacement(nextSpec, x, y, z, blocksWithoutOld, {
@@ -803,9 +1174,35 @@ export function BuilderWorkspace({
       }
 
       let detachedKeys: string[] = [];
+      const replGroup = getStackablePlantGroup(selectedBlockId);
+      const isDripleafRepl = replGroup === 'big_dripleaf' || replGroup === 'small_dripleaf';
       commitBlocks((prev) => {
         if (!(blockKey in prev) || prev[blockKey] === nextSpec) return prev;
         const updated = { ...prev, [blockKey]: nextSpec };
+        if (isDripleafRepl && replGroup) {
+          const colKeys = getConnectedPlantColumnKeys(prev, x, y, z, replGroup);
+          for (const ck of colKeys) {
+            if (ck === blockKey) continue;
+            const curB = prev[ck];
+            if (!curB) continue;
+            const curSp = parseBlockSpec(curB);
+            if (curSp.facing !== usedFacing) {
+              updated[ck] = formatBlockSpec(
+                curSp.baseId,
+                usedFacing,
+                curSp.wall,
+                curSp.half,
+                curSp.vertical,
+                curSp.axis,
+                curSp.open,
+                false,
+                curSp.depth,
+                curSp.waterlogged,
+                curSp.count,
+              );
+            }
+          }
+        }
         const res = cascadeRemoveUnsupportedBlocks(updated, [blockKey]);
         detachedKeys = res.detachedKeys;
         return res.blocks;
@@ -861,9 +1258,35 @@ export function BuilderWorkspace({
       }
 
       let detachedKeys: string[] = [];
+      const rotSp = parseBlockSpec(validRotated);
+      const rotGroup = getStackablePlantGroup(rotSp.baseId);
       commitBlocks((prev) => {
         if (!prev[key]) return prev;
         const updated = { ...prev, [key]: validRotated };
+        if (rotGroup === 'big_dripleaf' || rotGroup === 'small_dripleaf') {
+          const colKeys = getConnectedPlantColumnKeys(prev, bx, by, bz, rotGroup);
+          for (const ck of colKeys) {
+            if (ck === key) continue;
+            const curB = prev[ck];
+            if (!curB) continue;
+            const curSp = parseBlockSpec(curB);
+            if (curSp.facing !== rotSp.facing) {
+              updated[ck] = formatBlockSpec(
+                curSp.baseId,
+                rotSp.facing,
+                curSp.wall,
+                curSp.half,
+                curSp.vertical,
+                curSp.axis,
+                curSp.open,
+                false,
+                curSp.depth,
+                curSp.waterlogged,
+                curSp.count,
+              );
+            }
+          }
+        }
         const res = cascadeRemoveUnsupportedBlocks(updated, [key]);
         detachedKeys = res.detachedKeys;
         return res.blocks;
@@ -1005,7 +1428,13 @@ export function BuilderWorkspace({
   const handleDeleteBlock = useCallback(
     (x: number, y: number, z: number) => {
       const key = makeBlockKey(x, y, z);
-      if (importedFloorModeRef.current && importedFloorKeysRef.current.has(key) && !lockedFloorKeysRef.current.has(key)) {
+      const isWaterloggedCell = Boolean(getRestoredWaterSpec(blocksRef.current[key]));
+      if (
+        !isWaterloggedCell &&
+        importedFloorModeRef.current &&
+        importedFloorKeysRef.current.has(key) &&
+        !lockedFloorKeysRef.current.has(key)
+      ) {
         lockedFloorKeysRef.current.add(key);
         setLockedFloorKeys(Array.from(lockedFloorKeysRef.current));
       }
@@ -1013,7 +1442,12 @@ export function BuilderWorkspace({
       commitBlocks((prev) => {
         if (!(key in prev)) return prev;
         const next = { ...prev };
-        delete next[key];
+        const restoredWater = getRestoredWaterSpec(next[key]);
+        if (restoredWater) {
+          next[key] = restoredWater;
+        } else {
+          delete next[key];
+        }
         const res = cascadeRemoveUnsupportedBlocks(next, [key]);
         detachedKeys = res.detachedKeys;
         return res.blocks;
@@ -1306,8 +1740,12 @@ export function BuilderWorkspace({
 
   const handleToggleMode = useCallback((target: Exclude<BuilderMode, 'interact'>) => {
     selectActivatedBySelectAllRef.current = false;
+    if ((target === 'place' || target === 'replace') && !selectedBlockIdRef.current && modeRef.current !== target) {
+      showToast('Select a block from the Blocks tab first.', 'warning');
+      return;
+    }
     setMode((prev) => (prev === target ? 'interact' : target));
-  }, []);
+  }, [showToast]);
 
   const handlePasteMode = useCallback(() => {
     if (modeRef.current === 'paste') {
@@ -1693,6 +2131,13 @@ export function BuilderWorkspace({
   }, [chestInventories, commandName, exportFormat, medievalLootChests, scriptMode, showToast, title]);
 
   const handleSelectBlock = useCallback((id: string) => {
+    if (!id || id === selectedBlockIdRef.current) {
+      setSelectedBlockId('');
+      if (modeRef.current === 'place' || modeRef.current === 'replace') {
+        setMode('interact');
+      }
+      return;
+    }
     setSelectedBlockId(id);
     const nextDef = BLOCK_MAP.get(id);
     if (id === 'minecraft:hopper') {
@@ -2863,10 +3308,7 @@ export function BuilderWorkspace({
                   autoFace={true}
                   onToggleAutoFace={toggleAutoFace}
                   onRotateFacing={rotateFacing}
-                  onSelectBlock={(id) => {
-                    handleSelectBlock(id);
-                    if (modeRef.current === 'interact') setMode('place');
-                  }}
+                  onSelectBlock={handleSelectBlock}
                   collapsed={false}
                   onToggleCollapse={() => setFreeCamBlocksOpen(false)}
                   showFps={showFps}

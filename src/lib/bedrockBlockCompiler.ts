@@ -1,5 +1,5 @@
 import { getPlantBlockIdFromPotted, toBedrockBlockId } from './bedrockIds';
-import { getChestPartnerMap, isEmptyFlowerPotBlockId, parseBlockSpec, type BlockFacing, type BlockWallMount } from './blocks';
+import { getChestPartnerMap, getStackablePlantGroup, isEmptyFlowerPotBlockId, parseBlockSpec, type BlockFacing, type BlockWallMount } from './blocks';
 
 export type NbtStateValue =
   | { type: 'byte'; value: number }
@@ -761,7 +761,24 @@ function isPhase2Attachment(shortId: string, wall: BlockWallMount): boolean {
     shortId.endsWith('_banner') ||
     isLanternId(shortId) ||
     shortId === 'bell' ||
+    shortId === 'pointed_dripstone' ||
     wall !== 'floor'
+  );
+}
+
+function isLivingSeaPlantShortId(shortId: string): boolean {
+  if (
+    shortId === 'seagrass' ||
+    shortId === 'tall_seagrass' ||
+    shortId === 'kelp' ||
+    shortId === 'kelp_plant'
+  ) {
+    return true;
+  }
+  if (shortId.startsWith('dead_')) return false;
+  return (
+    (shortId.endsWith('_coral') && !shortId.endsWith('_coral_block')) ||
+    shortId.endsWith('_coral_fan')
   );
 }
 
@@ -786,6 +803,9 @@ export function compileBlockForBedrock(
   const axisMatch = rawSpec.match(/axis=(x|y|z)/);
   const openMatch = rawSpec.match(/open=(true|false)/);
   const doubleMatch = rawSpec.match(/double=(true|false)/);
+  const depthMatch = rawSpec.match(/depth=(\d+)/);
+  const waterloggedMatch = rawSpec.match(/waterlogged=(water|flowing_water)/);
+  const countMatch = rawSpec.match(/count=(\d+)/);
 
   const rawFacing = facingMatch ? facingMatch[1] : null;
   const facing = (
@@ -797,6 +817,15 @@ export function compileBlockForBedrock(
   const axis = axisMatch ? axisMatch[1] : null;
   const open = openMatch ? openMatch[1] === 'true' : false;
   const isDouble = doubleMatch ? doubleMatch[1] === 'true' : false;
+  const stackCount = countMatch ? Math.max(1, Math.min(8, Number.parseInt(countMatch[1], 10) || 1)) : 1;
+  const wlDepth = depthMatch ? Math.max(0, Math.min(8, Number.parseInt(depthMatch[1], 10) || 0)) : 0;
+  const wlKind = waterloggedMatch ? (waterloggedMatch[1] as 'water' | 'flowing_water') : null;
+  const wlSuffix = wlKind
+    ? `,waterlogged=${wlKind}${wlKind === 'flowing_water' && wlDepth > 0 ? `,depth=${wlDepth}` : ''}`
+    : '';
+  const wlParts = wlKind
+    ? [`waterlogged=${wlKind}`, ...(wlKind === 'flowing_water' && wlDepth > 0 ? [`depth=${wlDepth}`] : [])]
+    : [];
 
   // 1. Potted flower pots -> canonical `minecraft:flower_pot` + FlowerPot PlantBlock NBT
   const plantId = getPlantBlockIdFromPotted(rawBaseId);
@@ -910,7 +939,7 @@ export function compileBlockForBedrock(
         version: BEDROCK_BLOCK_VERSION,
       },
       entities: [],
-      phase: 2,
+      phase: 1,
       scriptSpec: depth > 0 ? `${rawBaseId}[depth=${depth}]` : rawBaseId,
       noFill: true,
     };
@@ -918,7 +947,10 @@ export function compileBlockForBedrock(
 
   // 4. Double plants (sunflower, lilac, rose_bush, peony, tall_grass, large_fern, tall_seagrass)
   if (isDoublePlantId(rawBaseId)) {
-    const aboveOccupied = Boolean(blocks[`${x},${y + 1},${z}`]);
+    const aboveRaw = blocks[`${x},${y + 1},${z}`];
+    const aboveBase = aboveRaw ? parseBlockSpec(aboveRaw).baseId : '';
+    const aboveIsPlainWater = aboveBase === 'minecraft:water' || aboveBase === 'minecraft:flowing_water';
+    const aboveOccupied = Boolean(aboveRaw);
     if (shortId === 'tall_seagrass') {
       return {
         primary: {
@@ -928,23 +960,24 @@ export function compileBlockForBedrock(
           },
           version: BEDROCK_BLOCK_VERSION,
         },
-        extra: aboveOccupied
-          ? undefined
-          : {
-              dx: 0,
-              dy: 1,
-              dz: 0,
-              entry: {
-                name: 'minecraft:seagrass',
-                states: {
-                  sea_grass_type: nbtString('double_top'),
+        extra:
+          aboveOccupied && !aboveIsPlainWater
+            ? undefined
+            : {
+                dx: 0,
+                dy: 1,
+                dz: 0,
+                entry: {
+                  name: 'minecraft:seagrass',
+                  states: {
+                    sea_grass_type: nbtString('double_top'),
+                  },
+                  version: BEDROCK_BLOCK_VERSION,
                 },
-                version: BEDROCK_BLOCK_VERSION,
               },
-            },
         entities: [],
-        phase: 1,
-        scriptSpec: 'minecraft:tall_seagrass[double_plant=true]',
+        phase: 2,
+        scriptSpec: `minecraft:tall_seagrass[double_plant=true${wlSuffix}]`,
         noFill: true,
       };
     }
@@ -1490,20 +1523,144 @@ export function compileBlockForBedrock(
     };
   }
 
-  // 28. Candles (lit matching Builder flame!)
+  // 28. Candles (lit + 1..4 stack count)
   if (shortId === 'candle' || (shortId.endsWith('_candle') && !shortId.endsWith('candle_cake'))) {
+    const candleCount = Math.min(3, Math.max(0, stackCount - 1));
     return {
       primary: {
         name: rawBaseId,
         states: {
           lit: nbtByte(true),
-          candles: nbtInt(0),
+          candles: nbtInt(candleCount),
         },
         version: BEDROCK_BLOCK_VERSION,
       },
       entities: [],
       phase: 1,
-      scriptSpec: `${rawBaseId}[lit=true]`,
+      scriptSpec:
+        candleCount > 0 ? `${rawBaseId}[lit=true,candles=${candleCount}]` : `${rawBaseId}[lit=true]`,
+      noFill: true,
+    };
+  }
+
+  // 28b. Snow layers (height 0..7 => 1..8 layers)
+  if (shortId === 'snow_layer') {
+    const snowHeight = Math.min(7, Math.max(0, stackCount - 1));
+    return {
+      primary: {
+        name: rawBaseId,
+        states: {
+          height: nbtInt(snowHeight),
+          covered_bit: nbtByte(false),
+        },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 1,
+      scriptSpec: snowHeight > 0 ? `${rawBaseId}[height=${snowHeight}]` : rawBaseId,
+      noFill: snowHeight > 0,
+    };
+  }
+
+  // 28c. Turtle eggs (one_egg .. four_egg)
+  if (shortId === 'turtle_egg') {
+    const eggNames = ['one_egg', 'two_egg', 'three_egg', 'four_egg'] as const;
+    const eggCountStr = eggNames[Math.min(3, Math.max(0, stackCount - 1))];
+    return {
+      primary: {
+        name: rawBaseId,
+        states: {
+          turtle_egg_count: nbtString(eggCountStr),
+          cracked_state: nbtString('no_cracks'),
+        },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 1,
+      scriptSpec: `${rawBaseId}[egg_count=${eggCountStr}]`,
+      noFill: true,
+    };
+  }
+
+  // 28d. Pink petals, wildflowers, leaf litter (growth 0..3 + cardinal facing)
+  if (shortId === 'pink_petals' || shortId === 'wildflowers' || shortId === 'leaf_litter') {
+    const growth = Math.min(3, Math.max(0, stackCount - 1));
+    return {
+      primary: {
+        name: rawBaseId,
+        states: {
+          growth: nbtInt(growth),
+          'minecraft:cardinal_direction': nbtString(facing),
+        },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 1,
+      scriptSpec: `${rawBaseId}[facing=${facing},growth=${growth}]`,
+      noFill: true,
+    };
+  }
+
+  // 28e. Sea pickles (cluster_count 0..3 + dead_bit/waterlogged)
+  if (shortId === 'sea_pickle') {
+    const clusterCount = Math.min(3, Math.max(0, stackCount - 1));
+    const parts = [`cluster_count=${clusterCount}`, ...wlParts];
+    return {
+      primary: {
+        name: rawBaseId,
+        states: {
+          cluster_count: nbtInt(clusterCount),
+          dead_bit: nbtByte(!wlKind),
+        },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: wlKind ? 2 : 1,
+      scriptSpec: `${rawBaseId}[${parts.join(',')}]`,
+      noFill: true,
+    };
+  }
+
+  // 28f. Pointed dripstone (hanging + 5-stage dripstone_thickness)
+  if (shortId === 'pointed_dripstone') {
+    const hanging = wall === 'ceiling';
+    const dyTip = hanging ? -1 : 1;
+    const dripAt = (ny: number): { hanging: boolean } | null => {
+      const nRaw = blocks[`${x},${ny},${z}`];
+      if (!nRaw) return null;
+      const nBase = toBedrockBlockId(nRaw.split('[', 1)[0]);
+      if (nBase !== 'minecraft:pointed_dripstone') return null;
+      return { hanging: nRaw.includes('wall=ceiling') };
+    };
+    const tipNeighbor = dripAt(y + dyTip);
+    const tipSame = Boolean(tipNeighbor && tipNeighbor.hanging === hanging);
+    const tip2Neighbor = tipSame ? dripAt(y + 2 * dyTip) : null;
+    const tip2Same = Boolean(tip2Neighbor && tip2Neighbor.hanging === hanging);
+    const baseNeighbor = dripAt(y - dyTip);
+    const baseSame = Boolean(baseNeighbor && baseNeighbor.hanging === hanging);
+    const oppositeTip = Boolean(!tipSame && tipNeighbor && tipNeighbor.hanging !== hanging);
+    const thickness = !tipSame
+      ? oppositeTip
+        ? 'merge'
+        : 'tip'
+      : !tip2Same
+      ? 'frustum'
+      : !baseSame
+      ? 'base'
+      : 'middle';
+    const parts = [`hanging=${hanging}`, `thickness=${thickness}`, ...wlParts];
+    return {
+      primary: {
+        name: rawBaseId,
+        states: {
+          dripstone_thickness: nbtString(thickness),
+          hanging: nbtByte(hanging),
+        },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 2,
+      scriptSpec: `${rawBaseId}[${parts.join(',')}]`,
       noFill: true,
     };
   }
@@ -1577,6 +1734,27 @@ export function compileBlockForBedrock(
     };
   }
 
+  // 30b. Sea plants (seagrass, kelp, kelp_plant, living coral/fan) & waterlogged sea blocks
+  // Always run in phase 2 (after phase 1 water blocks) and NEVER auto-add water for bare sea plants.
+  if (isLivingSeaPlantShortId(shortId) || (wlKind && (shortId.endsWith('_coral') || shortId.endsWith('_coral_fan')))) {
+    const parts: string[] = [];
+    if (shortId.endsWith('_coral_fan') && wall !== 'floor' && wall !== 'ceiling') {
+      parts.push(`wall=${wall}`);
+    }
+    parts.push(...wlParts);
+    return {
+      primary: {
+        name: rawBaseId,
+        states: {},
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 2,
+      scriptSpec: parts.length > 0 ? `${rawBaseId}[${parts.join(',')}]` : rawBaseId,
+      noFill: true,
+    };
+  }
+
   // 31. Simple non-directional blocks (never emit bogus cardinal_direction!)
   if (isNoStateSimpleBlock(shortId) || bracketIdx === -1) {
     const phase: 0 | 1 | 2 = isPhase2Attachment(shortId, wall)
@@ -1594,6 +1772,51 @@ export function compileBlockForBedrock(
       phase,
       scriptSpec: rawBaseId,
       noFill: phase !== 0,
+    };
+  }
+
+  if (shortId === 'big_dripleaf' || shortId === 'big_dripleaf_stem') {
+    const aboveRaw = blocks[`${x},${y + 1},${z}`];
+    const hasDripleafAbove = Boolean(
+      aboveRaw &&
+      getStackablePlantGroup(parseBlockSpec(aboveRaw).baseId) === 'big_dripleaf'
+    );
+    return {
+      primary: {
+        name: 'minecraft:big_dripleaf',
+        states: {
+          'minecraft:cardinal_direction': nbtString(facing),
+          'big_dripleaf_head': nbtByte(!hasDripleafAbove),
+          'big_dripleaf_tilt': nbtString('none'),
+        },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 1,
+      scriptSpec: `minecraft:big_dripleaf[facing=${facing}]`,
+      noFill: true,
+    };
+  }
+
+  if (shortId === 'small_dripleaf') {
+    const aboveRaw = blocks[`${x},${y + 1},${z}`];
+    const hasDripleafAbove = Boolean(
+      aboveRaw &&
+      getStackablePlantGroup(parseBlockSpec(aboveRaw).baseId) === 'small_dripleaf'
+    );
+    return {
+      primary: {
+        name: 'minecraft:small_dripleaf',
+        states: {
+          'minecraft:cardinal_direction': nbtString(facing),
+          'upper_block_bit': nbtByte(!hasDripleafAbove),
+        },
+        version: BEDROCK_BLOCK_VERSION,
+      },
+      entities: [],
+      phase: 1,
+      scriptSpec: `minecraft:small_dripleaf[facing=${facing}]`,
+      noFill: true,
     };
   }
 

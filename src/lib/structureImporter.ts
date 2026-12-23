@@ -7,6 +7,7 @@ import {
   isHorizontalFrontFlippedBlock,
   isSixWayFrontFlippedBlock,
 } from './bedrockBlockCompiler';
+import { parseBlockSpec, withWaterlogged } from './blocks';
 import { makeEnchantedBookKey, type ItemEnchantment } from './enchantments';
 import { sanitizeCommandName } from './scriptGenerator';
 
@@ -279,6 +280,60 @@ function extractJsArrayLiteral(source: string, varName: string): unknown[] | nul
   return Array.isArray(parsed) ? parsed : null;
 }
 
+function normalizeImportedJsSpec(rawSpec: string): string {
+  const bIdx = rawSpec.indexOf('[');
+  if (bIdx === -1) return rawSpec;
+  const baseId = rawSpec.slice(0, bIdx);
+  const meta = rawSpec.slice(bIdx + 1, rawSpec.lastIndexOf(']'));
+  const parts = meta
+    .split(',')
+    .map((p) => p.trim())
+    .filter(Boolean);
+  const outParts: string[] = [];
+  let countVal = 0;
+
+  if (baseId === 'minecraft:pointed_dripstone') {
+    const isHanging = parts.includes('hanging=true');
+    if (isHanging) outParts.push('wall=ceiling');
+    for (const p of parts) {
+      if (p.startsWith('waterlogged=') || p.startsWith('depth=')) outParts.push(p);
+    }
+    return outParts.length > 0 ? `${baseId}[${outParts.join(',')}]` : baseId;
+  }
+
+  for (const p of parts) {
+    if (p.startsWith('height=') && baseId === 'minecraft:snow_layer') {
+      const h = Number(p.slice(7));
+      if (Number.isFinite(h)) countVal = Math.max(1, Math.min(8, Math.trunc(h) + 1));
+    } else if (p.startsWith('candles=') && (baseId === 'minecraft:candle' || baseId.endsWith('_candle'))) {
+      const c = Number(p.slice(8));
+      if (Number.isFinite(c)) countVal = Math.max(1, Math.min(4, Math.trunc(c) + 1));
+    } else if (p.startsWith('cluster_count=') && baseId === 'minecraft:sea_pickle') {
+      const c = Number(p.slice(14));
+      if (Number.isFinite(c)) countVal = Math.max(1, Math.min(4, Math.trunc(c) + 1));
+    } else if (p.startsWith('egg_count=') && baseId === 'minecraft:turtle_egg') {
+      const eMap: Record<string, number> = { one_egg: 1, two_egg: 2, three_egg: 3, four_egg: 4 };
+      countVal = eMap[p.slice(10)] ?? 1;
+    } else if (
+      p.startsWith('growth=') &&
+      (baseId === 'minecraft:pink_petals' ||
+        baseId === 'minecraft:wildflowers' ||
+        baseId === 'minecraft:leaf_litter')
+    ) {
+      const g = Number(p.slice(7));
+      if (Number.isFinite(g)) countVal = Math.max(1, Math.min(4, Math.trunc(g) + 1));
+    } else if (p.startsWith('lit=') && (baseId === 'minecraft:candle' || baseId.endsWith('_candle'))) {
+      // Strip default candle lit=true tag from builder spec
+    } else if (p === 'double_plant=true' || p === 'double_plant=false') {
+      // Strip exporter double_plant hint so tall plants normalize cleanly
+    } else {
+      outParts.push(p);
+    }
+  }
+  if (countVal > 1) outParts.push(`count=${countVal}`);
+  return outParts.length > 0 ? `${baseId}[${outParts.join(',')}]` : baseId;
+}
+
 function parseJsStructureText(source: string, fileName: string): ImportedStructure {
   const paletteRaw = extractJsArrayLiteral(source, 'PALETTE');
   const buildRaw = extractJsArrayLiteral(source, 'BUILD_DATA');
@@ -288,7 +343,7 @@ function parseJsStructureText(source: string, fileName: string): ImportedStructu
   }
 
   const palette: string[] = paletteRaw.map((entry) =>
-    typeof entry === 'string' ? entry : '',
+    typeof entry === 'string' ? normalizeImportedJsSpec(entry) : '',
   );
 
   const rawEntries: Array<[number, number, number, string]> = [];
@@ -1462,6 +1517,31 @@ function convertBedrockPaletteEntry(entry: NbtCompound): {
     if (Number(states.rail_direction ?? 0) === 1) props.push('facing=east');
   } else if (typeof states.pillar_axis === 'string' && states.pillar_axis !== 'y') {
     props.push(`axis=${states.pillar_axis}`);
+  } else if (shortId === 'snow_layer') {
+    const snowH = Math.max(0, Math.min(7, Number(states.height ?? 0)));
+    if (snowH > 0) props.push(`count=${snowH + 1}`);
+  } else if (shortId === 'candle' || (shortId.endsWith('_candle') && !shortId.endsWith('candle_cake'))) {
+    const cnt = Math.max(0, Math.min(3, Number(states.candles ?? 0)));
+    if (cnt > 0) props.push(`count=${cnt + 1}`);
+  } else if (shortId === 'sea_pickle') {
+    const cnt = Math.max(0, Math.min(3, Number(states.cluster_count ?? 0)));
+    if (cnt > 0) props.push(`count=${cnt + 1}`);
+  } else if (shortId === 'turtle_egg') {
+    const eggMap: Record<string, number> = { one_egg: 1, two_egg: 2, three_egg: 3, four_egg: 4 };
+    const eggStr = normalizeStrState(states.turtle_egg_count) ?? 'one_egg';
+    const cnt = eggMap[eggStr] ?? 1;
+    if (cnt > 1) props.push(`count=${cnt}`);
+  } else if (shortId === 'pink_petals' || shortId === 'wildflowers' || shortId === 'leaf_litter') {
+    const f =
+      cardinal ??
+      (states.facing_direction !== undefined
+        ? REV_HORIZONTAL_FACE_MAP[Number(states.facing_direction)] ?? 'north'
+        : 'north');
+    if (f && f !== 'north') props.push(`facing=${f}`);
+    const growth = Math.max(0, Math.min(3, Number(states.growth ?? 0)));
+    if (growth > 0) props.push(`count=${growth + 1}`);
+  } else if (shortId === 'pointed_dripstone') {
+    if (Number(states.hanging ?? 0) !== 0) props.push('wall=ceiling');
   } else if (cardinal && cardinal !== 'north') {
     props.push(`facing=${cardinal}`);
   } else if (states.facing_direction !== undefined) {
@@ -1521,6 +1601,7 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
     throw new Error('Invalid .mcstructure file (missing block_indices).');
   }
   const layer0 = blockIndices[0] as number[];
+  const layer1 = Array.isArray(blockIndices[1]) ? (blockIndices[1] as number[]) : null;
 
   const paletteRoot = structure.palette as NbtCompound | undefined;
   const defaultPalette = paletteRoot?.default as NbtCompound | undefined;
@@ -1698,7 +1779,34 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
         const pIdx = Number(layer0[flatIdx]);
         if (pIdx < 0 || pIdx >= paletteEntries.length) continue;
         const entry = paletteEntries[pIdx];
-        if (!entry) continue;
+        if (!entry) {
+          const rawPaletteObj = blockPaletteRaw[pIdx] as NbtCompound | undefined;
+          const rawPaletteName =
+            typeof rawPaletteObj?.name === 'string' ? rawPaletteObj.name.trim().toLowerCase() : '';
+          const rawStates =
+            rawPaletteObj?.states &&
+            typeof rawPaletteObj.states === 'object' &&
+            !Array.isArray(rawPaletteObj.states)
+              ? (rawPaletteObj.states as NbtCompound)
+              : null;
+          const isTallSeagrassTop =
+            (rawPaletteName === 'minecraft:seagrass' || rawPaletteName === 'seagrass') &&
+            rawStates !== null &&
+            normalizeStrState(rawStates.sea_grass_type) === 'double_top';
+          if (isTallSeagrassTop && layer1 && flatIdx < layer1.length) {
+            const wIdx = Number(layer1[flatIdx]);
+            if (wIdx >= 0 && wIdx < paletteEntries.length) {
+              const wEntry = paletteEntries[wIdx];
+              if (wEntry) {
+                const wSp = parseBlockSpec(wEntry.spec);
+                if (wSp.baseId === 'minecraft:water' || wSp.baseId === 'minecraft:flowing_water') {
+                  rawEntries.push([x, y, z, wEntry.spec]);
+                }
+              }
+            }
+          }
+          continue;
+        }
 
         let spec = entry.spec;
         const beData =
@@ -1741,6 +1849,23 @@ function parseMcStructureBuffer(buffer: ArrayBuffer, fileName: string): Imported
         if (beData && spec.includes('chest')) {
           const chestItems = parseBlockEntityChestItems(beData);
           if (chestItems) rawChestMap.set(`${x},${y},${z}`, chestItems);
+        }
+
+        if (layer1 && flatIdx < layer1.length) {
+          const wIdx = Number(layer1[flatIdx]);
+          if (wIdx >= 0 && wIdx < paletteEntries.length) {
+            const wEntry = paletteEntries[wIdx];
+            if (wEntry) {
+              const wSp = parseBlockSpec(wEntry.spec);
+              if (wSp.baseId === 'minecraft:water' || wSp.baseId === 'minecraft:flowing_water') {
+                spec = withWaterlogged(
+                  spec,
+                  wSp.baseId === 'minecraft:flowing_water' ? 'flowing_water' : 'water',
+                  wSp.baseId === 'minecraft:flowing_water' ? wSp.depth : undefined,
+                );
+              }
+            }
+          }
         }
 
         rawEntries.push([x, y, z, spec]);

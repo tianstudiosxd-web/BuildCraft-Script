@@ -2,7 +2,7 @@
 // Handles BFS path-to-dropoff spreading, vertical falling, infinite 2x2 water sources,
 // receding/draining when sources are removed, and water+lava cobblestone/obsidian reactions.
 
-import { BLOCK_MAP, parseBlockSpec } from './blocks';
+import { BLOCK_MAP, isWaterloggablePlantId, parseBlockSpec, withWaterlogged } from './blocks';
 
 export type LiquidFamily = 'water' | 'lava';
 
@@ -79,8 +79,9 @@ function isAirOrEmpty(blocks: Record<string, string>, key: string): boolean {
 
 export function getLiquidFamily(rawId: string | undefined): LiquidFamily | null {
   if (!rawId) return null;
-  const s = parseBlockSpec(rawId).baseId.replace(/^minecraft:/, '');
-  if (s === 'flowing_water') return 'water';
+  const sp = parseBlockSpec(rawId);
+  const s = sp.baseId.replace(/^minecraft:/, '');
+  if (s === 'flowing_water' || sp.waterlogged === 'flowing_water') return 'water';
   if (s === 'flowing_lava') return 'lava';
   return null;
 }
@@ -89,7 +90,7 @@ export function getLiquidDepth(rawId: string | undefined): number {
   if (!rawId) return 0;
   const sp = parseBlockSpec(rawId);
   const s = sp.baseId.replace(/^minecraft:/, '');
-  if (s === 'flowing_water' || s === 'flowing_lava') {
+  if (s === 'flowing_water' || s === 'flowing_lava' || sp.waterlogged === 'flowing_water') {
     const d = sp.depth ?? 0;
     return Number.isFinite(d) ? Math.max(0, Math.min(8, Math.round(d))) : 0;
   }
@@ -142,6 +143,7 @@ function canLiquidOccupy(blocks: Record<string, string>, x: number, y: number, z
   if (!raw) return true;
   const fam = getLiquidFamily(raw);
   if (fam) return true;
+  if (isWaterloggablePlantId(raw) && !parseBlockSpec(raw).waterlogged) return true;
   return isWashableByLiquid(raw);
 }
 
@@ -151,9 +153,11 @@ function canLiquidFlowInto(blocks: Record<string, string>, x: number, y: number,
   if (isAirOrEmpty(blocks, key)) return true;
   const raw = blocks[key];
   if (!raw) return true;
+  const sp = parseBlockSpec(raw);
   const otherFam = getLiquidFamily(raw);
   if (otherFam === family) return true;
   if (otherFam && otherFam !== family) return false; // handled via reaction
+  if (family === 'water' && isWaterloggablePlantId(raw) && !sp.waterlogged) return true;
   return isWashableByLiquid(raw);
 }
 
@@ -166,6 +170,7 @@ function isSolidBelow(blocks: Record<string, string>, x: number, y: number, z: n
   if (fam) return false;
   if (isAirOrEmpty(blocks, key) || isWashableByLiquid(raw)) return false;
   const sp = parseBlockSpec(raw);
+  if (sp.waterlogged) return false;
   const def = BLOCK_MAP.get(sp.baseId);
   if (def?.shape === 'cross' || def?.shape === 'torch' || def?.shape === 'rail' || def?.shape === 'redstone_wire') {
     return false;
@@ -313,11 +318,19 @@ export function stepLiquidPhysicsForFamily(
   const setBlock = (key: string, val: string | null) => {
     const cur = prevBlocks[key];
     if (val === null && !cur) return;
-    if (cur === val) return;
+    let nextVal = val;
+    if (cur && nextVal !== null && nextVal.startsWith('minecraft:flowing_water')) {
+      const curSp = parseBlockSpec(cur);
+      if (curSp.waterlogged === 'flowing_water' || (isWaterloggablePlantId(cur) && !curSp.waterlogged)) {
+        const d = getLiquidDepth(nextVal);
+        nextVal = withWaterlogged(cur, 'flowing_water', d);
+      }
+    }
+    if (cur === nextVal) return;
     // Prefer solid reaction blocks (obsidian/cobblestone) over liquid updates in the same tick
     const existing = updates.get(key);
     if (existing === 'minecraft:obsidian' || existing === 'minecraft:cobblestone') return;
-    updates.set(key, val);
+    updates.set(key, nextVal);
   };
 
   for (const key of batch) {

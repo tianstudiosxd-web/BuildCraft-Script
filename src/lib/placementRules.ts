@@ -1,6 +1,9 @@
 import { toBedrockBlockId } from './bedrockIds';
 import {
   facingToBedOffset,
+  getRestoredWaterSpec,
+  getSameCellStackMax,
+  getStackablePlantGroup,
   isBedBlockId,
   isDoorBlockId,
   isEmptyFlowerPotBlockId,
@@ -312,6 +315,7 @@ function isNonSolidDecorationShortId(s: string): boolean {
     s === 'shulker_box' ||
     s.endsWith('_shulker_box') ||
     s === 'big_dripleaf' ||
+    s === 'big_dripleaf_stem' ||
     s === 'small_dripleaf' ||
     s === 'leaf_litter' ||
     s === 'short_dry_grass' ||
@@ -326,14 +330,21 @@ function isNonSolidDecorationShortId(s: string): boolean {
     s.endsWith('_skull') ||
     isSurfaceLichenShortId(s) ||
     s === 'cave_vines' ||
+    s === 'cave_vines_plant' ||
+    s === 'cave_vines_body_with_berries' ||
+    s === 'cave_vines_head_with_berries' ||
     s === 'weeping_vines' ||
+    s === 'weeping_vines_plant' ||
     s === 'twisting_vines' ||
+    s === 'twisting_vines_plant' ||
+    s === 'pale_hanging_moss' ||
     s === 'hanging_roots' ||
     s === 'spore_blossom' ||
     s === 'pointed_dripstone' ||
     isBushShortId(s) ||
     s === 'nether_wart' ||
     s === 'kelp' ||
+    s === 'kelp_plant' ||
     s === 'seagrass' ||
     s === 'tall_seagrass' ||
     isCoralPlantShortId(s) ||
@@ -352,6 +363,7 @@ export function isFullSolidCubeAt(blocks: Record<string, string>, x: number, y: 
   if (!raw) return false;
   const sp = parseBlockSpec(raw);
   const s = getShortId(sp.baseId);
+  if (s === 'snow_layer') return (sp.count ?? 1) >= 8;
   if (isGlassShortId(s)) return false;
   if (s.endsWith('_slab')) return Boolean(sp.double) || isDoubleSlabShortId(s);
   if (s.endsWith('_stairs')) return false;
@@ -375,6 +387,7 @@ export function isSturdyFaceAt(
   if (!raw) return false;
   const sp = parseBlockSpec(raw);
   const s = getShortId(sp.baseId);
+  if (s === 'snow_layer') return (sp.count ?? 1) >= 8;
   if (isAirShortId(s) || isLiquidShortId(s) || isGlassShortId(s) || s.endsWith('_leaves')) return false;
 
   // Full solid cube (including double slabs)
@@ -441,6 +454,28 @@ function hasAnyHorizontalWallSupport(blocks: Record<string, string>, x: number, 
   );
 }
 
+function countConsecutiveColumn(
+  blocks: Record<string, string>,
+  x: number,
+  y: number,
+  z: number,
+  dyStep: 1 | -1,
+  matchShort: (shortId: string) => boolean,
+  maxScan = 32,
+): number {
+  let cnt = 0;
+  for (let i = 1; i <= maxScan; i++) {
+    const ny = y + i * dyStep;
+    if (ny < 0 || ny > GRID_MAX_Y) break;
+    const raw = blocks[`${x},${ny},${z}`];
+    if (!raw) break;
+    const s = getShortId(raw);
+    if (!matchShort(s)) break;
+    cnt++;
+  }
+  return cnt;
+}
+
 /**
  * Validates whether `rawSpec` can be placed at (x, y, z) inside `blocks` following
  * authentic Minecraft Bedrock/Java placement & support rules.
@@ -460,6 +495,11 @@ export function validateBlockPlacement(
   const isRecheck = Boolean(options?.isSupportRecheck);
 
   if (isAirShortId(s)) return { valid: true };
+
+  const maxSameCell = getSameCellStackMax(sp.baseId);
+  if (maxSameCell > 0 && (sp.count ?? 1) > maxSameCell) {
+    return { valid: false, reason: `Can stack up to ${maxSameCell} in one block.` };
+  }
 
   // 1. Cocoa: MUST attach to a Jungle Log / Jungle Wood block face!
   if (s === 'cocoa') {
@@ -850,7 +890,7 @@ export function validateBlockPlacement(
     return { valid: true };
   }
 
-  // 26. Cactus (sand/red_sand/cactus below AND no horizontal adjacent solid blocks)
+  // 26. Cactus (sand/red_sand/cactus below AND no horizontal adjacent solid blocks, max 3 tall)
   if (s === 'cactus') {
     const below = getShortAt(blocks, x, y - 1, z);
     if (!below || (!isSandShortId(below) && below !== 'cactus')) {
@@ -867,6 +907,13 @@ export function validateBlockPlacement(
         return { valid: false, reason: 'Cactus cannot be placed next to another block.' };
       }
     }
+    if (!isRecheck) {
+      const belowCnt = countConsecutiveColumn(blocks, x, y, z, -1, (id) => id === 'cactus');
+      const aboveCnt = countConsecutiveColumn(blocks, x, y, z, 1, (id) => id === 'cactus');
+      if (1 + belowCnt + aboveCnt > 3) {
+        return { valid: false, reason: 'Cactus can stack up to 3 blocks tall.' };
+      }
+    }
     return { valid: true };
   }
 
@@ -878,16 +925,24 @@ export function validateBlockPlacement(
     return { valid: true };
   }
 
-  // 27. Sugar cane (reeds)
+  // 27. Sugar cane (reeds, max 3 tall)
   if (s === 'reeds' || s === 'sugar_cane') {
     const below = getShortAt(blocks, x, y - 1, z);
     if (!below || (!isSoilShortId(below) && !isSandShortId(below) && below !== 'reeds' && below !== 'sugar_cane')) {
       return { valid: false, reason: 'Sugar cane can only be placed on grass, dirt, sand, or sugar cane.' };
     }
+    if (!isRecheck) {
+      const isCane = (id: string) => id === 'reeds' || id === 'sugar_cane';
+      const belowCnt = countConsecutiveColumn(blocks, x, y, z, -1, isCane);
+      const aboveCnt = countConsecutiveColumn(blocks, x, y, z, 1, isCane);
+      if (1 + belowCnt + aboveCnt > 3) {
+        return { valid: false, reason: 'Sugar cane can stack up to 3 blocks tall.' };
+      }
+    }
     return { valid: true };
   }
 
-  // 28. Bamboo
+  // 28. Bamboo (max 16 tall)
   if (s === 'bamboo') {
     const below = getShortAt(blocks, x, y - 1, z);
     if (
@@ -896,9 +951,18 @@ export function validateBlockPlacement(
         !isSandShortId(below) &&
         below !== 'gravel' &&
         below !== 'mycelium' &&
-        below !== 'bamboo')
+        below !== 'bamboo' &&
+        below !== 'bamboo_sapling')
     ) {
       return { valid: false, reason: 'Bamboo can only be placed on dirt, grass, sand, gravel, or bamboo.' };
+    }
+    if (!isRecheck) {
+      const isBamboo = (id: string) => id === 'bamboo' || id === 'bamboo_sapling';
+      const belowCnt = countConsecutiveColumn(blocks, x, y, z, -1, isBamboo);
+      const aboveCnt = countConsecutiveColumn(blocks, x, y, z, 1, isBamboo);
+      if (1 + belowCnt + aboveCnt > 16) {
+        return { valid: false, reason: 'Bamboo can stack up to 16 blocks tall.' };
+      }
     }
     return { valid: true };
   }
@@ -973,17 +1037,26 @@ export function validateBlockPlacement(
     return { valid: true };
   }
 
-  // 35. Dripleaf
-  if (s === 'big_dripleaf' || s === 'small_dripleaf') {
+  // 35. Dripleaf (stackable on same dripleaf/stem group)
+  if (s === 'big_dripleaf' || s === 'big_dripleaf_stem' || s === 'small_dripleaf') {
     const below = getShortAt(blocks, x, y - 1, z);
+    const isBig = s === 'big_dripleaf' || s === 'big_dripleaf_stem';
+    const sameStackBelow = isBig
+      ? below === 'big_dripleaf' || below === 'big_dripleaf_stem'
+      : below === 'small_dripleaf';
     if (
       !below ||
       (!isSoilShortId(below) &&
         below !== 'clay' &&
-        below !== 'big_dripleaf' &&
+        !sameStackBelow &&
         !(s === 'small_dripleaf' && (below === 'water' || below === 'flowing_water')))
     ) {
-      return { valid: false, reason: 'Dripleaf requires clay, moss, dirt, or mud underneath.' };
+      return {
+        valid: false,
+        reason: isBig
+          ? 'Big dripleaf requires clay, moss, dirt, mud, or big dripleaf underneath.'
+          : 'Small dripleaf requires clay, moss, dirt, water, or small dripleaf underneath.',
+      };
     }
     return { valid: true };
   }
@@ -1022,20 +1095,57 @@ export function validateBlockPlacement(
     return { valid: true };
   }
 
-  // 38. Cave vines & weeping vines (hang from solid block or same vine above)
-  if (s === 'cave_vines' || s === 'weeping_vines') {
+  // 38. Cave vines, weeping vines & pale hanging moss (hang from solid block, leaves, or same vine group above; max 26 for vines)
+  if (
+    s === 'cave_vines' ||
+    s === 'cave_vines_plant' ||
+    s === 'cave_vines_body_with_berries' ||
+    s === 'cave_vines_head_with_berries' ||
+    s === 'weeping_vines' ||
+    s === 'weeping_vines_plant' ||
+    s === 'pale_hanging_moss'
+  ) {
     const above = getShortAt(blocks, x, y + 1, z);
-    if (!isSturdyFaceAt(blocks, x, y + 1, z, 'bottom') && above !== s) {
-      return { valid: false, reason: 'Hanging vine requires a solid block or vine above.' };
+    const myGroup = getStackablePlantGroup(s);
+    const sameGroupAbove = Boolean(above && myGroup && getStackablePlantGroup(above) === myGroup);
+    const leavesAbove = Boolean(above && above.endsWith('_leaves'));
+    if (!isSturdyFaceAt(blocks, x, y + 1, z, 'bottom') && !sameGroupAbove && !leavesAbove) {
+      return { valid: false, reason: 'Hanging plant requires a solid block, leaves, or same plant above.' };
+    }
+    if (!isRecheck && (myGroup === 'weeping_vines' || myGroup === 'cave_vines')) {
+      const sameGrp = (id: string) => getStackablePlantGroup(id) === myGroup;
+      const aboveCnt = countConsecutiveColumn(blocks, x, y, z, 1, sameGrp);
+      const belowCnt = countConsecutiveColumn(blocks, x, y, z, -1, sameGrp);
+      if (1 + aboveCnt + belowCnt > 26) {
+        return {
+          valid: false,
+          reason:
+            myGroup === 'weeping_vines'
+              ? 'Weeping vines can stack up to 26 blocks tall.'
+              : 'Cave vines can stack up to 26 blocks tall.',
+        };
+      }
     }
     return { valid: true };
   }
 
-  // 39. Twisting vines (grow upward from solid block or twisting vine below)
-  if (s === 'twisting_vines') {
+  // 39. Twisting vines (grow upward from solid block or twisting vine below; max 26 tall)
+  if (s === 'twisting_vines' || s === 'twisting_vines_plant') {
     const below = getShortAt(blocks, x, y - 1, z);
-    if (!isSturdyFaceAt(blocks, x, y - 1, z, 'top') && below !== 'twisting_vines') {
+    if (
+      !isSturdyFaceAt(blocks, x, y - 1, z, 'top') &&
+      below !== 'twisting_vines' &&
+      below !== 'twisting_vines_plant'
+    ) {
       return { valid: false, reason: 'Twisting vines require a solid block or vine underneath.' };
+    }
+    if (!isRecheck) {
+      const isTwisting = (id: string) => id === 'twisting_vines' || id === 'twisting_vines_plant';
+      const belowCnt = countConsecutiveColumn(blocks, x, y, z, -1, isTwisting);
+      const aboveCnt = countConsecutiveColumn(blocks, x, y, z, 1, isTwisting);
+      if (1 + belowCnt + aboveCnt > 26) {
+        return { valid: false, reason: 'Twisting vines can stack up to 26 blocks tall.' };
+      }
     }
     return { valid: true };
   }
@@ -1048,19 +1158,27 @@ export function validateBlockPlacement(
     return { valid: true };
   }
 
-  // 41. Pointed dripstone (attached to floor or ceiling solid block or dripstone)
+  // 41. Pointed dripstone (attached to floor or ceiling solid block or same-orientation dripstone)
   if (s === 'pointed_dripstone') {
     if (wall === 'ceiling') {
-      const above = getShortAt(blocks, x, y + 1, z);
-      if (!isSturdyFaceAt(blocks, x, y + 1, z, 'bottom') && above !== 'pointed_dripstone') {
-        return { valid: false, reason: 'Dripstone requires a solid block or dripstone above.' };
+      const aboveRaw = blocks[`${x},${y + 1},${z}`];
+      const aboveSpec = aboveRaw ? parseBlockSpec(aboveRaw) : null;
+      const sameDripAbove = Boolean(
+        aboveSpec && aboveSpec.baseId === 'minecraft:pointed_dripstone' && aboveSpec.wall === 'ceiling',
+      );
+      if (!isSturdyFaceAt(blocks, x, y + 1, z, 'bottom') && !sameDripAbove) {
+        return { valid: false, reason: 'Dripstone requires a solid block or ceiling dripstone above.' };
       }
       return { valid: true };
     }
     if (wall === 'floor') {
-      const below = getShortAt(blocks, x, y - 1, z);
-      if (!isSturdyFaceAt(blocks, x, y - 1, z, 'top') && below !== 'pointed_dripstone') {
-        return { valid: false, reason: 'Dripstone requires a solid block or dripstone underneath.' };
+      const belowRaw = blocks[`${x},${y - 1},${z}`];
+      const belowSpec = belowRaw ? parseBlockSpec(belowRaw) : null;
+      const sameDripBelow = Boolean(
+        belowSpec && belowSpec.baseId === 'minecraft:pointed_dripstone' && belowSpec.wall === 'floor',
+      );
+      if (!isSturdyFaceAt(blocks, x, y - 1, z, 'top') && !sameDripBelow) {
+        return { valid: false, reason: 'Dripstone requires a solid block or floor dripstone underneath.' };
       }
       return { valid: true };
     }
@@ -1076,31 +1194,74 @@ export function validateBlockPlacement(
     return { valid: true };
   }
 
-  // 43. Kelp & seagrass
-  if (s === 'kelp') {
+  // 43. Kelp & seagrass (must be inside water!)
+  const isInWaterCell = (() => {
+    const curRaw = blocks[`${x},${y},${z}`];
+    if (!curRaw) return false;
+    const curSp = parseBlockSpec(curRaw);
+    const curS = curSp.baseId.replace(/^minecraft:/, '');
+    return curS === 'water' || curS === 'flowing_water' || Boolean(curSp.waterlogged);
+  })();
+  const hasWaterAt = (wx: number, wy: number, wz: number): boolean => {
+    const r = blocks[`${wx},${wy},${wz}`];
+    if (!r) return false;
+    const rsp = parseBlockSpec(r);
+    const rs = rsp.baseId.replace(/^minecraft:/, '');
+    return rs === 'water' || rs === 'flowing_water' || Boolean(rsp.waterlogged);
+  };
+  const isPlainWaterAt = (wx: number, wy: number, wz: number): boolean => {
+    const r = blocks[`${wx},${wy},${wz}`];
+    if (!r) return false;
+    const rs = parseBlockSpec(r).baseId.replace(/^minecraft:/, '');
+    return rs === 'water' || rs === 'flowing_water';
+  };
+  if (s === 'kelp' || s === 'kelp_plant') {
+    if (!sp.waterlogged && !isInWaterCell) {
+      return { valid: false, reason: 'Kelp can only be placed inside water.' };
+    }
     const below = getShortAt(blocks, x, y - 1, z);
-    if (!isFullSolidCubeAt(blocks, x, y - 1, z) && below !== 'kelp') {
+    if (!isFullSolidCubeAt(blocks, x, y - 1, z) && below !== 'kelp' && below !== 'kelp_plant') {
       return { valid: false, reason: 'Kelp requires a full solid block or kelp underneath.' };
+    }
+    if (!isRecheck) {
+      const isKelp = (id: string) => id === 'kelp' || id === 'kelp_plant';
+      const belowCnt = countConsecutiveColumn(blocks, x, y, z, -1, isKelp);
+      const aboveCnt = countConsecutiveColumn(blocks, x, y, z, 1, isKelp);
+      if (1 + belowCnt + aboveCnt > 26) {
+        return { valid: false, reason: 'Kelp can stack up to 26 blocks tall.' };
+      }
     }
     return { valid: true };
   }
   if (s === 'seagrass') {
-    if (!isFullSolidCubeAt(blocks, x, y - 1, z)) {
-      return { valid: false, reason: 'Seagrass requires a full solid block underneath.' };
+    if (!sp.waterlogged && !isInWaterCell) {
+      return { valid: false, reason: 'Seagrass can only be placed inside water.' };
+    }
+    const below = getShortAt(blocks, x, y - 1, z);
+    if (!isFullSolidCubeAt(blocks, x, y - 1, z) && below !== 'seagrass') {
+      return { valid: false, reason: 'Seagrass requires a full solid block or seagrass underneath.' };
     }
     return { valid: true };
   }
   if (s === 'tall_seagrass') {
+    if (!sp.waterlogged && !isInWaterCell) {
+      return { valid: false, reason: 'Tall seagrass can only be placed inside water.' };
+    }
     if (!isFullSolidCubeAt(blocks, x, y - 1, z)) {
       return { valid: false, reason: 'Tall seagrass requires a full solid block underneath.' };
     }
-    if (!skipOccupancy && !isRecheck) {
-      if (y + 1 > GRID_MAX_Y) {
-        return { valid: false, reason: 'Not enough vertical space for tall seagrass.' };
+    if (y + 1 > GRID_MAX_Y) {
+      return { valid: false, reason: 'Not enough vertical space for tall seagrass.' };
+    }
+    if (!isRecheck) {
+      const aboveRaw = blocks[`${x},${y + 1},${z}`];
+      const aboveIsWater = isPlainWaterAt(x, y + 1, z);
+      const aboveIsEmpty = !aboveRaw || !isVoxelCellOccupied(blocks, x, y + 1, z);
+      if (!aboveIsWater && !aboveIsEmpty) {
+        return { valid: false, reason: 'Space blocked above for tall seagrass.' };
       }
-      if (isVoxelCellOccupied(blocks, x, y + 1, z)) {
-        return { valid: false, reason: 'Space blocked above for 2-block tall seagrass.' };
-      }
+    } else if (!hasWaterAt(x, y + 1, z)) {
+      return { valid: false, reason: 'Tall seagrass requires water directly above.' };
     }
     return { valid: true };
   }
@@ -1193,7 +1354,12 @@ export function cascadeRemoveUnsupportedBlocks(
       isSupportRecheck: true,
     });
     if (!res.valid) {
-      delete next[key];
+      const restoredWater = getRestoredWaterSpec(raw);
+      if (restoredWater) {
+        next[key] = restoredWater;
+      } else {
+        delete next[key];
+      }
       detachedKeys.push(key);
       enqueueNeighbors(key);
     }

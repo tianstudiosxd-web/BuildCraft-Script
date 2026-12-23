@@ -4,10 +4,12 @@ import {
   compileBlockForBedrock,
   getDoubleChestPairOffsets,
   isContainerChestBlockIdCanonical,
+  nbtInt,
   type CompiledPaletteEntry,
   type NbtStateValue,
 } from './bedrockBlockCompiler';
 import { toBedrockBlockId } from './bedrockIds';
+import { parseBlockSpec } from './blocks';
 import { entriesFromMap, sanitizeFileName, type ScriptChestItem } from './scriptGenerator';
 
 export type ExportFormat = 'js' | 'mcstructure';
@@ -55,6 +57,7 @@ interface BuiltStructure {
   sizeY: number;
   sizeZ: number;
   layer0: number[];
+  layer1: number[];
   palette: CompiledPaletteEntry[];
   blockEntities: StructureBlockEntity[];
   blockCount: number;
@@ -114,13 +117,15 @@ function buildStructureData(
       sizeY: 1,
       sizeZ: 1,
       layer0: [-1],
+      layer1: [-1],
       palette: [],
       blockEntities: [],
       blockCount: 0,
     };
   }
 
-  const placed: Array<{ x: number; y: number; z: number; entry: CompiledPaletteEntry }> = [];
+  const placed: Array<{ x: number; y: number; z: number; entry: CompiledPaletteEntry; waterEntry?: CompiledPaletteEntry }> = [];
+  const extraPlaced: Array<{ x: number; y: number; z: number; entry: CompiledPaletteEntry; waterEntry?: CompiledPaletteEntry }> = [];
   const rawEntities: Array<{
     x: number;
     y: number;
@@ -142,26 +147,59 @@ function buildStructureData(
   let maxY = -Infinity;
   let maxZ = -Infinity;
 
-  const track = (x: number, y: number, z: number, entry: CompiledPaletteEntry) => {
+  const trackBounds = (x: number, y: number, z: number) => {
     if (x < minX) minX = x;
     if (y < minY) minY = y;
     if (z < minZ) minZ = z;
     if (x > maxX) maxX = x;
     if (y > maxY) maxY = y;
     if (z > maxZ) maxZ = z;
-    placed.push({ x, y, z, entry });
+  };
+
+  const track = (x: number, y: number, z: number, entry: CompiledPaletteEntry, waterEntry?: CompiledPaletteEntry) => {
+    trackBounds(x, y, z);
+    placed.push({ x, y, z, entry, waterEntry });
   };
 
   for (const b of entries) {
     const compiled = compileBlockForBedrock(b.blockId, b.x, b.y, b.z, blocks);
-    track(b.x, b.y, b.z, compiled.primary);
+    const sp = parseBlockSpec(b.blockId);
+    const waterEntry: CompiledPaletteEntry | undefined = sp.waterlogged
+      ? {
+          name: sp.waterlogged === 'flowing_water' ? 'minecraft:flowing_water' : 'minecraft:water',
+          states: { liquid_depth: nbtInt(sp.waterlogged === 'flowing_water' ? Math.max(0, Math.min(8, sp.depth ?? 0)) : 0) },
+          version: BEDROCK_BLOCK_VERSION,
+        }
+      : undefined;
+    track(b.x, b.y, b.z, compiled.primary, waterEntry);
     if (compiled.extra) {
-      track(
-        b.x + compiled.extra.dx,
-        b.y + compiled.extra.dy,
-        b.z + compiled.extra.dz,
-        compiled.extra.entry,
-      );
+      const ex = b.x + compiled.extra.dx;
+      const ey = b.y + compiled.extra.dy;
+      const ez = b.z + compiled.extra.dz;
+      const targetRaw = blocks[`${ex},${ey},${ez}`];
+      let extraWater = waterEntry;
+      if (targetRaw) {
+        const targetSp = parseBlockSpec(targetRaw);
+        if (targetSp.baseId === 'minecraft:water' || targetSp.baseId === 'minecraft:flowing_water') {
+          extraWater = {
+            name: targetSp.baseId,
+            states: {
+              liquid_depth: nbtInt(
+                targetSp.baseId === 'minecraft:flowing_water' ? Math.max(0, Math.min(8, targetSp.depth ?? 0)) : 0,
+              ),
+            },
+            version: BEDROCK_BLOCK_VERSION,
+          };
+        }
+      }
+      trackBounds(ex, ey, ez);
+      extraPlaced.push({
+        x: ex,
+        y: ey,
+        z: ez,
+        entry: compiled.extra.entry,
+        waterEntry: extraWater,
+      });
     }
     for (const ent of compiled.entities) {
       rawEntities.push({
@@ -175,12 +213,16 @@ function buildStructureData(
       });
     }
   }
+  if (extraPlaced.length > 0) {
+    placed.push(...extraPlaced);
+  }
 
   const sizeX = Math.max(1, maxX - minX + 1);
   const sizeY = Math.max(1, maxY - minY + 1);
   const sizeZ = Math.max(1, maxZ - minZ + 1);
   const total = sizeX * sizeY * sizeZ;
   const layer0 = new Array<number>(total).fill(-1);
+  const layer1 = new Array<number>(total).fill(-1);
 
   const palette: CompiledPaletteEntry[] = [];
   const paletteIndexMap = new Map<string, number>();
@@ -203,6 +245,9 @@ function buildStructureData(
     // Exact Bedrock .mcstructure flat order: X-major, Y-middle, Z-minor
     const flatIdx = (rx * sizeY + ry) * sizeZ + rz;
     layer0[flatIdx] = getPaletteIndex(p.entry);
+    if (p.waterEntry) {
+      layer1[flatIdx] = getPaletteIndex(p.waterEntry);
+    }
   }
 
   const entityByIdx = new Map<number, StructureBlockEntity>();
@@ -295,6 +340,7 @@ function buildStructureData(
     sizeY,
     sizeZ,
     layer0,
+    layer1,
     palette,
     blockEntities: Array.from(entityByIdx.values()).sort((a, b) => a.flatIdx - b.flatIdx),
     blockCount: entries.length,
@@ -380,7 +426,7 @@ export function generateMcStructureBinary(
   w.writeByte(TAG_LIST);
   w.writeInt32(2);
   w.writeIntList(data.layer0);
-  w.writeIntList(new Array<number>(data.layer0.length).fill(-1));
+  w.writeIntList(data.layer1);
 
   // entities: TAG_List<TAG_Compound> (empty)
   w.writeTagHeader(TAG_LIST, 'entities');

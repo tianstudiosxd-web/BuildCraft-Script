@@ -10,6 +10,7 @@ import {
   isDoorBlockId,
   isOpaqueFullCubeId,
   isSlabBlockId,
+  isTwoBlockTallPlantId,
   parseBlockSpec,
   resolveBlockDef,
   type BlockFacing,
@@ -602,7 +603,8 @@ function rotateBoxY(b: PixBox, facing: BlockFacing): PixBox {
 }
 
 function isFullCubeBlockId(rawId: string): boolean {
-  const { baseId, double: isDouble } = parseBlockSpec(rawId);
+  const { baseId, double: isDouble, count } = parseBlockSpec(rawId);
+  if (baseId === 'minecraft:snow_layer' && (count ?? 1) >= 8) return true;
   const def = resolveBlockDef(baseId);
   const shape = def.shape ?? 'cube';
   if (shape === 'slab' && isSlabBlockId(rawId) && isDouble) return true;
@@ -819,7 +821,8 @@ function makeVineBoxForWall(side: BlockWallMount): PixBox {
  * which extract exact sub-mesh bounds from buildBlockObject and run through the same union clipper.
  */
 function getExplicitVoxelShapeBoxes(rawId: string, connect: ConnectState): AABB6[] | null {
-  const { baseId, facing, wall, axis } = parseBlockSpec(rawId);
+  const { baseId, facing, wall, axis, count } = parseBlockSpec(rawId);
+  const stackCount = count ?? 1;
   const def = resolveBlockDef(baseId);
   const shape = def.shape ?? 'cube';
   const s = baseId.replace(/^minecraft:/, '');
@@ -939,10 +942,28 @@ function getExplicitVoxelShapeBoxes(rawId: string, connect: ConnectState): AABB6
   if (shape === 'cake') {
     return [pixToWorld([1, 0, 1, 15, 8, 15])];
   }
+  if (shape === 'candle') {
+    const c = Math.max(1, Math.min(4, stackCount));
+    if (s === 'sea_pickle') {
+      if (c === 1) return [pixToWorld([6, 0, 6, 10, 7, 10])];
+      if (c === 2) return [pixToWorld([3, 0, 4, 13, 7, 12])];
+      return [pixToWorld([2, 0, 2, 14, 7, 14])];
+    }
+    if (c === 1) return [pixToWorld([7, 0, 7, 9, 6, 9])];
+    if (c === 2) return [pixToWorld([5, 0, 6, 11, 6, 10])];
+    if (c === 3) return [pixToWorld([5, 0, 5, 10, 6, 11])];
+    return [pixToWorld([5, 0, 5, 11, 6, 11])];
+  }
+  if (s === 'turtle_egg') {
+    const c = Math.max(1, Math.min(4, stackCount));
+    return [pixToWorld(c === 1 ? [3, 0, 3, 8, 7, 8] : [2, 0, 2, 14, 7, 14])];
+  }
   if (s === 'snow_layer') {
-    return [pixToWorld([0, 0, 0, 16, 2, 16])];
+    const layers = Math.max(1, Math.min(8, stackCount));
+    return [pixToWorld([0, 0, 0, 16, layers * 2, 16])];
   }
   if (shape === 'cross') {
+    if (s === 'pointed_dripstone') return [pixToWorld([3, 0, 3, 13, 16, 13])];
     if (s === 'bamboo') return [pixToWorld([6.5, 0, 6.5, 9.5, 16, 9.5])];
     if (s === 'lily_pad' || s === 'waterlily') return [pixToWorld([1, 0, 1, 15, 1.5, 15])];
     if (s === 'sugar_cane' || s === 'reeds') return [pixToWorld([2, 0, 2, 14, 16, 14])];
@@ -1241,10 +1262,7 @@ function resolveVoxelKey(
   iy: number,
   iz: number,
 ): { blockKey: string; x: number; y: number; z: number; isTall: boolean } | null {
-  const isTallDoublePlantId = (rawId: string): boolean => {
-    const s = parseBlockSpec(rawId).baseId.replace(/^minecraft:/, '');
-    return s === 'tall_seagrass';
-  };
+  const isTallDoublePlantId = (rawId: string): boolean => isTwoBlockTallPlantId(rawId);
   const directKey = `${ix},${iy},${iz}`;
   const directId = blocks[directKey];
   if (directId) {
@@ -1322,6 +1340,7 @@ export function raycastVoxelsDDA(
   maxZ: number,
   shapeCache?: BlockShapeCache,
   connectCache?: Map<string, ConnectState>,
+  preferWaterloggedInsideWater = false,
 ): VoxelHit | null {
   const dx = direction.x;
   const dy = direction.y;
@@ -1398,7 +1417,14 @@ export function raycastVoxelsDDA(
   let ny = enterNy;
   let nz = enterNz;
   let bestHit: VoxelHit | null = null;
+  let fallbackWaterHit: VoxelHit | null = null;
   let testedMultiKeys: Set<string> | null = null;
+
+  const isPlainWaterRaw = (rawId: string | undefined): boolean => {
+    if (!rawId) return false;
+    const base = parseBlockSpec(rawId).baseId;
+    return base === 'minecraft:water' || base === 'minecraft:flowing_water';
+  };
 
   const maxSteps = 300;
   for (let step = 0; step < maxSteps; step++) {
@@ -1408,9 +1434,74 @@ export function raycastVoxelsDDA(
 
     if (ix >= minX && ix <= maxX && iy >= minY && iy <= maxY && iz >= minZ && iz <= maxZ) {
       const hit = resolveVoxelKey(blocks, ix, iy, iz);
-      if (hit) {
+      if (!hit) {
+        if (fallbackWaterHit) {
+          return bestHit ?? fallbackWaterHit;
+        }
+      } else {
         const rawId = blocks[hit.blockKey];
-        if (!shapeCache || !rawId || shapeCache.isFullCube(rawId)) {
+        const rawSpec = rawId ? parseBlockSpec(rawId) : null;
+        const isPlainWater = isPlainWaterRaw(rawId);
+        const isWaterlogged = Boolean(rawSpec?.waterlogged);
+
+        if (preferWaterloggedInsideWater && isPlainWater) {
+          if (iy > minY && shapeCache) {
+            const tallBelowKey = `${ix},${iy - 1},${iz}`;
+            const tallBelowId = blocks[tallBelowKey];
+            if (tallBelowId && isTwoBlockTallPlantId(tallBelowId)) {
+              const tallShape = shapeCache.getShape(tallBelowId, connectCache?.get(tallBelowKey));
+              const obbHit = intersectRayOBBs(
+                origin.x - ix,
+                origin.y - (iy - 1 + 0.5),
+                origin.z - iz,
+                direction,
+                tMax,
+                tallShape.obbs,
+              );
+              if (obbHit) {
+                return {
+                  blockKey: tallBelowKey,
+                  x: ix,
+                  y: iy - 1,
+                  z: iz,
+                  isTall: true,
+                  point: new THREE.Vector3(
+                    origin.x + dx * obbHit.t,
+                    origin.y + dy * obbHit.t,
+                    origin.z + dz * obbHit.t,
+                  ),
+                  normal: obbHit.normal,
+                  distance: obbHit.t,
+                };
+              }
+            }
+          }
+          if (!fallbackWaterHit) {
+            let fnx = nx;
+            let fny = ny;
+            let fnz = nz;
+            if (fnx === 0 && fny === 0 && fnz === 0) {
+              const ax = Math.abs(dx);
+              const ay = Math.abs(dy);
+              const az = Math.abs(dz);
+              if (ay >= ax && ay >= az) fny = dy > 0 ? -1 : 1;
+              else if (ax >= az) fnx = dx > 0 ? -1 : 1;
+              else fnz = dz > 0 ? -1 : 1;
+            }
+            fallbackWaterHit = {
+              blockKey: hit.blockKey,
+              x: hit.x,
+              y: hit.y,
+              z: hit.z,
+              isTall: hit.isTall,
+              point: new THREE.Vector3(origin.x + dx * curT, origin.y + dy * curT, origin.z + dz * curT),
+              normal: [fnx, fny, fnz],
+              distance: curT,
+            };
+          }
+        } else if (fallbackWaterHit && !isWaterlogged) {
+          return bestHit ?? fallbackWaterHit;
+        } else if (!shapeCache || !rawId || shapeCache.isFullCube(rawId)) {
           if (nx === 0 && ny === 0 && nz === 0) {
             const ax = Math.abs(dx);
             const ay = Math.abs(dy);
@@ -1464,6 +1555,9 @@ export function raycastVoxelsDDA(
                 normal: obbHit.normal,
                 distance: obbHit.t,
               };
+              if (fallbackWaterHit && isWaterlogged) {
+                return bestHit;
+              }
             }
           }
         }
@@ -1497,7 +1591,7 @@ export function raycastVoxelsDDA(
     }
   }
 
-  return bestHit;
+  return bestHit ?? fallbackWaterHit;
 }
 
 /**

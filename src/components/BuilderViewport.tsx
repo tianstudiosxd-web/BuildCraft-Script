@@ -13,13 +13,17 @@ import {
   formatBlockSpec,
   getBlockConnectMap,
   getPottedBlockIdForPlant,
+  getSameCellStackMax,
   getStackablePlantGroup,
+  getTallPlantUpgradeId,
   isAxisRotatableId,
   isChestBlockId,
   isDoorBlockId,
   isFlowerPotBlockId,
   isSlabBlockId,
   isTrapdoorBlockId,
+  isTwoBlockTallPlantId,
+  isWaterloggablePlantId,
   normalToWallMount,
   parseBlockSpec,
   updateBlockConnectForKeys,
@@ -30,7 +34,7 @@ import {
   type BlockVertical,
   type BlockWallMount,
 } from '../lib/blocks';
-import { validateBlockPlacement } from '../lib/placementRules';
+import { isSturdyFaceAt, validateBlockPlacement } from '../lib/placementRules';
 import {
   BlockShapeCache,
   MinecraftChunkMesher,
@@ -2326,15 +2330,31 @@ export const BuilderViewport = memo(function BuilderViewport({
             (nextId && getStackablePlantGroup(nextId)) ||
             (prevId && getStackablePlantGroup(prevId)) ||
             null;
-          if (plantGroup === 'bamboo') {
+          if (plantGroup === 'bamboo' || plantGroup === 'big_dripleaf' || plantGroup === 'small_dripleaf') {
             for (let dy = cy - 1; dy >= 0; dy--) {
               const nk = `${cx},${dy},${cz}`;
-              if (!targetBlocks[nk] || getStackablePlantGroup(targetBlocks[nk]) !== 'bamboo') break;
+              if (!targetBlocks[nk] || getStackablePlantGroup(targetBlocks[nk]) !== plantGroup) break;
               affected.add(nk);
             }
             for (let dy = cy + 1; dy <= MAX_HEIGHT; dy++) {
               const nk = `${cx},${dy},${cz}`;
-              if (!targetBlocks[nk] || getStackablePlantGroup(targetBlocks[nk]) !== 'bamboo') break;
+              if (!targetBlocks[nk] || getStackablePlantGroup(targetBlocks[nk]) !== plantGroup) break;
+              affected.add(nk);
+            }
+          }
+          // Propagate vertical column updates for pointed dripstone thickness stages (tip/frustum/middle/base/merge)
+          const isDripstoneChange =
+            (nextId && parseBlockSpec(nextId).baseId === 'minecraft:pointed_dripstone') ||
+            (prevId && parseBlockSpec(prevId).baseId === 'minecraft:pointed_dripstone');
+          if (isDripstoneChange) {
+            for (let dy = cy - 1; dy >= 0; dy--) {
+              const nk = `${cx},${dy},${cz}`;
+              if (!targetBlocks[nk] || parseBlockSpec(targetBlocks[nk]).baseId !== 'minecraft:pointed_dripstone') break;
+              affected.add(nk);
+            }
+            for (let dy = cy + 1; dy <= MAX_HEIGHT; dy++) {
+              const nk = `${cx},${dy},${cz}`;
+              if (!targetBlocks[nk] || parseBlockSpec(targetBlocks[nk]).baseId !== 'minecraft:pointed_dripstone') break;
               affected.add(nk);
             }
           }
@@ -2550,13 +2570,13 @@ export const BuilderViewport = memo(function BuilderViewport({
       if (m !== 'place') attachFace.visible = false;
       const effAuto = forceAuto || isFreeCam || propsRef.current.autoFace;
       const selId = propsRef.current.selectedBlockId;
-      const def = BLOCK_MAP.get(selId);
+      const def = selId ? BLOCK_MAP.get(selId) : undefined;
       const isStair = def?.shape === 'stairs';
-      const isSlab = isSlabBlockId(selId);
+      const isSlab = selId ? isSlabBlockId(selId) : false;
       const isHopper = selId === 'minecraft:hopper';
-      const isAxis = isAxisRotatableId(selId);
+      const isAxis = selId ? isAxisRotatableId(selId) : false;
       const curFacing = getEffectiveFacing(effAuto);
-      const showDirPreview = m === 'place' || m === 'replace';
+      const showDirPreview = (m === 'place' || m === 'replace') && Boolean(selId);
       const curHalf: BlockHalf = showDirPreview && (isStair || isSlab) ? (halfOverride ?? lastHalf) : 'bottom';
       const curVertical: BlockVertical =
         showDirPreview && (def?.verticalRotatable || isHopper)
@@ -2784,6 +2804,14 @@ export const BuilderViewport = memo(function BuilderViewport({
       _pointerNdc.x = ndcX;
       _pointerNdc.y = ndcY;
 
+      const curMode = propsRef.current.mode;
+      const selIdForRay = propsRef.current.selectedBlockId;
+      const preferInnerWaterlogged =
+        curMode === 'delete' ||
+        curMode === 'select' ||
+        curMode === 'rotate' ||
+        curMode === 'interact' ||
+        (curMode === 'place' && (isWaterloggablePlantId(selIdForRay) || Boolean(getTallPlantUpgradeId(selIdForRay))));
       raycaster.setFromCamera(_pointerNdc, camera);
       const voxelHit = raycastVoxelsDDA(
         raycaster.ray.origin,
@@ -2798,8 +2826,11 @@ export const BuilderViewport = memo(function BuilderViewport({
         GRID_HALF - 1,
         shapeCache,
         connectCache,
+        preferInnerWaterlogged,
       );
-      const curMode = propsRef.current.mode;
+      if ((curMode === 'place' || curMode === 'replace') && !propsRef.current.selectedBlockId) {
+        return null;
+      }
       const effFacing = getEffectiveFacing(forceAuto);
 
       if (voxelHit) {
@@ -2867,6 +2898,82 @@ export const BuilderViewport = memo(function BuilderViewport({
               };
             }
           }
+          const selId = propsRef.current.selectedBlockId;
+          const isPlainWaterSpec = (r: string | undefined): boolean => {
+            if (!r) return false;
+            const b = parseBlockSpec(r).baseId;
+            return b === 'minecraft:water' || b === 'minecraft:flowing_water';
+          };
+          const selIsPlainWater = selId === 'minecraft:water' || selId === 'minecraft:flowing_water';
+          // Holding a waterloggable sea plant and clicking a water block -> place INSIDE water
+          if (hitRawId && isPlainWaterSpec(hitRawId) && isWaterloggablePlantId(selId)) {
+            const [bx, by, bz] = parseBlockKey(blockKey);
+            let ty = by;
+            if (normal[1] > 0.5) {
+              while (ty > 0 && isPlainWaterSpec(propsRef.current.blocks[makeBlockKey(bx, ty - 1, bz)])) {
+                ty--;
+              }
+            }
+            if (selId === 'minecraft:seagrass' && ty > 0) {
+              const belowKey = makeBlockKey(bx, ty - 1, bz);
+              const belowRaw = propsRef.current.blocks[belowKey];
+              if (belowRaw) {
+                const belowSp = parseBlockSpec(belowRaw);
+                if (belowSp.baseId === 'minecraft:seagrass' && belowSp.waterlogged) {
+                  return {
+                    coord: [bx, ty - 1, bz],
+                    hitBlockKey: belowKey,
+                    ctx: { normal: [0, 1, 0], facing: belowSp.facing, half: 'bottom', vertical: 'none', axis: 'y' },
+                  };
+                }
+              }
+            }
+            const targetKey = makeBlockKey(bx, ty, bz);
+            return {
+              coord: [bx, ty, bz],
+              hitBlockKey: targetKey,
+              ctx: { normal, facing: effFacing, half: 'bottom', vertical: 'none', axis: 'y' },
+            };
+          }
+          // Holding water and clicking a dry waterloggable plant -> waterlog it
+          if (
+            hitRawId &&
+            selIsPlainWater &&
+            isWaterloggablePlantId(hitRawId) &&
+            !parseBlockSpec(hitRawId).waterlogged
+          ) {
+            const [bx, by, bz] = parseBlockKey(blockKey);
+            return {
+              coord: [bx, by, bz],
+              hitBlockKey: blockKey,
+              ctx: { normal: [0, 1, 0], facing: effFacing, half: 'bottom', vertical: 'none', axis: 'y' },
+            };
+          }
+          // Same-cell stacking (snow layers, candles, sea pickles, turtle eggs, pink petals, wildflowers, leaf litter)
+          const sameCellMax = getSameCellStackMax(selId);
+          if (hitRawId && sameCellMax > 0) {
+            const hitSpec = parseBlockSpec(hitRawId);
+            if (hitSpec.baseId === selId && (hitSpec.count ?? 1) < sameCellMax) {
+              const [bx, by, bz] = parseBlockKey(blockKey);
+              return {
+                coord: [bx, by, bz],
+                hitBlockKey: blockKey,
+                ctx: { normal: [0, 1, 0], facing: hitSpec.facing, half: 'bottom', vertical: 'none', axis: 'y' },
+              };
+            }
+          }
+          const tallUpgradeId = getTallPlantUpgradeId(selId);
+          if (hitRawId && tallUpgradeId) {
+            const hitSpec = parseBlockSpec(hitRawId);
+            if (hitSpec.baseId === selId) {
+              const [bx, by, bz] = parseBlockKey(blockKey);
+              return {
+                coord: [bx, by, bz],
+                hitBlockKey: blockKey,
+                ctx: { normal: [0, 1, 0], facing: hitSpec.facing, half: 'bottom', vertical: 'none', axis: 'y' },
+              };
+            }
+          }
         }
         const hitRawId = propsRef.current.blocks[blockKey];
         const isBed = Boolean(hitRawId && BLOCK_MAP.get(parseBlockSpec(hitRawId).baseId)?.shape === 'bed');
@@ -2881,8 +2988,26 @@ export const BuilderViewport = memo(function BuilderViewport({
         if (nx < -GRID_HALF || nx >= GRID_HALF || nz < -GRID_HALF || nz >= GRID_HALF || ny < 0 || ny > MAX_HEIGHT) {
           return null;
         }
-        if (curMode === 'place' && isVoxelCellOccupied(propsRef.current.blocks, nx, ny, nz)) {
-          return null;
+        if (curMode === 'place') {
+          const selIdCur = propsRef.current.selectedBlockId;
+          const adjTallUpgrade = getTallPlantUpgradeId(selIdCur);
+          if (adjTallUpgrade) {
+            const adjKey = makeBlockKey(nx, ny, nz);
+            const adjRaw = propsRef.current.blocks[adjKey];
+            if (adjRaw) {
+              const adjSp = parseBlockSpec(adjRaw);
+              if (adjSp.baseId === selIdCur) {
+                return {
+                  coord: [nx, ny, nz],
+                  hitBlockKey: adjKey,
+                  ctx: { normal: [0, 1, 0], facing: adjSp.facing, half: 'bottom', vertical: 'none', axis: 'y' },
+                };
+              }
+            }
+          }
+          if (isVoxelCellOccupied(propsRef.current.blocks, nx, ny, nz)) {
+            return null;
+          }
         }
         let half: BlockHalf = 'bottom';
         if (normal[1] < -0.5) {
@@ -3002,15 +3127,117 @@ export const BuilderViewport = memo(function BuilderViewport({
               );
             })(),
         );
+      const selIdForHover = propsRef.current.selectedBlockId;
+      const isPlainWaterRaw = (r: string | undefined): boolean => {
+        if (!r) return false;
+        const b = parseBlockSpec(r).baseId;
+        return b === 'minecraft:water' || b === 'minecraft:flowing_water';
+      };
+      const isSelPlainWater = selIdForHover === 'minecraft:water' || selIdForHover === 'minecraft:flowing_water';
+      const isWaterPlaceTarget =
+        propsRef.current.mode === 'place' &&
+        !isLockedSlot &&
+        !isPotTarget &&
+        !isSlabMergeTarget &&
+        Boolean(potHitRaw && isPlainWaterRaw(potHitRaw) && isWaterloggablePlantId(selIdForHover));
+      const isWaterlogAddTarget =
+        propsRef.current.mode === 'place' &&
+        !isLockedSlot &&
+        !isPotTarget &&
+        !isSlabMergeTarget &&
+        !isWaterPlaceTarget &&
+        Boolean(
+          potHitRaw &&
+            isSelPlainWater &&
+            isWaterloggablePlantId(potHitRaw) &&
+            !parseBlockSpec(potHitRaw).waterlogged,
+        );
+      const isWaterlogTarget = isWaterPlaceTarget || isWaterlogAddTarget;
+      const tallUpgradeId = getTallPlantUpgradeId(selIdForHover);
+      const isTallPlantUpgradeTarget =
+        propsRef.current.mode === 'place' &&
+        !isLockedSlot &&
+        !isPotTarget &&
+        !isSlabMergeTarget &&
+        !isWaterlogTarget &&
+        Boolean(
+          tallUpgradeId &&
+            ((potHitRaw &&
+              parseBlockSpec(potHitRaw).baseId === selIdForHover &&
+              (!isTwoBlockTallPlantId(tallUpgradeId)
+                ? true
+                : tallUpgradeId === 'minecraft:tall_seagrass'
+                ? y + 1 <= MAX_HEIGHT &&
+                  (isPlainWaterRaw(propsRef.current.blocks[makeBlockKey(x, y + 1, z)]) ||
+                    !isVoxelCellOccupied(propsRef.current.blocks, x, y + 1, z))
+                : y + 1 <= MAX_HEIGHT && !isVoxelCellOccupied(propsRef.current.blocks, x, y + 1, z))) ||
+              (!propsRef.current.blocks[key] &&
+                y > 0 &&
+                y <= MAX_HEIGHT &&
+                (() => {
+                  const belowRaw = propsRef.current.blocks[makeBlockKey(x, y - 1, z)];
+                  return Boolean(belowRaw && parseBlockSpec(belowRaw).baseId === selIdForHover);
+                })())),
+        );
+      const sameCellMaxHover = getSameCellStackMax(selIdForHover);
+      let sameCellCurCount = 0;
+      const isSameCellStackTarget =
+        propsRef.current.mode === 'place' &&
+        !isLockedSlot &&
+        !isPotTarget &&
+        !isSlabMergeTarget &&
+        !isWaterlogTarget &&
+        sameCellMaxHover > 0 &&
+        Boolean(
+          potHitRaw &&
+            (() => {
+              const sp = parseBlockSpec(potHitRaw);
+              sameCellCurCount = sp.count ?? 1;
+              return sp.baseId === selIdForHover && sameCellCurCount < sameCellMaxHover;
+            })(),
+        );
       const curMode = propsRef.current.mode;
-      let isInvalidPlacement = false;
-      if (curMode === 'place' && !isLockedSlot && !isPotTarget && !isSlabMergeTarget) {
+      const isBlockedTallUpgrade =
+        curMode === 'place' &&
+        !isLockedSlot &&
+        !isPotTarget &&
+        !isSlabMergeTarget &&
+        !isTallPlantUpgradeTarget &&
+        Boolean(potHitRaw && tallUpgradeId && parseBlockSpec(potHitRaw).baseId === selIdForHover);
+      let isInvalidPlacement = isBlockedTallUpgrade;
+      if (
+        curMode === 'place' &&
+        !isLockedSlot &&
+        !isPotTarget &&
+        !isSlabMergeTarget &&
+        !isTallPlantUpgradeTarget &&
+        !isBlockedTallUpgrade &&
+        !isWaterlogAddTarget &&
+        !isSameCellStackTarget
+      ) {
         const selId = propsRef.current.selectedBlockId;
         const selDef = BLOCK_MAP.get(selId);
         const effAutoFace = isFreeCam || propsRef.current.autoFace;
         const hitWall = normalToWallMount(target.ctx.normal[0], target.ctx.normal[1], target.ctx.normal[2]);
-        const usedWall: BlockWallMount =
+        let usedWall: BlockWallMount =
           selDef?.wallMountable && !effAutoFace ? propsRef.current.manualWall : hitWall;
+        if (selId === 'minecraft:pointed_dripstone') {
+          if (!effAutoFace) {
+            usedWall = propsRef.current.manualWall === 'ceiling' ? 'ceiling' : 'floor';
+          } else if (hitWall !== 'floor' && hitWall !== 'ceiling') {
+            const belowRaw = y > 0 ? propsRef.current.blocks[makeBlockKey(x, y - 1, z)] : undefined;
+            const belowSp = belowRaw ? parseBlockSpec(belowRaw) : null;
+            const aboveRaw = y < MAX_HEIGHT ? propsRef.current.blocks[makeBlockKey(x, y + 1, z)] : undefined;
+            const aboveSp = aboveRaw ? parseBlockSpec(aboveRaw) : null;
+            const canFloor =
+              isSturdyFaceAt(propsRef.current.blocks, x, y - 1, z, 'top') ||
+              (belowSp?.baseId === 'minecraft:pointed_dripstone' && belowSp.wall !== 'ceiling');
+            const canCeiling =
+              isSturdyFaceAt(propsRef.current.blocks, x, y + 1, z, 'bottom') ||
+              (aboveSp?.baseId === 'minecraft:pointed_dripstone' && aboveSp.wall === 'ceiling');
+            usedWall = canFloor ? 'floor' : canCeiling ? 'ceiling' : 'floor';
+          }
+        }
         let usedFacing = effAutoFace ? target.ctx.facing : propsRef.current.facing;
         let usedVertical = effAutoFace
           ? target.ctx.vertical
@@ -3028,8 +3255,30 @@ export const BuilderViewport = memo(function BuilderViewport({
             usedFacing = opp[hitWall];
           }
         }
-        const previewSpec = formatBlockSpec(selId, usedFacing, usedWall, target.ctx.half, usedVertical, target.ctx.axis);
-        isInvalidPlacement = !validateBlockPlacement(previewSpec, x, y, z, propsRef.current.blocks).valid;
+        const wlSpec =
+          isWaterPlaceTarget && potHitRaw
+            ? parseBlockSpec(potHitRaw)
+            : null;
+        const wlKind = wlSpec
+          ? wlSpec.baseId === 'minecraft:flowing_water'
+            ? 'flowing_water'
+            : 'water'
+          : undefined;
+        const previewSpec = formatBlockSpec(
+          selId,
+          usedFacing,
+          usedWall,
+          target.ctx.half,
+          usedVertical,
+          target.ctx.axis,
+          false,
+          false,
+          wlSpec?.depth,
+          wlKind,
+        );
+        isInvalidPlacement = !validateBlockPlacement(previewSpec, x, y, z, propsRef.current.blocks, {
+          skipOccupancy: isWaterPlaceTarget,
+        }).valid;
       }
       const outlineKey =
         target.hitBlockKey && propsRef.current.blocks[target.hitBlockKey]
@@ -3039,14 +3288,14 @@ export const BuilderViewport = memo(function BuilderViewport({
           : null;
       const existingRawId = outlineKey ? propsRef.current.blocks[outlineKey] : undefined;
       const existingConnectKey = existingRawId && outlineKey ? (connectCache.get(outlineKey)?.key ?? '') : '';
-      const sig = `${key}|${outlineKey ?? ''}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${curMode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${propsRef.current.facing}|${propsRef.current.manualWall}|${propsRef.current.manualVertical}|${isLockedSlot ? 1 : 0}|${isInvalidPlacement ? 1 : 0}|${isPotTarget ? 1 : 0}|${isSlabMergeTarget ? 1 : 0}|${existingRawId ?? ''}|${existingConnectKey}`;
+      const sig = `${key}|${outlineKey ?? ''}|${target.ctx.normal[0]},${target.ctx.normal[1]},${target.ctx.normal[2]}|${target.ctx.half}|${target.ctx.vertical}|${target.ctx.axis}|${target.ctx.facing}|${curMode}|${propsRef.current.selectedBlockId}|${propsRef.current.autoFace ? 1 : 0}|${propsRef.current.facing}|${propsRef.current.manualWall}|${propsRef.current.manualVertical}|${isLockedSlot ? 1 : 0}|${isInvalidPlacement ? 1 : 0}|${isPotTarget ? 1 : 0}|${isSlabMergeTarget ? 1 : 0}|${isTallPlantUpgradeTarget ? 1 : 0}|${isSameCellStackTarget ? sameCellCurCount : 0}|${isWaterPlaceTarget ? 1 : 0}|${isWaterlogAddTarget ? 1 : 0}|${existingRawId ?? ''}|${existingConnectKey}`;
       if (sig === lastHoverSig) return;
       lastHoverSig = sig;
 
       indicatorGroup.position.set(x, y + 0.5, z);
       indicatorGroup.visible = true;
 
-      if (curMode === 'place' && !isLockedSlot && !isInvalidPlacement && !isPotTarget && !isSlabMergeTarget) {
+      if (curMode === 'place' && !isLockedSlot && !isInvalidPlacement && !isPotTarget && !isSlabMergeTarget && !isTallPlantUpgradeTarget && !isSameCellStackTarget && !isWaterlogTarget) {
         const [hnx, hny, hnz] = target.ctx.normal;
         attachFace.visible = true;
         attachFace.position.set(-hnx * 0.495, -hny * 0.495, -hnz * 0.495);
@@ -3094,6 +3343,42 @@ export const BuilderViewport = memo(function BuilderViewport({
           orientRef.current.textContent = 'FULL SLAB';
         }
         lastLabelKey = 'FULL SLAB';
+      } else if (isWaterlogTarget) {
+        indicatorLineMat.color.set('#06b6d4');
+        indicatorLineMat.opacity = 0.9;
+        indicatorFillMat.color.set('#06b6d4');
+        indicatorFillMat.opacity = 0.09;
+        dropGuideMat.color.set('#06b6d4');
+        const wlLabel = isWaterlogAddTarget ? 'WATERLOG' : 'IN WATER';
+        if (orientRef.current) {
+          orientRef.current.textContent = wlLabel;
+        }
+        lastLabelKey = wlLabel;
+      } else if (isSameCellStackTarget) {
+        indicatorLineMat.color.set('#10b981');
+        indicatorLineMat.opacity = 0.88;
+        indicatorFillMat.color.set('#10b981');
+        indicatorFillMat.opacity = 0.08;
+        dropGuideMat.color.set('#10b981');
+        const nextCount = sameCellCurCount + 1;
+        const stackLabel =
+          selIdForHover === 'minecraft:snow_layer'
+            ? `LAYER ${nextCount}/8`
+            : `STACK ${nextCount}/${sameCellMaxHover}`;
+        if (orientRef.current) {
+          orientRef.current.textContent = stackLabel;
+        }
+        lastLabelKey = stackLabel;
+      } else if (isTallPlantUpgradeTarget) {
+        indicatorLineMat.color.set('#10b981');
+        indicatorLineMat.opacity = 0.88;
+        indicatorFillMat.color.set('#10b981');
+        indicatorFillMat.opacity = 0.08;
+        dropGuideMat.color.set('#10b981');
+        if (orientRef.current) {
+          orientRef.current.textContent = 'TALL PLANT';
+        }
+        lastLabelKey = 'TALL PLANT';
       }
 
       // Sync occluded X-ray pass color & opacity so edges hidden behind other blocks remain visible
@@ -3109,7 +3394,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         indicatorWire.geometry = shape.line2Geo;
         indicatorWireOccluded.geometry = shape.line2Geo;
         const hideFillOnPlainPlace =
-          curMode === 'place' && !isLockedSlot && !isInvalidPlacement && !isPotTarget && !isSlabMergeTarget;
+          curMode === 'place' && !isLockedSlot && !isInvalidPlacement && !isPotTarget && !isSlabMergeTarget && !isTallPlantUpgradeTarget && !isSameCellStackTarget && !isWaterlogTarget;
         if (!hideFillOnPlainPlace && indicatorFillMat.opacity > 0.001) {
           if (!shape.isFullCube) {
             indicatorShapeFill.geometry = shape.fillGeo;
@@ -3797,6 +4082,7 @@ export const BuilderViewport = memo(function BuilderViewport({
           GRID_HALF - 1,
           shapeCache,
           connectCache,
+          true,
         );
         if (voxelHit) {
           const { blockKey } = voxelHit;

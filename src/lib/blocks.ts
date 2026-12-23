@@ -113,6 +113,8 @@ export interface BlockSpec {
   open?: boolean;
   double?: boolean;
   depth?: number;
+  waterlogged?: 'water' | 'flowing_water';
+  count?: number;
 }
 
 export interface BlockDefinition {
@@ -656,7 +658,7 @@ function normalizeDirectionFlags(def: BlockDefinition): BlockDefinition {
     return next;
   }
 
-  // Wall + floor + ceiling mountable (rods, amethyst crystals, and ALL buttons)
+  // Wall + floor + ceiling mountable (rods, amethyst crystals, pointed dripstone, and ALL buttons)
   if (
     s === 'lightning_rod' ||
     s === 'end_rod' ||
@@ -664,6 +666,7 @@ function normalizeDirectionFlags(def: BlockDefinition): BlockDefinition {
     s === 'medium_amethyst_bud' ||
     s === 'large_amethyst_bud' ||
     s === 'amethyst_cluster' ||
+    s === 'pointed_dripstone' ||
     s.endsWith('_button')
   ) {
     next.wallMountable = true;
@@ -717,6 +720,7 @@ function normalizeDirectionFlags(def: BlockDefinition): BlockDefinition {
     s === 'sniffer_egg' ||
     s === 'calibrated_sculk_sensor' ||
     s === 'big_dripleaf' ||
+    s === 'big_dripleaf_stem' ||
     s === 'small_dripleaf' ||
     s === 'rail' ||
     s === 'golden_rail' ||
@@ -793,6 +797,48 @@ export function isAxisRotatableId(rawId: string): boolean {
   return matchesAxisRotatableName(baseId);
 }
 
+export function getSameCellStackMax(rawId: string): number {
+  const bracketIdx = rawId.indexOf('[');
+  const baseId = toBedrockBlockId(bracketIdx === -1 ? rawId : rawId.slice(0, bracketIdx));
+  const s = baseId.replace(/^minecraft:/, '');
+  if (s === 'snow_layer') return 8;
+  if (
+    s === 'candle' ||
+    (s.endsWith('_candle') && !s.endsWith('candle_cake')) ||
+    s === 'sea_pickle' ||
+    s === 'turtle_egg' ||
+    s === 'pink_petals' ||
+    s === 'wildflowers' ||
+    s === 'leaf_litter'
+  ) {
+    return 4;
+  }
+  return 0;
+}
+
+export function getVerticalStackMax(rawId: string): number | null {
+  const bracketIdx = rawId.indexOf('[');
+  const baseId = toBedrockBlockId(bracketIdx === -1 ? rawId : rawId.slice(0, bracketIdx));
+  const s = baseId.replace(/^minecraft:/, '');
+  if (s === 'sugar_cane' || s === 'reeds' || s === 'cactus') return 3;
+  if (s === 'bamboo' || s === 'bamboo_sapling') return 16;
+  if (
+    s === 'kelp' ||
+    s === 'kelp_plant' ||
+    s === 'twisting_vines' ||
+    s === 'twisting_vines_plant' ||
+    s === 'weeping_vines' ||
+    s === 'weeping_vines_plant' ||
+    s === 'cave_vines' ||
+    s === 'cave_vines_plant' ||
+    s === 'cave_vines_body_with_berries' ||
+    s === 'cave_vines_head_with_berries'
+  ) {
+    return 26;
+  }
+  return null;
+}
+
 export function parseBlockSpec(rawId: string): BlockSpec {
   const bracketIdx = rawId.indexOf('[');
   if (bracketIdx === -1) {
@@ -813,6 +859,8 @@ export function parseBlockSpec(rawId: string): BlockSpec {
   const openMatch = meta.match(/open=(true|false)/);
   const doubleMatch = meta.match(/double=(true|false)/);
   const depthMatch = meta.match(/depth=(\d+)/);
+  const waterloggedMatch = meta.match(/waterlogged=(water|flowing_water)/);
+  const countMatch = meta.match(/count=(\d+)/);
 
   const rawFacing = facingMatch ? facingMatch[1] : null;
   const vertical: BlockVertical =
@@ -825,6 +873,7 @@ export function parseBlockSpec(rawId: string): BlockSpec {
       : 'none';
   const facing: BlockFacing =
     !rawFacing || rawFacing === 'up' || rawFacing === 'down' ? 'north' : (rawFacing as BlockFacing);
+  const parsedCount = countMatch ? Math.max(1, Math.min(8, Number(countMatch[1]) || 1)) : undefined;
 
   return {
     baseId,
@@ -836,6 +885,10 @@ export function parseBlockSpec(rawId: string): BlockSpec {
     open: openMatch ? openMatch[1] === 'true' : false,
     double: doubleMatch ? doubleMatch[1] === 'true' : false,
     depth: depthMatch ? Math.max(0, Math.min(8, Number(depthMatch[1]))) : undefined,
+    waterlogged: waterloggedMatch
+      ? (waterloggedMatch[1] as 'water' | 'flowing_water')
+      : undefined,
+    count: parsedCount && parsedCount > 1 ? parsedCount : undefined,
   };
 }
 
@@ -849,8 +902,32 @@ export function formatBlockSpec(
   open = false,
   isDouble = false,
   depth?: number,
+  waterlogged?: 'water' | 'flowing_water',
+  count?: number,
 ): string {
   const def = BLOCK_MAP.get(baseId);
+  const stackMax = getSameCellStackMax(baseId);
+  const normCount =
+    count !== undefined && stackMax > 0
+      ? Math.max(1, Math.min(stackMax, Math.round(count)))
+      : undefined;
+  const applyExtras = (spec: string): string => {
+    const extras: string[] = [];
+    if (normCount !== undefined && normCount > 1) {
+      extras.push(`count=${normCount}`);
+    }
+    if (waterlogged) {
+      extras.push(`waterlogged=${waterlogged}`);
+      if (waterlogged === 'flowing_water' && depth !== undefined && depth > 0) {
+        extras.push(`depth=${Math.max(0, Math.min(8, Math.round(depth)))}`);
+      }
+    }
+    if (extras.length === 0) return spec;
+    const bIdx = spec.indexOf('[');
+    if (bIdx === -1) return `${spec}[${extras.join(',')}]`;
+    const inner = spec.slice(bIdx + 1, spec.lastIndexOf(']'));
+    return `${spec.slice(0, bIdx)}[${inner},${extras.join(',')}]`;
+  };
   if (
     (baseId === 'minecraft:flowing_water' || baseId === 'minecraft:flowing_lava') &&
     depth !== undefined &&
@@ -858,39 +935,42 @@ export function formatBlockSpec(
   ) {
     return `${baseId}[depth=${Math.max(0, Math.min(8, Math.round(depth)))}]`;
   }
+  if (baseId === 'minecraft:pointed_dripstone') {
+    return applyExtras(wall === 'ceiling' ? `${baseId}[wall=ceiling]` : baseId);
+  }
   if (baseId.endsWith('_slab') && def?.shape === 'slab' && isDouble) {
-    return `${baseId}[double=true]`;
+    return applyExtras(`${baseId}[double=true]`);
   }
   if (isAxisRotatableId(baseId)) {
-    return axis !== 'y' ? `${baseId}[axis=${axis}]` : baseId;
+    return applyExtras(axis !== 'y' ? `${baseId}[axis=${axis}]` : baseId);
   }
   if (isHopperId(baseId)) {
-    if (vertical === 'down' || vertical === 'up') return baseId;
-    return `${baseId}[facing=${facing}]`;
+    if (vertical === 'down' || vertical === 'up') return applyExtras(baseId);
+    return applyExtras(`${baseId}[facing=${facing}]`);
   }
   if (isTopFrontVerticalId(baseId)) {
-    if (vertical === 'up') return baseId;
-    if (vertical === 'down') return `${baseId}[facing=down]`;
-    return `${baseId}[facing=${facing}]`;
+    if (vertical === 'up') return applyExtras(baseId);
+    if (vertical === 'down') return applyExtras(`${baseId}[facing=down]`);
+    return applyExtras(`${baseId}[facing=${facing}]`);
   }
   if (isLeverId(baseId) || def?.shape === 'button') {
     const isEW = facing === 'east' || facing === 'west';
     if (wall === 'floor') {
-      return isEW ? `${baseId}[facing=east]` : baseId;
+      return applyExtras(isEW ? `${baseId}[facing=east]` : baseId);
     }
     if (wall === 'ceiling') {
-      return isEW ? `${baseId}[wall=ceiling,facing=east]` : `${baseId}[wall=ceiling]`;
+      return applyExtras(isEW ? `${baseId}[wall=ceiling,facing=east]` : `${baseId}[wall=ceiling]`);
     }
-    return `${baseId}[wall=${wall}]`;
+    return applyExtras(`${baseId}[wall=${wall}]`);
   }
   if (def?.wallMountable && wall !== 'floor') {
     if (wall === 'ceiling' && !def.ceilingMountable) {
-      return baseId;
+      return applyExtras(baseId);
     }
-    return `${baseId}[wall=${wall}]`;
+    return applyExtras(`${baseId}[wall=${wall}]`);
   }
   if (def?.verticalRotatable && vertical !== 'none') {
-    return `${baseId}[facing=${vertical}]`;
+    return applyExtras(`${baseId}[facing=${vertical}]`);
   }
   if (def?.shape === 'trapdoor') {
     const parts: string[] = [];
@@ -899,7 +979,7 @@ export function formatBlockSpec(
     }
     if (half === 'top') parts.push('half=top');
     if (open) parts.push('open=true');
-    return parts.length > 0 ? `${baseId}[${parts.join(',')}]` : baseId;
+    return applyExtras(parts.length > 0 ? `${baseId}[${parts.join(',')}]` : baseId);
   }
   if (def?.shape === 'door') {
     const parts: string[] = [];
@@ -907,18 +987,35 @@ export function formatBlockSpec(
       parts.push(`facing=${facing}`);
     }
     if (open) parts.push('open=true');
-    return parts.length > 0 ? `${baseId}[${parts.join(',')}]` : baseId;
+    return applyExtras(parts.length > 0 ? `${baseId}[${parts.join(',')}]` : baseId);
   }
   if (baseId.endsWith('_slab') && def?.shape === 'slab' && half === 'top') {
-    return `${baseId}[half=top]`;
+    return applyExtras(`${baseId}[half=top]`);
   }
   if ((def?.shape === 'stairs' || def?.shape === 'slab') && half === 'top') {
-    return `${baseId}[facing=${facing},half=top]`;
+    return applyExtras(`${baseId}[facing=${facing},half=top]`);
   }
   if (def?.rotatable && facing !== 'north') {
-    return `${baseId}[facing=${facing}]`;
+    return applyExtras(`${baseId}[facing=${facing}]`);
   }
-  return baseId;
+  return applyExtras(baseId);
+}
+
+export function withBlockCount(rawId: string, nextCount: number): string {
+  const sp = parseBlockSpec(rawId);
+  return formatBlockSpec(
+    sp.baseId,
+    sp.facing,
+    sp.wall,
+    sp.half,
+    sp.vertical,
+    sp.axis,
+    Boolean(sp.open),
+    Boolean(sp.double),
+    sp.depth,
+    sp.waterlogged,
+    nextCount,
+  );
 }
 
 export function isSlabBlockId(rawId: string): boolean {
@@ -961,10 +1058,15 @@ export function rotateBlockSpecCW(
   blocks?: Record<string, string>,
   key?: string,
 ): string {
-  const { baseId, facing, wall, half, vertical, axis, open, double: isDouble } = parseBlockSpec(rawId);
+  const { baseId, facing, wall, half, vertical, axis, open, double: isDouble, depth, waterlogged, count } = parseBlockSpec(rawId);
   const def = BLOCK_MAP.get(baseId);
   if (!def) return rawId;
   if (baseId.endsWith('_slab') && def.shape === 'slab' && isDouble) return rawId;
+
+  if (baseId === 'minecraft:pointed_dripstone') {
+    const nextWall: BlockWallMount = wall === 'ceiling' ? 'floor' : 'ceiling';
+    return formatBlockSpec(baseId, 'north', nextWall, 'bottom', 'none', 'y', false, false, depth, waterlogged);
+  }
 
   if (baseId === 'minecraft:trip_wire') {
     if (axis === 'x') return `${baseId}[axis=z]`;
@@ -1044,7 +1146,19 @@ export function rotateBlockSpecCW(
   }
   if (def.rotatable) {
     const nextFacing = FACING_CYCLE[(FACING_CYCLE.indexOf(facing) + 1) % 4];
-    return formatBlockSpec(baseId, nextFacing, wall, half, vertical, axis, def.shape === 'door' ? open : false);
+    return formatBlockSpec(
+      baseId,
+      nextFacing,
+      wall,
+      half,
+      vertical,
+      axis,
+      def.shape === 'door' ? open : false,
+      false,
+      depth,
+      waterlogged,
+      count,
+    );
   }
   return rawId;
 }
@@ -1056,9 +1170,13 @@ export function rotateBlockSpecCW(
  * ideal for rotating an entire copied structure before pasting.
  */
 export function rotateBlockSpecHorizontalCW(rawId: string): string {
-  const { baseId, facing, wall, half, vertical, axis, open } = parseBlockSpec(rawId);
+  const { baseId, facing, wall, half, vertical, axis, open, depth, waterlogged, count } = parseBlockSpec(rawId);
   const def = BLOCK_MAP.get(baseId);
   if (!def) return rawId;
+
+  if (baseId === 'minecraft:pointed_dripstone') {
+    return rawId;
+  }
 
   if (baseId === 'minecraft:trip_wire') {
     if (axis === 'x') return `${baseId}[axis=z]`;
@@ -1111,7 +1229,19 @@ export function rotateBlockSpecHorizontalCW(rawId: string): string {
   }
 
   if (def.rotatable) {
-    return formatBlockSpec(baseId, nextFacing, wall, half, vertical, axis, def.shape === 'door' ? open : false);
+    return formatBlockSpec(
+      baseId,
+      nextFacing,
+      wall,
+      half,
+      vertical,
+      axis,
+      def.shape === 'door' ? open : false,
+      false,
+      depth,
+      waterlogged,
+      count,
+    );
   }
 
   return rawId;
@@ -1321,6 +1451,7 @@ export interface ConnectState {
   plantDown?: boolean;
   plantDistFromTop?: number;
   plantTotal?: number;
+  columnFacing?: BlockFacing;
   liquidUp?: boolean;
   liquidDown?: boolean;
   /** Sloped corner heights [hNW, hNE, hSE, hSW] in 0..1 */
@@ -1332,6 +1463,8 @@ export interface ConnectState {
     w: [number, number] | null; // [lowNW, lowSW]
   };
   liquidDepth?: number;
+  dripThickness?: 'tip' | 'frustum' | 'middle' | 'base' | 'merge';
+  dripHanging?: boolean;
   key: string;
 }
 
@@ -1544,7 +1677,7 @@ function canRedstoneConnectTo(
   return REDSTONE_CONNECT_IDS.has(sp.baseId);
 }
 
-function computeSingleConnectState(
+export function computeSingleConnectState(
   blocks: Record<string, string>,
   chestMap: Map<string, ChestConnect> | null,
   key: string,
@@ -1801,84 +1934,45 @@ function computeSingleConnectState(
     };
   }
 
-  const stackGroup = getStackablePlantGroup(sp.baseId);
-  if (stackGroup) {
-    const [x, y, z] = key.split(',').map(Number);
-    const ix = x || 0;
-    const iy = y || 0;
-    const iz = z || 0;
-    const sameGroupAt = (ny: number) => {
-      const nRaw = blocks[`${ix},${ny},${iz}`];
-      if (!nRaw) return false;
-      return getStackablePlantGroup(parseBlockSpec(nRaw).baseId) === stackGroup;
-    };
-    const plantUp = sameGroupAt(iy + 1);
-    const plantDown = sameGroupAt(iy - 1);
-    let distFromTop = 0;
-    let total = 1;
-    if (stackGroup === 'bamboo') {
-      let ty = iy + 1;
-      while (sameGroupAt(ty) && distFromTop < 64) {
-        distFromTop++;
-        ty++;
-      }
-      let belowCount = 0;
-      let by = iy - 1;
-      while (sameGroupAt(by) && belowCount < 64) {
-        belowCount++;
-        by--;
-      }
-      total = distFromTop + 1 + belowCount;
-    }
-    return {
-      ...DEFAULT_CONNECT,
-      plantUp,
-      plantDown,
-      plantDistFromTop: distFromTop,
-      plantTotal: total,
-      wallPost: false,
-      key: `plant|${stackGroup}|${plantUp ? 1 : 0}${plantDown ? 1 : 0}|${distFromTop}|${total}`,
-    };
-  }
-
-  const shortIdForLiquid = sp.baseId.replace(/^minecraft:/, '');
-  if (
-    shortIdForLiquid === 'water' ||
-    shortIdForLiquid === 'flowing_water' ||
-    shortIdForLiquid === 'lava' ||
-    shortIdForLiquid === 'flowing_lava'
-  ) {
-    const family = shortIdForLiquid.includes('lava') ? 'lava' : 'water';
-    const [x, y, z] = key.split(',').map(Number);
-    const ix = x || 0;
-    const iy = y || 0;
-    const iz = z || 0;
+  const computeLiquidConnect = (
+    ix: number,
+    iy: number,
+    iz: number,
+    family: 'water' | 'lava',
+    liquidTag: string,
+  ): ConnectState => {
     const sameFamilyAt = (nx: number, ny: number, nz: number): boolean => {
       const nRaw = blocks[`${nx},${ny},${nz}`];
       if (!nRaw) return false;
-      const ns = parseBlockSpec(nRaw).baseId.replace(/^minecraft:/, '');
-      return family === 'lava'
-        ? ns === 'lava' || ns === 'flowing_lava'
-        : ns === 'water' || ns === 'flowing_water';
+      const nsp = parseBlockSpec(nRaw);
+      const ns = nsp.baseId.replace(/^minecraft:/, '');
+      if (family === 'lava') {
+        return ns === 'lava' || ns === 'flowing_lava';
+      }
+      return ns === 'water' || ns === 'flowing_water' || Boolean(nsp.waterlogged);
     };
     const isStillAt = (nx: number, ny: number, nz: number): boolean => {
       const nRaw = blocks[`${nx},${ny},${nz}`];
       if (!nRaw) return false;
-      const ns = parseBlockSpec(nRaw).baseId.replace(/^minecraft:/, '');
-      return family === 'lava' ? ns === 'lava' : ns === 'water';
+      const nsp = parseBlockSpec(nRaw);
+      const ns = nsp.baseId.replace(/^minecraft:/, '');
+      if (family === 'lava') return ns === 'lava';
+      return ns === 'water' || nsp.waterlogged === 'water';
     };
     const sameFlowingAt = (nx: number, ny: number, nz: number): boolean => {
       const nRaw = blocks[`${nx},${ny},${nz}`];
       if (!nRaw) return false;
-      const ns = parseBlockSpec(nRaw).baseId.replace(/^minecraft:/, '');
-      return family === 'lava' ? ns === 'flowing_lava' : ns === 'flowing_water';
+      const nsp = parseBlockSpec(nRaw);
+      const ns = nsp.baseId.replace(/^minecraft:/, '');
+      if (family === 'lava') return ns === 'flowing_lava';
+      return ns === 'flowing_water' || nsp.waterlogged === 'flowing_water';
     };
     const depthAt = (nx: number, ny: number, nz: number): number => {
       const nRaw = blocks[`${nx},${ny},${nz}`];
       if (!nRaw) return 0;
       const nsp = parseBlockSpec(nRaw);
       const ns = nsp.baseId.replace(/^minecraft:/, '');
-      if (ns === 'water' || ns === 'lava') return 0;
+      if (ns === 'water' || ns === 'lava' || nsp.waterlogged === 'water') return 0;
       return Math.max(0, Math.min(8, Math.round(nsp.depth ?? 0)));
     };
     const heightForDepth = (d: number): number => {
@@ -1997,8 +2091,138 @@ function computeSingleConnectState(
       liquidSideLow: { n: nLow, e: eLow, s: sLow, w: wLow },
       liquidDepth: myDepth,
       wallPost: false,
-      key: `liquid|${shortIdForLiquid}|${myDepth}|${hKey}|${edgeKey}|${n ? 1 : 0}${e ? 1 : 0}${s ? 1 : 0}${w ? 1 : 0}${liquidUp ? 1 : 0}${liquidDown ? 1 : 0}`,
+      key: `liquid|${liquidTag}|${myDepth}|${hKey}|${edgeKey}|${n ? 1 : 0}${e ? 1 : 0}${s ? 1 : 0}${w ? 1 : 0}${liquidUp ? 1 : 0}${liquidDown ? 1 : 0}`,
     };
+  };
+
+  const stackGroup = getStackablePlantGroup(sp.baseId);
+  if (stackGroup) {
+    const [x, y, z] = key.split(',').map(Number);
+    const ix = x || 0;
+    const iy = y || 0;
+    const iz = z || 0;
+    const sameGroupAt = (ny: number) => {
+      const nRaw = blocks[`${ix},${ny},${iz}`];
+      if (!nRaw) return false;
+      return getStackablePlantGroup(parseBlockSpec(nRaw).baseId) === stackGroup;
+    };
+    const plantUp = sameGroupAt(iy + 1);
+    const plantDown = sameGroupAt(iy - 1);
+    let distFromTop = 0;
+    let total = 1;
+    if (stackGroup === 'bamboo') {
+      let ty = iy + 1;
+      while (sameGroupAt(ty) && distFromTop < 64) {
+        distFromTop++;
+        ty++;
+      }
+      let belowCount = 0;
+      let by = iy - 1;
+      while (sameGroupAt(by) && belowCount < 64) {
+        belowCount++;
+        by--;
+      }
+      total = distFromTop + 1 + belowCount;
+    }
+    let columnFacing: BlockFacing | undefined;
+    if (stackGroup === 'big_dripleaf' || stackGroup === 'small_dripleaf') {
+      let topY = iy;
+      while (sameGroupAt(topY + 1)) {
+        topY++;
+      }
+      const topRaw = blocks[`${ix},${topY},${iz}`] || rawId;
+      columnFacing = parseBlockSpec(topRaw).facing;
+    }
+    const basePlantKey = `plant|${stackGroup}|${plantUp ? 1 : 0}${plantDown ? 1 : 0}|${distFromTop}|${total}${columnFacing ? `|${columnFacing}` : ''}`;
+    if (sp.waterlogged) {
+      const liq = computeLiquidConnect(ix, iy, iz, 'water', `wl_${sp.waterlogged}`);
+      return {
+        ...liq,
+        plantUp,
+        plantDown,
+        plantDistFromTop: distFromTop,
+        plantTotal: total,
+        columnFacing,
+        key: `${basePlantKey}|${liq.key}`,
+      };
+    }
+    return {
+      ...DEFAULT_CONNECT,
+      plantUp,
+      plantDown,
+      plantDistFromTop: distFromTop,
+      plantTotal: total,
+      columnFacing,
+      wallPost: false,
+      key: basePlantKey,
+    };
+  }
+
+  const shortIdForLiquid = sp.baseId.replace(/^minecraft:/, '');
+  if (
+    shortIdForLiquid === 'water' ||
+    shortIdForLiquid === 'flowing_water' ||
+    shortIdForLiquid === 'lava' ||
+    shortIdForLiquid === 'flowing_lava'
+  ) {
+    const family = shortIdForLiquid.includes('lava') ? 'lava' : 'water';
+    const [x, y, z] = key.split(',').map(Number);
+    return computeLiquidConnect(x || 0, y || 0, z || 0, family, shortIdForLiquid);
+  }
+
+  if (sp.baseId === 'minecraft:pointed_dripstone') {
+    const [x, y, z] = key.split(',').map(Number);
+    const ix = x || 0;
+    const iy = y || 0;
+    const iz = z || 0;
+    const dripHanging = sp.wall === 'ceiling';
+    const dyTip = dripHanging ? -1 : 1;
+    const dyBase = -dyTip;
+    const dripAt = (ny: number): { hanging: boolean } | null => {
+      const nRaw = blocks[`${ix},${ny},${iz}`];
+      if (!nRaw) return null;
+      const nSp = parseBlockSpec(nRaw);
+      if (nSp.baseId !== 'minecraft:pointed_dripstone') return null;
+      return { hanging: nSp.wall === 'ceiling' };
+    };
+    const tipNeighbor = dripAt(iy + dyTip);
+    const tipSame = Boolean(tipNeighbor && tipNeighbor.hanging === dripHanging);
+    const tip2Neighbor = tipSame ? dripAt(iy + 2 * dyTip) : null;
+    const tip2Same = Boolean(tip2Neighbor && tip2Neighbor.hanging === dripHanging);
+    const baseNeighbor = dripAt(iy + dyBase);
+    const baseSame = Boolean(baseNeighbor && baseNeighbor.hanging === dripHanging);
+    const oppositeTip = Boolean(!tipSame && tipNeighbor && tipNeighbor.hanging !== dripHanging);
+    const dripThickness: 'tip' | 'frustum' | 'middle' | 'base' | 'merge' = !tipSame
+      ? oppositeTip
+        ? 'merge'
+        : 'tip'
+      : !tip2Same
+      ? 'frustum'
+      : !baseSame
+      ? 'base'
+      : 'middle';
+    const dripKey = `drip|${dripHanging ? 'down' : 'up'}|${dripThickness}`;
+    if (sp.waterlogged) {
+      const liq = computeLiquidConnect(ix, iy, iz, 'water', `wl_${sp.waterlogged}`);
+      return {
+        ...liq,
+        dripThickness,
+        dripHanging,
+        key: `${dripKey}|${liq.key}`,
+      };
+    }
+    return {
+      ...DEFAULT_CONNECT,
+      dripThickness,
+      dripHanging,
+      wallPost: false,
+      key: dripKey,
+    };
+  }
+
+  if (sp.waterlogged) {
+    const [x, y, z] = key.split(',').map(Number);
+    return computeLiquidConnect(x || 0, y || 0, z || 0, 'water', `wl_${sp.waterlogged}`);
   }
 
   return null;
@@ -2024,6 +2248,91 @@ export function getStackablePlantGroup(rawId: string): string | null {
   if (s === 'big_dripleaf' || s === 'big_dripleaf_stem') return 'big_dripleaf';
   if (s === 'small_dripleaf') return 'small_dripleaf';
   if (s === 'cactus') return 'cactus';
+  return null;
+}
+
+export function isTwoBlockTallPlantId(rawId: string): boolean {
+  const s = parseBlockSpec(rawId).baseId.replace(/^minecraft:/, '');
+  return (
+    s === 'sunflower' ||
+    s === 'lilac' ||
+    s === 'rose_bush' ||
+    s === 'peony' ||
+    s === 'tall_grass' ||
+    s === 'large_fern' ||
+    s === 'tall_seagrass'
+  );
+}
+
+export function getTallPlantUpgradeId(rawId: string): string | null {
+  const s = parseBlockSpec(rawId).baseId.replace(/^minecraft:/, '');
+  if (s === 'short_grass') return 'minecraft:tall_grass';
+  if (s === 'fern') return 'minecraft:large_fern';
+  if (s === 'seagrass') return 'minecraft:tall_seagrass';
+  if (s === 'short_dry_grass') return 'minecraft:tall_dry_grass';
+  return null;
+}
+
+export function isStrictWaterPlantId(rawId: string): boolean {
+  const s = parseBlockSpec(rawId).baseId.replace(/^minecraft:/, '');
+  return s === 'seagrass' || s === 'tall_seagrass' || s === 'kelp' || s === 'kelp_plant';
+}
+
+export function isLivingSeaPlantId(rawId: string): boolean {
+  const s = parseBlockSpec(rawId).baseId.replace(/^minecraft:/, '');
+  if (s === 'seagrass' || s === 'tall_seagrass' || s === 'kelp' || s === 'kelp_plant') {
+    return true;
+  }
+  if (s.startsWith('dead_')) return false;
+  return (s.endsWith('_coral') && !s.endsWith('_coral_block')) || s.endsWith('_coral_fan');
+}
+
+export function isWaterloggablePlantId(rawId: string): boolean {
+  const s = parseBlockSpec(rawId).baseId.replace(/^minecraft:/, '');
+  if (
+    s === 'seagrass' ||
+    s === 'tall_seagrass' ||
+    s === 'kelp' ||
+    s === 'kelp_plant' ||
+    s === 'sea_pickle'
+  ) {
+    return true;
+  }
+  return (s.endsWith('_coral') && !s.endsWith('_coral_block')) || s.endsWith('_coral_fan');
+}
+
+export function withWaterlogged(
+  rawId: string,
+  waterlogged: 'water' | 'flowing_water' | undefined,
+  depth?: number,
+): string {
+  const sp = parseBlockSpec(rawId);
+  return formatBlockSpec(
+    sp.baseId,
+    sp.facing,
+    sp.wall,
+    sp.half,
+    sp.vertical,
+    sp.axis,
+    Boolean(sp.open),
+    Boolean(sp.double),
+    waterlogged === 'flowing_water' ? depth ?? sp.depth : undefined,
+    waterlogged,
+    sp.count,
+  );
+}
+
+export function getRestoredWaterSpec(rawId: string | undefined): string | null {
+  if (!rawId) return null;
+  const sp = parseBlockSpec(rawId);
+  if (sp.waterlogged === 'flowing_water') {
+    return sp.depth !== undefined && sp.depth > 0
+      ? `minecraft:flowing_water[depth=${sp.depth}]`
+      : 'minecraft:flowing_water';
+  }
+  if (sp.waterlogged === 'water') {
+    return 'minecraft:water';
+  }
   return null;
 }
 
@@ -3496,7 +3805,7 @@ const SHARED_PANE_ARM_Z_GEO = makeScaledBox(0.125, 1, 0.4375);
 const SHARED_PANE_ARM_X_GEO = makeScaledBox(0.4375, 1, 0.125);
 const SHARED_RAIL_GEO = new THREE.PlaneGeometry(1, 1);
 const SHARED_RAIL_SLOPE_GEO = new THREE.PlaneGeometry(1, Math.SQRT2);
-const SHARED_CROSS_GEO = new THREE.PlaneGeometry(0.96, 0.96);
+const SHARED_CROSS_GEO = new THREE.PlaneGeometry(1, 1);
 const SHARED_FENCE_POST_GEO = makeScaledBox(0.25, 1, 0.25);
 const SHARED_FENCE_ARM_Z_GEO = makeScaledBox(0.125, 0.1875, 0.375);
 const SHARED_FENCE_ARM_X_GEO = makeScaledBox(0.375, 0.1875, 0.125);
@@ -4074,8 +4383,8 @@ const SHARED_BIG_DRIPLEAF_LIP_GEO = (() => {
   return g;
 })();
 const SHARED_BIG_DRIPLEAF_STEM_GEO = (() => {
-  const g = new THREE.PlaneGeometry(6 / 16, 15 / 16);
-  setPlaneUV(g, 3, 0, 14, 16);
+  const g = new THREE.PlaneGeometry(1, 15 / 16);
+  setPlaneUV(g, 0, 1, 16, 16);
   return g;
 })();
 const SHARED_SMALL_DRIPLEAF_LEAF_GEO = new THREE.BoxGeometry(7 / 16, 1 / 16, 7 / 16);
@@ -4573,7 +4882,8 @@ export function buildBlockObject(
       : connectOrChest;
   const chestConnect = connect.chest;
 
-  const { baseId, facing, wall, half, vertical, axis, open, double: isDouble } = parseBlockSpec(rawId);
+  const { baseId, facing, wall, half, vertical, axis, open, double: isDouble, waterlogged, count } = parseBlockSpec(rawId);
+  const stackCount = count ?? 1;
   const def = resolveBlockDef(baseId);
   const shape = def.shape ?? 'cube';
 
@@ -4639,14 +4949,7 @@ export function buildBlockObject(
     connectKey: connect.key,
   };
 
-  const isDoublePlant =
-    shortBaseId === 'sunflower' ||
-    shortBaseId === 'lilac' ||
-    shortBaseId === 'rose_bush' ||
-    shortBaseId === 'peony' ||
-    shortBaseId === 'tall_grass' ||
-    shortBaseId === 'large_fern' ||
-    shortBaseId === 'tall_seagrass';
+  const isDoublePlant = isTwoBlockTallPlantId(shortBaseId);
 
   // Invisible raycast proxy covering cell (2 blocks tall for doors & double plants, 2 blocks long for beds!)
   if (shape === 'door' || isDoublePlant) {
@@ -4671,6 +4974,166 @@ export function buildBlockObject(
   const visual = new THREE.Group();
   group.add(visual);
 
+  const addLiquidFacesToGroup = (
+    target: THREE.Group,
+    mat: THREE.MeshStandardMaterial,
+    isStillLiquid: boolean,
+    isLava: boolean,
+  ) => {
+    const [hNW, hNE, hSE, hSW] = isStillLiquid
+      ? [1, 1, 1, 1]
+      : connect.liquidHeights ?? [14 / 16, 14 / 16, 14 / 16, 14 / 16];
+    const yNW = -0.5 + hNW;
+    const yNE = -0.5 + hNE;
+    const ySE = -0.5 + hSE;
+    const ySW = -0.5 + hSW;
+    const isSloped = Math.abs(hNW - hNE) > 0.001 || Math.abs(hNW - hSE) > 0.001 || Math.abs(hNW - hSW) > 0.001;
+    const sideLow = connect.liquidSideLow;
+
+    const makeQuadGeo = (
+      p0: [number, number, number],
+      p1: [number, number, number],
+      p2: [number, number, number],
+      p3: [number, number, number],
+      uv0: [number, number],
+      uv1: [number, number],
+      uv2: [number, number],
+      uv3: [number, number],
+    ): THREE.BufferGeometry => {
+      const g = new THREE.BufferGeometry();
+      const positions = new Float32Array([
+        p0[0], p0[1], p0[2],
+        p1[0], p1[1], p1[2],
+        p2[0], p2[1], p2[2],
+        p0[0], p0[1], p0[2],
+        p2[0], p2[1], p2[2],
+        p3[0], p3[1], p3[2],
+      ]);
+      const uvs = new Float32Array([
+        uv0[0], uv0[1],
+        uv1[0], uv1[1],
+        uv2[0], uv2[1],
+        uv0[0], uv0[1],
+        uv2[0], uv2[1],
+        uv3[0], uv3[1],
+      ]);
+      g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
+      g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+      g.computeVertexNormals();
+      return g;
+    };
+
+    const addQuad = (geo: THREE.BufferGeometry) => {
+      const face = new THREE.Mesh(geo, mat);
+      if (isLava) face.castShadow = false;
+      target.add(face);
+    };
+
+    // Top face (+Y)
+    if (!connect.liquidUp) {
+      if (!isSloped && Math.abs(hNW - 1) < 0.002) {
+        const top = new THREE.Mesh(SHARED_LIQUID_FACE_FULL_GEO, mat);
+        top.position.set(0, 0.5, 0);
+        top.rotation.x = -Math.PI / 2;
+        if (isLava) top.castShadow = false;
+        target.add(top);
+      } else if (!isSloped && Math.abs(hNW - 14 / 16) < 0.002) {
+        const top = new THREE.Mesh(SHARED_LIQUID_FACE_FULL_GEO, mat);
+        top.position.set(0, -0.5 + 14 / 16, 0);
+        top.rotation.x = -Math.PI / 2;
+        if (isLava) top.castShadow = false;
+        target.add(top);
+      } else {
+        // CCW when viewed from +Y: SW -> SE -> NE -> NW
+        addQuad(
+          makeQuadGeo(
+            [-0.5, ySW, 0.5],
+            [0.5, ySE, 0.5],
+            [0.5, yNE, -0.5],
+            [-0.5, yNW, -0.5],
+            [0, 0],
+            [1, 0],
+            [1, 1],
+            [0, 1],
+          ),
+        );
+      }
+    }
+    // Bottom face (-Y)
+    if (!connect.liquidDown) {
+      const bot = new THREE.Mesh(SHARED_LIQUID_FACE_FULL_GEO, mat);
+      bot.position.set(0, -0.5, 0);
+      bot.rotation.x = Math.PI / 2;
+      if (isLava) bot.castShadow = false;
+      target.add(bot);
+    }
+    // Side faces: draw full face if neighbor isn't same family, or exact seam strip down to neighbor edge height
+    if (!connect.s) {
+      const lowSW = sideLow?.s ? Math.min(hSW, sideLow.s[0]) : 0;
+      const lowSE = sideLow?.s ? Math.min(hSE, sideLow.s[1]) : 0;
+      addQuad(
+        makeQuadGeo(
+          [-0.5, -0.5 + lowSW, 0.5],
+          [0.5, -0.5 + lowSE, 0.5],
+          [0.5, ySE, 0.5],
+          [-0.5, ySW, 0.5],
+          [0, lowSW],
+          [1, lowSE],
+          [1, hSE],
+          [0, hSW],
+        ),
+      );
+    }
+    if (!connect.n) {
+      const lowNW = sideLow?.n ? Math.min(hNW, sideLow.n[0]) : 0;
+      const lowNE = sideLow?.n ? Math.min(hNE, sideLow.n[1]) : 0;
+      addQuad(
+        makeQuadGeo(
+          [0.5, -0.5 + lowNE, -0.5],
+          [-0.5, -0.5 + lowNW, -0.5],
+          [-0.5, yNW, -0.5],
+          [0.5, yNE, -0.5],
+          [0, lowNE],
+          [1, lowNW],
+          [1, hNW],
+          [0, hNE],
+        ),
+      );
+    }
+    if (!connect.e) {
+      const lowNE = sideLow?.e ? Math.min(hNE, sideLow.e[0]) : 0;
+      const lowSE = sideLow?.e ? Math.min(hSE, sideLow.e[1]) : 0;
+      addQuad(
+        makeQuadGeo(
+          [0.5, -0.5 + lowSE, 0.5],
+          [0.5, -0.5 + lowNE, -0.5],
+          [0.5, yNE, -0.5],
+          [0.5, ySE, 0.5],
+          [0, lowSE],
+          [1, lowNE],
+          [1, hNE],
+          [0, hSE],
+        ),
+      );
+    }
+    if (!connect.w) {
+      const lowNW = sideLow?.w ? Math.min(hNW, sideLow.w[0]) : 0;
+      const lowSW = sideLow?.w ? Math.min(hSW, sideLow.w[1]) : 0;
+      addQuad(
+        makeQuadGeo(
+          [-0.5, -0.5 + lowNW, -0.5],
+          [-0.5, -0.5 + lowSW, 0.5],
+          [-0.5, ySW, 0.5],
+          [-0.5, yNW, -0.5],
+          [0, lowNW],
+          [1, lowSW],
+          [1, hSW],
+          [0, hNW],
+        ),
+      );
+    }
+  };
+
   if (isCustomCube) {
     if (
       shortBaseId === 'water' ||
@@ -4680,163 +5143,8 @@ export function buildBlockObject(
     ) {
       const mat = getBlockMaterial(baseId, maxAnisotropy) as THREE.MeshStandardMaterial;
       const isStillLiquid = shortBaseId === 'water' || shortBaseId === 'lava';
-      const [hNW, hNE, hSE, hSW] = isStillLiquid
-        ? [1, 1, 1, 1]
-        : connect.liquidHeights ?? [14 / 16, 14 / 16, 14 / 16, 14 / 16];
-      const yNW = -0.5 + hNW;
-      const yNE = -0.5 + hNE;
-      const ySE = -0.5 + hSE;
-      const ySW = -0.5 + hSW;
       const isLava = shortBaseId === 'lava' || shortBaseId === 'flowing_lava';
-      const isSloped = Math.abs(hNW - hNE) > 0.001 || Math.abs(hNW - hSE) > 0.001 || Math.abs(hNW - hSW) > 0.001;
-      const sideLow = connect.liquidSideLow;
-
-      const makeQuadGeo = (
-        p0: [number, number, number],
-        p1: [number, number, number],
-        p2: [number, number, number],
-        p3: [number, number, number],
-        uv0: [number, number],
-        uv1: [number, number],
-        uv2: [number, number],
-        uv3: [number, number],
-      ): THREE.BufferGeometry => {
-        const g = new THREE.BufferGeometry();
-        const positions = new Float32Array([
-          p0[0], p0[1], p0[2],
-          p1[0], p1[1], p1[2],
-          p2[0], p2[1], p2[2],
-          p0[0], p0[1], p0[2],
-          p2[0], p2[1], p2[2],
-          p3[0], p3[1], p3[2],
-        ]);
-        const uvs = new Float32Array([
-          uv0[0], uv0[1],
-          uv1[0], uv1[1],
-          uv2[0], uv2[1],
-          uv0[0], uv0[1],
-          uv2[0], uv2[1],
-          uv3[0], uv3[1],
-        ]);
-        g.setAttribute('position', new THREE.BufferAttribute(positions, 3));
-        g.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
-        g.computeVertexNormals();
-        return g;
-      };
-
-      const addQuad = (geo: THREE.BufferGeometry) => {
-        const face = new THREE.Mesh(geo, mat);
-        if (isLava) face.castShadow = false;
-        visual.add(face);
-      };
-
-      // Top face (+Y)
-      if (!connect.liquidUp) {
-        if (!isSloped && Math.abs(hNW - 1) < 0.002) {
-          const top = new THREE.Mesh(SHARED_LIQUID_FACE_FULL_GEO, mat);
-          top.position.set(0, 0.5, 0);
-          top.rotation.x = -Math.PI / 2;
-          if (isLava) top.castShadow = false;
-          visual.add(top);
-        } else if (!isSloped && Math.abs(hNW - 14 / 16) < 0.002) {
-          const top = new THREE.Mesh(SHARED_LIQUID_FACE_FULL_GEO, mat);
-          top.position.set(0, -0.5 + 14 / 16, 0);
-          top.rotation.x = -Math.PI / 2;
-          if (isLava) top.castShadow = false;
-          visual.add(top);
-        } else {
-          // CCW when viewed from +Y: SW -> SE -> NE -> NW
-          addQuad(
-            makeQuadGeo(
-              [-0.5, ySW, 0.5],
-              [0.5, ySE, 0.5],
-              [0.5, yNE, -0.5],
-              [-0.5, yNW, -0.5],
-              [0, 0],
-              [1, 0],
-              [1, 1],
-              [0, 1],
-            ),
-          );
-        }
-      }
-      // Bottom face (-Y)
-      if (!connect.liquidDown) {
-        const bot = new THREE.Mesh(SHARED_LIQUID_FACE_FULL_GEO, mat);
-        bot.position.set(0, -0.5, 0);
-        bot.rotation.x = Math.PI / 2;
-        if (isLava) bot.castShadow = false;
-        visual.add(bot);
-      }
-      // Side faces: draw full face if neighbor isn't same family, or exact seam strip down to neighbor edge height
-      // South (+Z): left=SW(-0.5, 0.5), right=SE(0.5, 0.5)
-      if (!connect.s) {
-        const lowSW = sideLow?.s ? Math.min(hSW, sideLow.s[0]) : 0;
-        const lowSE = sideLow?.s ? Math.min(hSE, sideLow.s[1]) : 0;
-        addQuad(
-          makeQuadGeo(
-            [-0.5, -0.5 + lowSW, 0.5],
-            [0.5, -0.5 + lowSE, 0.5],
-            [0.5, ySE, 0.5],
-            [-0.5, ySW, 0.5],
-            [0, lowSW],
-            [1, lowSE],
-            [1, hSE],
-            [0, hSW],
-          ),
-        );
-      }
-      // North (-Z): viewer at -Z sees left=NE(0.5, -0.5), right=NW(-0.5, -0.5)
-      if (!connect.n) {
-        const lowNW = sideLow?.n ? Math.min(hNW, sideLow.n[0]) : 0;
-        const lowNE = sideLow?.n ? Math.min(hNE, sideLow.n[1]) : 0;
-        addQuad(
-          makeQuadGeo(
-            [0.5, -0.5 + lowNE, -0.5],
-            [-0.5, -0.5 + lowNW, -0.5],
-            [-0.5, yNW, -0.5],
-            [0.5, yNE, -0.5],
-            [0, lowNE],
-            [1, lowNW],
-            [1, hNW],
-            [0, hNE],
-          ),
-        );
-      }
-      // East (+X): viewer at +X sees left=SE(0.5, 0.5), right=NE(0.5, -0.5)
-      if (!connect.e) {
-        const lowNE = sideLow?.e ? Math.min(hNE, sideLow.e[0]) : 0;
-        const lowSE = sideLow?.e ? Math.min(hSE, sideLow.e[1]) : 0;
-        addQuad(
-          makeQuadGeo(
-            [0.5, -0.5 + lowSE, 0.5],
-            [0.5, -0.5 + lowNE, -0.5],
-            [0.5, yNE, -0.5],
-            [0.5, ySE, 0.5],
-            [0, lowSE],
-            [1, lowNE],
-            [1, hNE],
-            [0, hSE],
-          ),
-        );
-      }
-      // West (-X): viewer at -X sees left=NW(-0.5, -0.5), right=SW(-0.5, 0.5)
-      if (!connect.w) {
-        const lowNW = sideLow?.w ? Math.min(hNW, sideLow.w[0]) : 0;
-        const lowSW = sideLow?.w ? Math.min(hSW, sideLow.w[1]) : 0;
-        addQuad(
-          makeQuadGeo(
-            [-0.5, -0.5 + lowNW, -0.5],
-            [-0.5, -0.5 + lowSW, 0.5],
-            [-0.5, ySW, 0.5],
-            [-0.5, yNW, -0.5],
-            [0, lowNW],
-            [1, lowSW],
-            [1, hSW],
-            [0, hNW],
-          ),
-        );
-      }
+      addLiquidFacesToGroup(visual, mat, isStillLiquid, isLava);
     } else if (shortBaseId === 'stonecutter') {
       visual.rotation.y = facingToRotationY(facing);
       const sideM = getNamedCutoutMaterial('stonecutter_side', maxAnisotropy);
@@ -5596,14 +5904,40 @@ export function buildBlockObject(
     }
   } else if (shape === 'carpet') {
     if (shortBaseId === 'snow_layer') {
+      const layers = Math.max(1, Math.min(8, stackCount));
       const mat = getNamedOpaqueMaterial('snow', maxAnisotropy);
       const sheet = new THREE.Mesh(SHARED_SNOW_LAYER_GEO, mat);
-      sheet.position.set(0, -0.5 + 1 / 16, 0);
+      sheet.scale.set(1, layers, 1);
+      sheet.position.set(0, -0.5 + layers / 16, 0);
+      sheet.castShadow = castShadow;
       sheet.receiveShadow = castShadow;
       visual.add(sheet);
+    } else if (
+      shortBaseId === 'pink_petals' ||
+      shortBaseId === 'wildflowers' ||
+      shortBaseId === 'leaf_litter'
+    ) {
+      if (def.rotatable) visual.rotation.y = facingToRotationY(facing);
+      const mat = getBlockMaterial(baseId, maxAnisotropy);
+      const petalCount = Math.max(1, Math.min(4, stackCount));
+      const quadLayout: Array<[number, number, number]> = [
+        [-0.24, -0.24, 0],
+        [0.24, -0.24, Math.PI / 2],
+        [0.24, 0.24, Math.PI],
+        [-0.24, 0.24, -Math.PI / 2],
+      ];
+      for (let i = 0; i < petalCount; i++) {
+        const [qx, qz, rotZ] = quadLayout[i];
+        const plane = new THREE.Mesh(SHARED_GROUND_OVERLAY_GEO, mat);
+        plane.rotation.set(-Math.PI / 2, 0, rotZ);
+        plane.scale.set(0.5, 0.5, 1);
+        plane.position.set(qx, -0.49 + i * 0.0004, qz);
+        plane.receiveShadow = castShadow;
+        visual.add(plane);
+      }
     } else if (isFlatGroundOverlayId(baseId)) {
       if (def.rotatable) visual.rotation.y = facingToRotationY(facing);
-      // Flat ground overlay (leaf_litter, wildflowers, pink_petals, sculk_vein, pale_moss_carpet, lily_pad, frogspawn, glow_lichen, resin_clump)
+      // Flat ground overlay (sculk_vein, pale_moss_carpet, lily_pad, frogspawn, glow_lichen, resin_clump)
       const mat = getBlockMaterial(baseId, maxAnisotropy);
       const plane = new THREE.Mesh(SHARED_GROUND_OVERLAY_GEO, mat);
       plane.rotation.x = -Math.PI / 2;
@@ -5974,12 +6308,15 @@ export function buildBlockObject(
       p2.rotation.y = -Math.PI / 4;
       visual.add(p1, p2);
     } else if (shortId === 'big_dripleaf' || shortId === 'big_dripleaf_stem') {
-      visual.rotation.y = facingToRotationY(facing);
+      const effFacing = (connect && typeof connect !== 'string' ? connect.columnFacing : undefined) ?? facing;
+      visual.rotation.y = facingToRotationY(effFacing);
       if (connect.plantUp || shortId === 'big_dripleaf_stem') {
         const stemM = getNamedCutoutMaterial('big_dripleaf_stem', maxAnisotropy);
         const s1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, stemM);
+        s1.position.set(0, 0, 4 / 16);
         s1.rotation.y = Math.PI / 4;
         const s2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, stemM);
+        s2.position.set(0, 0, 4 / 16);
         s2.rotation.y = -Math.PI / 4;
         visual.add(s1, s2);
       } else {
@@ -6007,7 +6344,8 @@ export function buildBlockObject(
         visual.add(leafTop, frontLip, leftLip, rightLip, s1, s2);
       }
     } else if (shortId === 'small_dripleaf') {
-      visual.rotation.y = facingToRotationY(facing);
+      const effFacing = (connect && typeof connect !== 'string' ? connect.columnFacing : undefined) ?? facing;
+      visual.rotation.y = facingToRotationY(effFacing);
       if (connect.plantUp) {
         const stemBotM = getNamedCutoutMaterial('small_dripleaf_stem_bottom', maxAnisotropy);
         const s1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, stemBotM);
@@ -6024,11 +6362,9 @@ export function buildBlockObject(
         l2.position.set(-3.5 / 16, -0.5 + 7.5 / 16, -3.5 / 16);
         const l3 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_LEAF_GEO, topM);
         l3.position.set(-3.5 / 16, -0.5 + 11.5 / 16, 3.5 / 16);
-        const s1 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_STEM_GEO, stemM);
-        s1.position.set(0, -0.5 + 7 / 16, 0);
+        const s1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, stemM);
         s1.rotation.y = Math.PI / 4;
-        const s2 = new THREE.Mesh(SHARED_SMALL_DRIPLEAF_STEM_GEO, stemM);
-        s2.position.set(0, -0.5 + 7 / 16, 0);
+        const s2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, stemM);
         s2.rotation.y = -Math.PI / 4;
         visual.add(l1, l2, l3, s1, s2);
       }
@@ -6066,6 +6402,17 @@ export function buildBlockObject(
         headBack.rotation.y = Math.PI;
         visual.add(head, headBack);
       }
+    } else if (shortId === 'pointed_dripstone') {
+      const hanging = connect.dripHanging ?? (wall === 'ceiling');
+      const thick = connect.dripThickness ?? 'tip';
+      const texSuffix = thick === 'merge' ? 'tip_merge' : thick;
+      const texName = `pointed_dripstone_${hanging ? 'down' : 'up'}_${texSuffix}`;
+      const mat = getNamedCutoutMaterial(texName, maxAnisotropy);
+      const p1 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p1.rotation.y = Math.PI / 4;
+      const p2 = new THREE.Mesh(SHARED_DOUBLE_PLANT_GEO, mat);
+      p2.rotation.y = -Math.PI / 4;
+      visual.add(p1, p2);
     } else if (shortId === 'cactus_flower') {
       const mat = getBlockMaterial(baseId, maxAnisotropy);
       const p1 = new THREE.Mesh(SHARED_CACTUS_FLOWER_GEO, mat);
@@ -6079,10 +6426,8 @@ export function buildBlockObject(
       const mat = getBlockMaterial(baseId, maxAnisotropy);
       const p1 = new THREE.Mesh(SHARED_CROSS_GEO, mat);
       p1.rotation.y = Math.PI / 4;
-      p1.position.set(0, -0.02, 0);
       const p2 = new THREE.Mesh(SHARED_CROSS_GEO, mat);
       p2.rotation.y = -Math.PI / 4;
-      p2.position.set(0, -0.02, 0);
       visual.add(p1, p2);
       if (shortId.includes('amethyst_bud') || shortId === 'amethyst_cluster') {
         if (wall === 'ceiling') visual.rotation.x = Math.PI;
@@ -6234,33 +6579,52 @@ export function buildBlockObject(
       }
     }
   } else if (shape === 'candle') {
+    const cCount = Math.max(1, Math.min(4, stackCount));
     if (shortBaseId === 'sea_pickle') {
       const mat = getNamedCutoutMaterial('sea_pickle', maxAnisotropy);
-      const body = new THREE.Mesh(SHARED_SEA_PICKLE_BODY_GEO, mat);
-      body.position.set(0, -0.5 + 3 / 16, 0);
-      body.castShadow = castShadow;
-      const t1 = new THREE.Mesh(SHARED_SEA_PICKLE_TOP1_GEO, mat);
-      t1.position.set(0, -0.5 + 6.95 / 16, 0);
-      t1.rotation.y = Math.PI / 4;
-      const t2 = new THREE.Mesh(SHARED_SEA_PICKLE_TOP2_GEO, mat);
-      t2.position.set(0, -0.5 + 6.95 / 16, 0);
-      t2.rotation.y = -Math.PI / 4;
-      visual.add(body, t1, t2);
+      const pickleLayouts: Record<number, Array<[number, number, number]>> = {
+        1: [[0, 0, 1]],
+        2: [[-3 / 16, 2 / 16, 1], [3 / 16, -2 / 16, 0.85]],
+        3: [[-4 / 16, 2 / 16, 0.85], [0, -3 / 16, 1.05], [4 / 16, 3 / 16, 0.9]],
+        4: [[-4 / 16, -3 / 16, 0.9], [3 / 16, -4 / 16, 1.05], [-3 / 16, 4 / 16, 0.82], [4 / 16, 3 / 16, 0.95]],
+      };
+      for (const [px, pz, sy] of pickleLayouts[cCount] ?? pickleLayouts[1]) {
+        const body = new THREE.Mesh(SHARED_SEA_PICKLE_BODY_GEO, mat);
+        body.scale.set(1, sy, 1);
+        body.position.set(px, -0.5 + (3 * sy) / 16, pz);
+        body.castShadow = castShadow;
+        const t1 = new THREE.Mesh(SHARED_SEA_PICKLE_TOP1_GEO, mat);
+        t1.position.set(px, -0.5 + (6 * sy + 0.95) / 16, pz);
+        t1.rotation.y = Math.PI / 4;
+        const t2 = new THREE.Mesh(SHARED_SEA_PICKLE_TOP2_GEO, mat);
+        t2.position.set(px, -0.5 + (6 * sy + 0.95) / 16, pz);
+        t2.rotation.y = -Math.PI / 4;
+        visual.add(body, t1, t2);
+      }
     } else {
       const mat = getNamedCutoutMaterial(shortBaseId, maxAnisotropy);
-      const body = new THREE.Mesh(SHARED_CANDLE_BODY_GEO, mat);
-      body.position.set(0, -0.5 + 3 / 16, 0);
-      body.castShadow = castShadow;
-      const w1 = new THREE.Mesh(SHARED_CANDLE_WICK_GEO, mat);
-      w1.position.set(0, -0.5 + 6.5 / 16, 0);
-      w1.rotation.y = Math.PI / 4;
-      const w2 = new THREE.Mesh(SHARED_CANDLE_WICK_GEO, mat);
-      w2.position.set(0, -0.5 + 6.5 / 16, 0);
-      w2.rotation.y = -Math.PI / 4;
-      const flame = new THREE.Mesh(SHARED_CANDLE_FLAME_GEO, SHARED_FLAME_NORMAL_MAT);
-      flame.scale.set(0.85, 0.85, 0.85);
-      flame.position.set(0, -0.5 + 7.8 / 16, 0);
-      visual.add(body, w1, w2, flame);
+      const candleLayouts: Record<number, Array<[number, number, number]>> = {
+        1: [[0, 0, 1]],
+        2: [[-2 / 16, 1 / 16, 1], [2 / 16, -1 / 16, 0.83]],
+        3: [[-2.5 / 16, -2 / 16, 0.83], [2 / 16, -1.5 / 16, 1], [-0.5 / 16, 2 / 16, 0.67]],
+        4: [[-2.5 / 16, -2.5 / 16, 0.83], [2.5 / 16, -2 / 16, 1], [-2 / 16, 2.5 / 16, 0.67], [2 / 16, 2 / 16, 0.5]],
+      };
+      for (const [cx, cz, sy] of candleLayouts[cCount] ?? candleLayouts[1]) {
+        const body = new THREE.Mesh(SHARED_CANDLE_BODY_GEO, mat);
+        body.scale.set(1, sy, 1);
+        body.position.set(cx, -0.5 + (3 * sy) / 16, cz);
+        body.castShadow = castShadow;
+        const w1 = new THREE.Mesh(SHARED_CANDLE_WICK_GEO, mat);
+        w1.position.set(cx, -0.5 + (6 * sy + 0.5) / 16, cz);
+        w1.rotation.y = Math.PI / 4;
+        const w2 = new THREE.Mesh(SHARED_CANDLE_WICK_GEO, mat);
+        w2.position.set(cx, -0.5 + (6 * sy + 0.5) / 16, cz);
+        w2.rotation.y = -Math.PI / 4;
+        const flame = new THREE.Mesh(SHARED_CANDLE_FLAME_GEO, SHARED_FLAME_NORMAL_MAT);
+        flame.scale.set(0.85, 0.85, 0.85);
+        flame.position.set(cx, -0.5 + (6 * sy + 1.8) / 16, cz);
+        visual.add(body, w1, w2, flame);
+      }
     }
   } else if (shape === 'chain') {
     const chainTex = shortBaseId === 'chain' ? 'iron_chain' : shortBaseId;
@@ -6711,10 +7075,21 @@ export function buildBlockObject(
       }
     } else if (shortBaseId === 'turtle_egg') {
       const mat = getNamedCutoutMaterial('turtle_egg', maxAnisotropy, { roughness: 0.65 });
-      const egg = new THREE.Mesh(SHARED_TURTLE_EGG_GEO, mat);
-      egg.position.set(-1 / 16, -0.5 + 3.5 / 16, -2 / 16);
-      egg.castShadow = castShadow;
-      visual.add(egg);
+      const eggCount = Math.max(1, Math.min(4, stackCount));
+      const eggLayouts: Array<[number, number, number]> = [
+        [-2.5 / 16, -2.5 / 16, 1],
+        [3 / 16, -2 / 16, 0.88],
+        [-3 / 16, 3 / 16, 0.94],
+        [3.5 / 16, 3.5 / 16, 0.82],
+      ];
+      for (let i = 0; i < eggCount; i++) {
+        const [ex, ez, sc] = eggLayouts[i];
+        const egg = new THREE.Mesh(SHARED_TURTLE_EGG_GEO, mat);
+        egg.scale.set(sc, sc, sc);
+        egg.position.set(ex, -0.5 + (3.5 * sc) / 16, ez);
+        egg.castShadow = castShadow;
+        visual.add(egg);
+      }
     } else if (shortBaseId === 'sniffer_egg') {
       const nM = getNamedCutoutMaterial('sniffer_egg_not_cracked_north', maxAnisotropy);
       const sM = getNamedCutoutMaterial('sniffer_egg_not_cracked_south', maxAnisotropy);
@@ -6841,6 +7216,16 @@ export function buildBlockObject(
       else { lad.position.set(0, 0, 0.46); lad.rotation.y = Math.PI; }
       visual.add(lad);
     }
+  }
+
+  if (waterlogged) {
+    const wlGroup = new THREE.Group();
+    const wlMat = getBlockMaterial(
+      waterlogged === 'flowing_water' ? 'minecraft:flowing_water' : 'minecraft:water',
+      maxAnisotropy,
+    ) as THREE.MeshStandardMaterial;
+    addLiquidFacesToGroup(wlGroup, wlMat, waterlogged === 'water', false);
+    group.add(wlGroup);
   }
 
   return group;

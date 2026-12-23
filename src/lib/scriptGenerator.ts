@@ -4,6 +4,7 @@ import {
   isContainerChestBlockIdCanonical,
 } from './bedrockBlockCompiler';
 import { toBedrockBlockId } from './bedrockIds';
+import { isLivingSeaPlantId } from './blocks';
 import type { ItemEnchantment } from './enchantments';
 import {
   DECOR_POOL,
@@ -135,17 +136,39 @@ function splitFillBox(op: BoxFillOp): BoxFillOp[] {
   return out;
 }
 
+function isHangingPhase2Block(blockId: string): boolean {
+  return (
+    blockId.includes('hanging=true') ||
+    blockId.startsWith('minecraft:weeping_vines') ||
+    blockId.startsWith('minecraft:cave_vines') ||
+    blockId.startsWith('minecraft:pale_hanging_moss') ||
+    blockId.startsWith('minecraft:spore_blossom') ||
+    blockId.startsWith('minecraft:hanging_roots')
+  );
+}
+
+function compareCompiledEntries(a: CompiledEntry, b: CompiledEntry): number {
+  if (a.phase !== b.phase) return a.phase - b.phase;
+  if (a.phase === 2) {
+    const hangA = isHangingPhase2Block(a.blockId);
+    const hangB = isHangingPhase2Block(b.blockId);
+    if (hangA !== hangB) return hangA ? 1 : -1;
+    if (hangA && hangB) {
+      return b.y - a.y || a.z - b.z || a.x - b.x;
+    }
+  }
+  return a.y - b.y || a.z - b.z || a.x - b.x;
+}
+
 function compressBlocks(entries: CompiledEntry[]): BuildOp[] {
   const remaining = new Map<string, CompiledEntry>();
   for (const e of entries) {
     remaining.set(makeBlockKey(e.x, e.y, e.z), e);
   }
 
-  // Strictly order by placement phase (0 solid -> 1 floor/multi-block -> 2 wall/ceiling attachments),
-  // then bottom-to-top (y, z, x) so every supporting block exists before dependent blocks place.
-  const sorted = [...entries].sort(
-    (a, b) => a.phase - b.phase || a.y - b.y || a.z - b.z || a.x - b.x,
-  );
+  // Strictly order by placement phase (0 solid -> 1 floor/multi-block -> 2 wall/ceiling attachments).
+  // Standing structures place bottom-to-top; ceiling-hanging chains place top-to-bottom.
+  const sorted = [...entries].sort(compareCompiledEntries);
   const ops: BuildOp[] = [];
 
   for (const start of sorted) {
@@ -307,6 +330,9 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
     uniqueBlocks.add(spec);
     if (
       spec.includes('[') ||
+      spec === 'minecraft:water' ||
+      spec === 'minecraft:lava' ||
+      isLivingSeaPlantId(spec) ||
       spec.endsWith('_door') ||
       spec.endsWith('_bed') ||
       spec === 'minecraft:bed' ||
@@ -402,8 +428,8 @@ system.afterEvents.scriptEventReceive.subscribe((event) => {
   const usesFill = mode === 'compact';
   const ops: BuildOp[] = usesFill
     ? compressBlocks(compiledEntries)
-    : compiledEntries
-        .sort((a, b) => a.phase - b.phase || a.y - b.y || a.z - b.z || a.x - b.x)
+    : [...compiledEntries]
+        .sort(compareCompiledEntries)
         .map((e) => ({ type: 'set', blockId: e.blockId, x: e.x, y: e.y, z: e.z, phase: e.phase }));
 
   const hasFillOp = ops.some((op) => op.type === 'fill');
@@ -465,6 +491,13 @@ function placeBlock(dimension, location, spec) {
   const ageMatch = spec.match(/age=(\\d+)/);
   const attachMatch = spec.match(/attachment=(standing|hanging|side)/);
   const depthMatch = spec.match(/depth=(\\d+)/);
+  const waterloggedMatch = spec.match(/waterlogged=(water|flowing_water)/);
+  const heightMatch = spec.match(/height=(\\d+)/);
+  const candlesMatch = spec.match(/candles=(\\d+)/);
+  const clusterCountMatch = spec.match(/cluster_count=(\\d+)/);
+  const eggCountMatch = spec.match(/egg_count=(one_egg|two_egg|three_egg|four_egg)/);
+  const growthMatch = spec.match(/growth=(\\d+)/);
+  const thicknessMatch = spec.match(/thickness=(tip|frustum|middle|base|merge)/);
 
   const facing = facingMatch ? facingMatch[1] : "north";
   const wall = wallMatch ? wallMatch[1] : "floor";
@@ -550,6 +583,29 @@ function placeBlock(dimension, location, spec) {
       return;
     }
 
+    const isWaterBlock = (b) => b && (b.typeId === "minecraft:water" || b.typeId === "minecraft:flowing_water");
+    const placeStillLiquid = (loc, b, liquidName) => {
+      try {
+        dimension.runCommand("setblock " + loc.x + " " + loc.y + " " + loc.z + " " + liquidName);
+      } catch {
+        const perm = resolvePermSafe("minecraft:" + liquidName, { liquid_depth: 0 }, null);
+        if (perm) b.setPermutation(perm);
+        else dimension.setBlockType(loc, "minecraft:" + liquidName);
+      }
+    };
+    const keepWaterlogged = (b) => {
+      try {
+        if (b && typeof b.setWaterlogged === "function") b.setWaterlogged(true);
+      } catch {}
+    };
+    const isSeaPlant =
+      baseId === "minecraft:seagrass" ||
+      baseId === "minecraft:tall_seagrass" ||
+      baseId === "minecraft:kelp" ||
+      baseId === "minecraft:kelp_plant" ||
+      (!baseId.startsWith("minecraft:dead_") &&
+        ((baseId.endsWith("_coral") && !baseId.endsWith("_coral_block")) || baseId.endsWith("_coral_fan")));
+
     if (
       baseId === "minecraft:water" ||
       baseId === "minecraft:flowing_water" ||
@@ -557,24 +613,87 @@ function placeBlock(dimension, location, spec) {
       baseId === "minecraft:flowing_lava"
     ) {
       const depth = depthMatch ? Math.max(0, Math.min(8, Number(depthMatch[1]))) : 0;
+      const isStill = (baseId === "minecraft:water" || baseId === "minecraft:lava") && depth === 0;
+      if (isStill) {
+        placeStillLiquid(location, block, baseId.slice(10));
+        return;
+      }
       const perm = resolvePermSafe(baseId, { liquid_depth: depth }, null);
       if (perm) block.setPermutation(perm);
       else dimension.setBlockType(location, baseId);
       return;
     }
 
-    if (doublePlantMatch && doublePlantMatch[1] === "true") {
+    if (baseId === "minecraft:sea_pickle") {
+      const wlKind = waterloggedMatch ? waterloggedMatch[1] : null;
+      const wlDepth = depthMatch ? Math.max(0, Math.min(8, Number(depthMatch[1]))) : 0;
+      const clusterCount = clusterCountMatch ? Math.max(0, Math.min(3, Number(clusterCountMatch[1]))) : 0;
+      if (wlKind && !isWaterBlock(block)) {
+        if (wlKind === "flowing_water") {
+          const wPerm = resolvePermSafe("minecraft:flowing_water", { liquid_depth: wlDepth }, null);
+          if (wPerm) block.setPermutation(wPerm);
+          else dimension.setBlockType(location, "minecraft:flowing_water");
+        } else {
+          placeStillLiquid(location, block, "water");
+        }
+      }
+      const perm = resolvePermSafe(
+        baseId,
+        { cluster_count: clusterCount, dead_bit: !wlKind },
+        { cluster_count: clusterCount }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      if (wlKind) keepWaterlogged(block);
+      return;
+    }
+
+    if (isSeaPlant) {
+      const wlKind = waterloggedMatch ? waterloggedMatch[1] : null;
+      const wlDepth = depthMatch ? Math.max(0, Math.min(8, Number(depthMatch[1]))) : 0;
+      if (wlKind) {
+        if (!isWaterBlock(block)) {
+          if (wlKind === "flowing_water") {
+            const wPerm = resolvePermSafe("minecraft:flowing_water", { liquid_depth: wlDepth }, null);
+            if (wPerm) block.setPermutation(wPerm);
+            else dimension.setBlockType(location, "minecraft:flowing_water");
+          } else {
+            placeStillLiquid(location, block, "water");
+          }
+        }
+      } else if (!isWaterBlock(block)) {
+        // Bare sea plants NEVER auto-add water: skip unless already inside water in Minecraft.
+        return;
+      }
+
       if (baseId === "minecraft:tall_seagrass") {
         const lower = resolvePermSafe("minecraft:seagrass", { sea_grass_type: "double_bot" }, null);
         const upper = resolvePermSafe("minecraft:seagrass", { sea_grass_type: "double_top" }, null);
         const topBlock = dimension.getBlock({ x: location.x, y: location.y + 1, z: location.z });
         if (lower) block.setPermutation(lower);
         else dimension.setBlockType(location, "minecraft:seagrass");
-        if (topBlock && upper && topBlock.typeId === "minecraft:air") {
+        keepWaterlogged(block);
+        if (topBlock && upper && isWaterBlock(topBlock)) {
           topBlock.setPermutation(upper);
+          keepWaterlogged(topBlock);
         }
         return;
       }
+
+      if (baseId === "minecraft:seagrass") {
+        const perm = resolvePermSafe("minecraft:seagrass", { sea_grass_type: "default" }, null);
+        if (perm) block.setPermutation(perm);
+        else dimension.setBlockType(location, "minecraft:seagrass");
+        keepWaterlogged(block);
+        return;
+      }
+
+      dimension.setBlockType(location, baseId);
+      keepWaterlogged(block);
+      return;
+    }
+
+    if (doublePlantMatch && doublePlantMatch[1] === "true") {
       const lower = resolvePermSafe(baseId, { upper_block_bit: false }, null);
       const upper = resolvePermSafe(baseId, { upper_block_bit: true }, null);
       const topBlock = dimension.getBlock({ x: location.x, y: location.y + 1, z: location.z });
@@ -870,9 +989,71 @@ function placeBlock(dimension, location, spec) {
     }
 
     if (baseId === "minecraft:candle" || (baseId.endsWith("_candle") && !baseId.endsWith("candle_cake"))) {
-      const perm = resolvePermSafe(baseId, { lit, candles: 0 }, { lit });
+      const candleCnt = candlesMatch ? Math.max(0, Math.min(3, Number(candlesMatch[1]))) : 0;
+      const perm = resolvePermSafe(baseId, { lit, candles: candleCnt }, { lit });
       if (perm) block.setPermutation(perm);
       else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:snow_layer") {
+      const snowHeight = heightMatch ? Math.max(0, Math.min(7, Number(heightMatch[1]))) : 0;
+      const perm = resolvePermSafe(baseId, { height: snowHeight, covered_bit: false }, { height: snowHeight });
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:turtle_egg") {
+      const eggCount = eggCountMatch ? eggCountMatch[1] : "one_egg";
+      const perm = resolvePermSafe(
+        baseId,
+        { turtle_egg_count: eggCount, cracked_state: "no_cracks" },
+        { turtle_egg_count: eggCount }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (
+      baseId === "minecraft:pink_petals" ||
+      baseId === "minecraft:wildflowers" ||
+      baseId === "minecraft:leaf_litter"
+    ) {
+      const growth = growthMatch ? Math.max(0, Math.min(3, Number(growthMatch[1]))) : 0;
+      const perm = resolvePermSafe(
+        baseId,
+        { growth, "minecraft:cardinal_direction": facing },
+        { growth }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      return;
+    }
+
+    if (baseId === "minecraft:pointed_dripstone") {
+      const wlKind = waterloggedMatch ? waterloggedMatch[1] : null;
+      const wlDepth = depthMatch ? Math.max(0, Math.min(8, Number(depthMatch[1]))) : 0;
+      if (wlKind && !isWaterBlock(block)) {
+        if (wlKind === "flowing_water") {
+          const wPerm = resolvePermSafe("minecraft:flowing_water", { liquid_depth: wlDepth }, null);
+          if (wPerm) block.setPermutation(wPerm);
+          else dimension.setBlockType(location, "minecraft:flowing_water");
+        } else {
+          placeStillLiquid(location, block, "water");
+        }
+      }
+      const thick = thicknessMatch ? thicknessMatch[1] : "tip";
+      const isHanging = hangingMatch ? hanging : false;
+      const perm = resolvePermSafe(
+        baseId,
+        { dripstone_thickness: thick, hanging: isHanging },
+        { hanging: isHanging }
+      );
+      if (perm) block.setPermutation(perm);
+      else dimension.setBlockType(location, baseId);
+      if (wlKind) keepWaterlogged(block);
       return;
     }
 
