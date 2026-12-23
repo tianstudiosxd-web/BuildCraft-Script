@@ -306,9 +306,9 @@ export const BlockPalette = memo(function BlockPalette({
       {/* Header bar */}
       <div
         ref={headerRef}
-        className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-slate-700/80 bg-[#1b273d] px-2.5 py-2 sm:px-3"
+        className="flex shrink-0 flex-wrap items-center justify-between gap-x-2 gap-y-1.5 border-b border-slate-700/80 bg-[#1b273d] px-2.5 py-1.5 sm:px-3"
       >
-        <div className="flex w-full min-w-0 items-center justify-between gap-1.5 sm:gap-2 lg:w-auto lg:flex-1">
+        <div className="flex w-full min-w-0 items-center justify-between gap-1.5 sm:w-auto sm:flex-1 sm:gap-2">
           <div className="flex min-w-0 flex-1 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
@@ -395,7 +395,7 @@ export const BlockPalette = memo(function BlockPalette({
           </div>
         </div>
 
-        <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 lg:w-auto lg:shrink-0 lg:justify-end">
+        <div className="flex w-full min-w-0 flex-nowrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
           <div className="flex shrink-0 items-center gap-2">
             <OreToggle
               label="Grid"
@@ -413,7 +413,7 @@ export const BlockPalette = memo(function BlockPalette({
             />
           </div>
 
-          <div className="relative min-w-0 flex-1 lg:w-[190px] lg:flex-none">
+          <div className="relative min-w-0 flex-1 sm:w-[140px] sm:flex-none lg:w-[190px]">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 h-3.5 w-3.5 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
@@ -446,7 +446,7 @@ export const BlockPalette = memo(function BlockPalette({
           collapsed ? 'invisible pointer-events-none opacity-0' : 'visible opacity-100'
         }`}
       >
-        <div className="studio-scroll flex shrink-0 items-center gap-1 overflow-x-auto border-b border-slate-800 bg-[#141d2e] px-3 py-1.5">
+        <div className="studio-scroll flex shrink-0 items-center gap-1 overflow-x-auto border-b border-slate-800 bg-[#141d2e] px-2.5 py-1 sm:px-3">
           {BLOCK_CATEGORIES.map((cat) => {
             const active = cat === activeCategory;
             return (
@@ -469,7 +469,7 @@ export const BlockPalette = memo(function BlockPalette({
           </span>
         </div>
 
-        <div ref={scrollRef} className="studio-scroll min-h-0 flex-1 overflow-y-auto p-2.5">
+        <div ref={scrollRef} className="studio-scroll min-h-0 flex-1 overflow-y-auto px-2.5 py-2">
           {filtered.length === 0 ? (
             <div className="flex h-full items-center justify-center text-xs text-slate-400">
               No blocks match "{query}".

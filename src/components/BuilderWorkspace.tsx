@@ -301,8 +301,8 @@ export function BuilderWorkspace({
   const handlePreviewCameraModeChange = useCallback((next: 'fps' | 'free') => {
     setPreviewCameraMode(next);
     setFreeCamBlocksOpen(false);
-    if (next === 'free' && modeRef.current === 'interact') {
-      setMode('place');
+    if (next === 'free') {
+      setMode('interact');
     }
   }, []);
 
@@ -2398,7 +2398,7 @@ export function BuilderWorkspace({
             {freeCamBlocksOpen ? (
               <div
                 onPointerDown={(e) => e.stopPropagation()}
-                className="fixed inset-x-0 bottom-0 z-50 h-[44vh] max-h-[340px] min-h-[190px] w-full overflow-hidden border-t border-slate-700/90 bg-[#162033] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+                className="fixed inset-x-0 bottom-0 z-50 h-[calc(46vh+env(safe-area-inset-bottom,0px))] max-h-[342px] min-h-[calc(198px+env(safe-area-inset-bottom,0px))] w-full overflow-hidden border-t border-slate-700/90 bg-[#162033] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-8px_24px_rgba(0,0,0,0.45)] sm:min-h-[calc(162px+env(safe-area-inset-bottom,0px))]"
               >
                 <BlockPalette
                   selectedBlockId={selectedBlockId}
