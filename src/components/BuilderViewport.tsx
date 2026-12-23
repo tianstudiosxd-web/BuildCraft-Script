@@ -2882,9 +2882,11 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     let downX = 0;
     let downY = 0;
+    let downTime = 0;
     let downButton = 0;
     let pointerActive = false;
     let multiTouchUsed = false;
+    let lastEditorMultiTouchEnd = 0;
     const activePointers = new Set<number>();
     let lastHoverTime = 0;
     let lastPointerX = -999;
@@ -2895,16 +2897,52 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     let previewDragActive = false;
     let previewDragMoved = false;
+    let previewDragDownX = 0;
+    let previewDragDownY = 0;
+    let previewDragDownTime = 0;
+    let previewTotalMoved = 0;
     let previewDragLastX = 0;
     let previewDragLastY = 0;
     let previewDownButton = 0;
     let previewDragPointerId: number | null = null;
     let previewMultiTouch = false;
+    let lastPreviewMultiTouchEnd = 0;
     const previewActivePointers = new Set<number>();
+
+    let lastTouchPlaceTime = 0;
+    let lastTouchDeleteTime = 0;
+
+    const TOUCH_MIN_TAP_MS = 40;
+    const TOUCH_MAX_TAP_MS = 420;
+    const TOUCH_MULTITOUCH_COOLDOWN_MS = 320;
+    const TOUCH_PLACE_COOLDOWN_MS = 200;
+    const TOUCH_DELETE_COOLDOWN_MS = 320;
+    const TOUCH_MAX_TAP_DRIFT_PX = 5;
+    const TOUCH_MAX_TOTAL_PATH_PX = 8;
+
+    const canFireTouchPlaceOrDelete = (
+      mode: BuilderMode,
+      now: number,
+      heldMs: number,
+      lastMultiTouchEnd: number,
+    ): boolean => {
+      if (mode !== 'place' && mode !== 'delete') return true;
+      if (now - lastMultiTouchEnd < TOUCH_MULTITOUCH_COOLDOWN_MS) return false;
+      if (heldMs < TOUCH_MIN_TAP_MS || heldMs > TOUCH_MAX_TAP_MS) return false;
+      if (mode === 'delete' && now - lastTouchDeleteTime < TOUCH_DELETE_COOLDOWN_MS) return false;
+      if (mode === 'place' && now - lastTouchPlaceTime < TOUCH_PLACE_COOLDOWN_MS) return false;
+      return true;
+    };
+
+    const stampTouchPlaceOrDelete = (mode: BuilderMode, now: number) => {
+      if (mode === 'delete') lastTouchDeleteTime = now;
+      else if (mode === 'place') lastTouchPlaceTime = now;
+    };
 
     const resetPreviewDrag = () => {
       previewDragActive = false;
       previewDragMoved = false;
+      previewTotalMoved = 0;
       previewDragPointerId = null;
       previewMultiTouch = false;
       previewActivePointers.clear();
@@ -3152,12 +3190,17 @@ export const BuilderViewport = memo(function BuilderViewport({
           previewActivePointers.add(e.pointerId);
           if (previewActivePointers.size > 1) {
             previewMultiTouch = true;
+            lastPreviewMultiTouchEnd = performance.now();
           }
           // Lock camera look to the first active canvas finger so simultaneous touches never jump the camera
           if (previewDragPointerId === null) {
             previewDragPointerId = e.pointerId;
             previewDragActive = true;
             previewDragMoved = false;
+            previewTotalMoved = 0;
+            previewDragDownX = e.clientX;
+            previewDragDownY = e.clientY;
+            previewDragDownTime = performance.now();
             previewMultiTouch = previewActivePointers.size > 1;
             previewDownButton = e.button;
             previewDragLastX = e.clientX;
@@ -3176,6 +3219,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       if (activePointers.size > 1) {
         cancelDragSelect();
         multiTouchUsed = true;
+        lastEditorMultiTouchEnd = performance.now();
         pointerActive = false;
         return;
       }
@@ -3183,6 +3227,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       pointerActive = true;
       downX = e.clientX;
       downY = e.clientY;
+      downTime = performance.now();
       downButton = e.button;
       lastClientX = e.clientX;
       lastClientY = e.clientY;
@@ -3237,7 +3282,15 @@ export const BuilderViewport = memo(function BuilderViewport({
           const dy = e.clientY - previewDragLastY;
           previewDragLastX = e.clientX;
           previewDragLastY = e.clientY;
-          if (Math.hypot(dx, dy) > 2) previewDragMoved = true;
+          previewTotalMoved += Math.hypot(dx, dy);
+          const totalDrift = Math.hypot(e.clientX - previewDragDownX, e.clientY - previewDragDownY);
+          if (e.pointerType === 'touch') {
+            if (totalDrift > TOUCH_MAX_TAP_DRIFT_PX || previewTotalMoved > TOUCH_MAX_TOTAL_PATH_PX) {
+              previewDragMoved = true;
+            }
+          } else if (Math.hypot(dx, dy) > 2 || totalDrift > 4) {
+            previewDragMoved = true;
+          }
           const lookSens = e.pointerType === 'touch' ? 0.0064 : 0.0045;
           playerState.yaw -= dx * lookSens;
           playerState.pitch = THREE.MathUtils.clamp(
@@ -3291,10 +3344,12 @@ export const BuilderViewport = memo(function BuilderViewport({
     const onPreviewWindowPointerEnd = (e: PointerEvent) => {
       if (!previewActive) return;
       previewActivePointers.delete(e.pointerId);
+      if (previewMultiTouch) lastPreviewMultiTouchEnd = performance.now();
       if (e.pointerId === previewDragPointerId) {
         previewDragPointerId = null;
         previewDragActive = false;
         previewDragMoved = false;
+        previewTotalMoved = 0;
       }
       if (previewActivePointers.size === 0) {
         previewMultiTouch = false;
@@ -3303,10 +3358,12 @@ export const BuilderViewport = memo(function BuilderViewport({
 
     const onPointerCancel = (e: PointerEvent) => {
       previewActivePointers.delete(e.pointerId);
+      if (previewMultiTouch) lastPreviewMultiTouchEnd = performance.now();
       if (e.pointerId === previewDragPointerId) {
         previewDragPointerId = null;
         previewDragActive = false;
         previewDragMoved = false;
+        previewTotalMoved = 0;
       }
       if (previewActivePointers.size === 0) {
         previewMultiTouch = false;
@@ -3315,6 +3372,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         cancelDragSelect();
       }
       activePointers.delete(e.pointerId);
+      if (multiTouchUsed) lastEditorMultiTouchEnd = performance.now();
       pointerActive = false;
       if (activePointers.size === 0) multiTouchUsed = false;
     };
@@ -3332,20 +3390,36 @@ export const BuilderViewport = memo(function BuilderViewport({
         }
         const wasDragPointer = e.pointerId === previewDragPointerId;
         const wasMultiTouch = previewMultiTouch || previewActivePointers.size > 1;
+        const now = performance.now();
+        if (wasMultiTouch) lastPreviewMultiTouchEnd = now;
         previewActivePointers.delete(e.pointerId);
         if (!wasDragPointer) {
           if (previewActivePointers.size === 0) previewMultiTouch = false;
           return;
         }
         const wasUnlocked = document.pointerLockElement !== renderer.domElement;
-        const wasTap = !previewDragMoved;
+        const finalDrift = Math.hypot(e.clientX - previewDragDownX, e.clientY - previewDragDownY);
+        const maxFinalDrift = e.pointerType === 'touch' ? TOUCH_MAX_TAP_DRIFT_PX : 4;
+        const wasTap =
+          !previewDragMoved &&
+          finalDrift <= maxFinalDrift &&
+          (e.pointerType !== 'touch' || previewTotalMoved <= TOUCH_MAX_TOTAL_PATH_PX);
+        const heldMs = now - previewDragDownTime;
         previewDragPointerId = null;
         previewDragActive = false;
         previewDragMoved = false;
+        previewTotalMoved = 0;
         if (previewActivePointers.size === 0) previewMultiTouch = false;
         if (wasUnlocked && wasTap && !wasMultiTouch && (previewDownButton === 0 || previewDownButton === 2)) {
           if (isFreeCam) {
             const useCenterAim = e.pointerType === 'touch';
+            if (
+              e.pointerType === 'touch' &&
+              !canFireTouchPlaceOrDelete(propsRef.current.mode, now, heldMs, lastPreviewMultiTouchEnd)
+            ) {
+              return;
+            }
+            if (e.pointerType === 'touch') stampTouchPlaceOrDelete(propsRef.current.mode, now);
             triggerFreeCamAction(previewDownButton, useCenterAim, e.clientX, e.clientY);
           } else {
             updatePreviewRaycast();
@@ -3365,6 +3439,7 @@ export const BuilderViewport = memo(function BuilderViewport({
       }
       activePointers.delete(e.pointerId);
       const wasMultiTouch = multiTouchUsed;
+      if (wasMultiTouch) lastEditorMultiTouchEnd = performance.now();
       if (activePointers.size === 0) multiTouchUsed = false;
 
       if (selectDragActive && e.pointerId === selectPointerId) {
@@ -3388,8 +3463,18 @@ export const BuilderViewport = memo(function BuilderViewport({
 
       if (!pointerActive || wasMultiTouch) return;
       pointerActive = false;
+      const nowEditor = performance.now();
+      const heldMsEditor = nowEditor - downTime;
+      const isTouchPlaceOrDelete =
+        e.pointerType === 'touch' && (propsRef.current.mode === 'place' || propsRef.current.mode === 'delete');
       const dist = Math.hypot(e.clientX - downX, e.clientY - downY);
-      if (dist > 7) return;
+      if (dist > (isTouchPlaceOrDelete ? TOUCH_MAX_TAP_DRIFT_PX : 7)) return;
+      if (
+        isTouchPlaceOrDelete &&
+        !canFireTouchPlaceOrDelete(propsRef.current.mode, nowEditor, heldMsEditor, lastEditorMultiTouchEnd)
+      ) {
+        return;
+      }
       lastClientX = e.clientX;
       lastClientY = e.clientY;
       if (e.pointerType !== 'touch') pointerInsideCanvas = true;
@@ -3517,6 +3602,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         lastTapHitKey = rawHitKey;
         lastTapPlacedKey = !existedBefore ? placedKey : null;
         lastSelectTapWasSelected = false;
+        if (e.pointerType === 'touch') stampTouchPlaceOrDelete('place', now);
         placeFn(x, y, z, target.ctx);
       } else if (curMode === 'replace' && rawHitKey) {
         lastTapTime = 0;
@@ -3529,6 +3615,7 @@ export const BuilderViewport = memo(function BuilderViewport({
         lastTapHitKey = null;
         lastTapPlacedKey = null;
         lastSelectTapWasSelected = false;
+        if (e.pointerType === 'touch') stampTouchPlaceOrDelete('delete', now);
         delFn(x, y, z);
       } else if (curMode === 'select' && rawHitKey) {
         const wasSelected = propsRef.current.selectedKeys.includes(rawHitKey);
