@@ -3882,7 +3882,11 @@ export const BuilderViewport = memo(function BuilderViewport({
           {isTouchDevice && !previewPaused && (
             <>
               {isPortrait && (
-                <div className="pointer-events-none fixed top-14 left-1/2 z-30 -translate-x-1/2 rounded border-2 border-[#1e1e1f] bg-[#252628]/90 px-3 py-1 font-mc-ui text-[10px] tracking-wide text-amber-300 shadow-lg">
+                <div
+                  className={`pointer-events-none fixed left-1/2 z-30 -translate-x-1/2 rounded border-2 border-[#1e1e1f] bg-[#252628]/90 px-3 py-1 font-mc-ui text-[10px] tracking-wide text-amber-300 shadow-lg ${
+                    previewCameraMode === 'free' ? 'top-24 sm:top-14' : 'top-14'
+                  }`}
+                >
                   Putar ke horizontal (landscape)
                 </div>
               )}
@@ -3911,7 +3915,7 @@ export const BuilderViewport = memo(function BuilderViewport({
                 }}
                 className={
                   previewCameraMode === 'free'
-                    ? 'fixed bottom-14 left-12 z-20 grid touch-none grid-cols-3 grid-rows-3 gap-0.5 select-none sm:bottom-16 sm:left-14'
+                    ? 'fixed bottom-14 left-4 z-20 grid touch-none grid-cols-3 grid-rows-3 gap-0.5 select-none sm:bottom-6 sm:left-6'
                     : 'fixed bottom-5 left-5 z-20 grid touch-none grid-cols-3 grid-rows-3 gap-0.5 select-none sm:bottom-6 sm:left-6'
                 }
                 style={previewCameraMode === 'free' ? { width: '132px', height: '132px' } : { width: '156px', height: '156px' }}
@@ -3985,7 +3989,7 @@ export const BuilderViewport = memo(function BuilderViewport({
 
               {/* Right side: Classic Minecraft PE Jump button (FPS) or Up/Down Fly controls (Free Cam) */}
               {previewCameraMode === 'free' ? (
-                <div className="fixed right-4 bottom-14 z-20 flex flex-col gap-2 select-none sm:right-6 sm:bottom-16">
+                <div className="fixed right-4 bottom-14 z-20 flex flex-col gap-2 select-none sm:right-6 sm:bottom-6">
                   <button
                     type="button"
                     aria-label="Fly Up"

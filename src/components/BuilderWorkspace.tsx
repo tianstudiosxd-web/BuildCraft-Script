@@ -115,6 +115,32 @@ function useIsMobile(): boolean {
   return isMobile;
 }
 
+function useIsTouchDevice(): boolean {
+  const [isTouch, setIsTouch] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+    const uaMobile = /Android|iPhone|iPad|iPod|Tablet/i.test(navigator.userAgent);
+    return 'ontouchstart' in window || navigator.maxTouchPoints > 0 || coarse || uaMobile;
+  });
+
+  useEffect(() => {
+    const check = () => {
+      const coarse = typeof window.matchMedia === 'function' && window.matchMedia('(pointer: coarse)').matches;
+      const uaMobile = /Android|iPhone|iPad|iPod|Tablet/i.test(navigator.userAgent);
+      setIsTouch('ontouchstart' in window || navigator.maxTouchPoints > 0 || coarse || uaMobile);
+    };
+    check();
+    window.addEventListener('resize', check);
+    window.addEventListener('orientationchange', check);
+    return () => {
+      window.removeEventListener('resize', check);
+      window.removeEventListener('orientationchange', check);
+    };
+  }, []);
+
+  return isTouch;
+}
+
 export function BuilderWorkspace({
   onBackHome,
   showFps,
@@ -123,6 +149,7 @@ export function BuilderWorkspace({
   onToggleShowGrid,
 }: BuilderWorkspaceProps) {
   const isMobile = useIsMobile();
+  const isTouchDevice = useIsTouchDevice();
 
   const [projectId, setProjectId] = useState<string>(() => generateProjectId());
   const [isPersisted, setIsPersisted] = useState(false);
@@ -1563,11 +1590,21 @@ export function BuilderWorkspace({
     window.addEventListener('pointercancel', onUp);
   };
 
-  const renderToolRail = (compact: boolean, allInRail = false) => {
-    const btnSize = compact ? 'h-6 w-6 rounded-md' : 'h-8 w-8 rounded-lg';
-    const iconSize = compact ? 'h-3 w-3' : 'h-4 w-4';
+  const renderToolRail = (compact: boolean, allInRail = false, horizontal = false) => {
+    const btnSize = horizontal
+      ? 'h-6 w-6 rounded-md sm:h-7 sm:w-7 sm:rounded-lg'
+      : compact
+      ? 'h-6 w-6 rounded-md'
+      : 'h-8 w-8 rounded-lg';
+    const iconSize = horizontal
+      ? 'h-3.5 w-3.5'
+      : compact
+      ? 'h-3 w-3'
+      : 'h-4 w-4';
     const posClass = allInRail
-      ? compact
+      ? horizontal
+        ? 'studio-scroll fixed top-12 left-1/2 z-50 flex max-w-[calc(100vw-1rem)] -translate-x-1/2 flex-row flex-nowrap items-center gap-0.5 overflow-x-auto rounded-lg border border-slate-700/85 bg-[#0f172a]/90 p-0.5 shadow-xl sm:top-3 sm:rounded-xl'
+        : compact
         ? 'fixed top-1/2 left-1.5 z-50 flex max-h-[calc(100vh-5rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-0.5 rounded-lg border border-slate-700/85 bg-[#0f172a]/88 p-0.5 shadow-xl'
         : 'fixed top-1/2 left-2.5 z-50 flex max-h-[calc(100vh-5.5rem)] -translate-y-1/2 flex-col flex-wrap content-start items-center gap-1 rounded-xl border border-slate-700/85 bg-[#0f172a]/88 p-1 shadow-xl'
       : compact
@@ -1577,7 +1614,8 @@ export function BuilderWorkspace({
       <div
         role="toolbar"
         aria-label="Builder tools"
-        aria-orientation="vertical"
+        aria-orientation={horizontal ? 'horizontal' : 'vertical'}
+        onPointerDown={allInRail ? (e) => e.stopPropagation() : undefined}
         className={posClass}
       >
         <button
@@ -1653,7 +1691,15 @@ export function BuilderWorkspace({
           </button>
         )}
 
-        <div className={compact ? 'my-0.5 h-px w-3.5 shrink-0 bg-slate-700/90' : 'my-0.5 h-px w-5 shrink-0 bg-slate-700/90'} />
+        <div
+          className={
+            horizontal
+              ? 'mx-0.5 h-4 w-px shrink-0 bg-slate-700/90'
+              : compact
+              ? 'my-0.5 h-px w-3.5 shrink-0 bg-slate-700/90'
+              : 'my-0.5 h-px w-5 shrink-0 bg-slate-700/90'
+          }
+        />
 
         <button
           type="button"
@@ -1711,7 +1757,9 @@ export function BuilderWorkspace({
             }
             aria-label="Select All Blocks"
             aria-pressed={mode === 'select' && selectedKeys.length > 0}
-            className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors lg:hidden ${
+            className={`flex ${btnSize} shrink-0 cursor-pointer items-center justify-center transition-colors ${
+              horizontal ? '' : 'lg:hidden'
+            } ${
               mode === 'select' && selectedKeys.length > 0
                 ? 'bg-amber-400 text-slate-950'
                 : 'text-amber-200 hover:bg-slate-800 hover:text-amber-100'
@@ -2297,10 +2345,13 @@ export function BuilderWorkspace({
 
         {isFreeCam && (
           <>
-            {renderToolRail(isMobile, true)}
+            {renderToolRail(isMobile, true, isTouchDevice)}
 
             {freeCamBlocksOpen ? (
-              <div className="fixed bottom-2 left-1/2 z-50 h-[44vh] max-h-[340px] min-h-[220px] w-[calc(100vw-1rem)] max-w-4xl -translate-x-1/2 overflow-hidden rounded-xl border border-slate-700/90 bg-[#0f172a]/95 shadow-2xl">
+              <div
+                onPointerDown={(e) => e.stopPropagation()}
+                className="fixed inset-x-0 bottom-0 z-50 h-[44vh] max-h-[340px] min-h-[190px] w-full overflow-hidden border-t border-slate-700/90 bg-[#162033] pb-[env(safe-area-inset-bottom,0px)] shadow-[0_-8px_24px_rgba(0,0,0,0.45)]"
+              >
                 <BlockPalette
                   selectedBlockId={selectedBlockId}
                   facing={facing}
@@ -2323,9 +2374,10 @@ export function BuilderWorkspace({
             ) : (
               <button
                 type="button"
+                onPointerDown={(e) => e.stopPropagation()}
                 onClick={() => setFreeCamBlocksOpen(true)}
                 aria-label="Open blocks picker"
-                className="fixed bottom-2 left-1/2 z-50 flex -translate-x-1/2 cursor-pointer items-center gap-2 rounded-xl border border-slate-600/85 bg-[#0f172a]/90 px-3 py-1.5 text-xs font-semibold text-white shadow-xl transition-colors hover:border-sky-400/70 hover:bg-slate-800/95"
+                className="fixed bottom-0 left-1/2 z-50 flex -translate-x-1/2 cursor-pointer items-center gap-2 rounded-t-xl rounded-b-none border-x border-t border-b-0 border-slate-600/90 bg-[#1b273d]/95 px-3.5 pt-1.5 pb-[calc(0.375rem+env(safe-area-inset-bottom,0px))] text-xs font-semibold text-white shadow-[0_-4px_16px_rgba(0,0,0,0.4)] transition-colors hover:border-sky-400/70 hover:bg-[#22314d]"
               >
                 {selectedBlockThumb ? (
                   <img
